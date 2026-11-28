@@ -126,12 +126,19 @@ async fn main() -> anyhow::Result<()> {
         .collect();
 
     let ai_router = Arc::new(AiRouter::new(ai_configs));
-    if !settings.default_ai_provider.is_empty()
+    let usable_providers = ai_router.available_providers();
+    if usable_providers.is_empty() {
+        tracing::warn!(
+            "no AI provider has credentials (OPENROUTER_API_KEY / OPENAI_API_KEY): \
+             questions will come from the built-in bank"
+        );
+    } else if !settings.default_ai_provider.is_empty()
         && !ai_router.set_default_provider(&settings.default_ai_provider)
     {
         tracing::warn!(
-            provider = %settings.default_ai_provider,
-            "default_ai_provider is not enabled; using the first available provider"
+            requested = %settings.default_ai_provider,
+            usable = ?usable_providers,
+            "requested default provider is not available; using the first usable one"
         );
     }
 
