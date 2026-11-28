@@ -1,6 +1,8 @@
 //! WebSocket handler for real-time gameplay.
 //!
-//! Protocol (client → server): `{ "type": "...", "data": { ... } }`
+//! # Protocol
+//!
+//! Client → server: `{ "type": "...", "data": { ... } }`
 //!   * `join_room`     `{ code }`
 //!   * `start_game`    `{}`                 (host only)
 //!   * `submit_answer` `{ answer_index }`
@@ -21,6 +23,21 @@
 //! Server → client uses the same envelope. Per-socket writer and per-room
 //! broadcast forwarder run as separate tasks so the read loop never blocks on
 //! slow clients.
+//!
+//! # Typed Protocol
+//!
+//! This module is gradually migrating to use typed messages from the
+//! `forgebrain-protocol` crate. See [`protocol_integration`] for helpers.
+//!
+//! ## Migration Status
+//!
+//! - ✅ Protocol crate created with message types
+//! - ✅ ID newtypes (RoomCode, UserId, QuestionId, SessionId)
+//! - ✅ Validation functions
+//! - ⏳ Gradual migration in progress
+//! - ⏳ Replace string literals with typed messages
+
+pub mod protocol_integration;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -48,6 +65,11 @@ use crate::middleware::auth::AuthContext;
 use crate::services::ai::{AiCapability, GenerationRequest};
 use crate::services::questions::fallback_questions;
 use sqlx::PgPool;
+
+// Protocol types (from forgebrain-protocol crate)
+// TODO: Gradually migrate to use these types instead of string literals
+// use forgebrain_protocol::{ClientMessage, ServerMessage, RoomCode, UserId, QuestionId};
+// use forgebrain_protocol::{validate_room_code, validate_option_index};
 
 use crate::services::{accounts, history, leaderboard};
 use crate::AppState;
