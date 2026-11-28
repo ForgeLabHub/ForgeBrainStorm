@@ -8,6 +8,7 @@
 //!     `freeze_time`, `remove_two_options`)
 //!   * `play_again`    `{}`                 (host only)
 //!   * `close_room`    `{}`                 (host only: ends the room for everyone)
+//!   * `leave_room`    `{}`                 (leaves the room, keeping the socket up)
 //!   * `chat_send`     `{ text }`
 //!   * `emoji`         `{ emoji, target? }`  (palette is server-side)
 //!   * `cheat_power`   `{ power, target?, payload? }` — `target` is a player
@@ -1145,6 +1146,14 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 if advance {
                     reveal_and_advance(room, token, pool.clone()).await;
                 }
+            }
+
+            "leave_room" => {
+                // The player pressed "leave" instead of closing the tab. Dropping out
+                // of the loop runs the same teardown as a disconnect, so the room
+                // notices and the host can carry on.
+                info!(sid = %sid, user_id = auth.user_id, "player left the room");
+                break;
             }
 
             "close_room" => {
