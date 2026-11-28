@@ -16,8 +16,11 @@ thiserror = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 rand = { workspace = true }
+# `outbox` is an in-process notification handle (no I/O of its own); the
+# mpsc channel is what lets a private event reach exactly one socket.
+tokio = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 proptest = "1.4"
 insta = "1.34"
-serde_json = { workspace = true }

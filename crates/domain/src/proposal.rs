@@ -12,12 +12,19 @@ use std::time::Instant;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProposalType {
+    /// `topic` — replace the topic.
     Topic,
+    /// `mode` — switch the game mode.
     Mode,
+    /// `difficulty` — easy / medium / hard.
     Difficulty,
+    /// `question_count` — number of questions.
     QuestionCount,
+    /// `num_options` — answer options per question.
     NumOptions,
+    /// `timer_secs` — seconds per question.
     TimerSecs,
+    /// `ai_provider` — provider the next questions come from.
     AiProvider,
 }
 
@@ -103,15 +110,25 @@ impl Proposal {
 /// Serializable proposal info for sending to clients.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProposalInfo {
+    /// Proposal ID, unique inside the room.
     pub id: String,
+    /// Session ID of the author.
     pub proposer_sid: String,
+    /// Display name of the author.
     pub proposer_name: String,
+    /// Which setting is being changed.
     pub proposal_type: ProposalType,
+    /// Proposed value, already validated.
     pub value: String,
+    /// Human-readable one-liner for the lobby.
     pub description: String,
+    /// Votes including the author's automatic one.
     pub vote_count: usize,
+    /// Session IDs that voted, so the client can mark its own vote.
     pub voted_by: Vec<String>,
+    /// `false` once the proposal was accepted or dropped.
     pub active: bool,
+    /// Age in seconds, so the client never needs `Instant`.
     pub created_at_secs: u64,
 }
 
