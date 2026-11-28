@@ -30,6 +30,11 @@ tracing-subscriber.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 bytes.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+
+# Workspace crates
+forgebrain-domain = { path = "../domain" }
 
 # Server-only dependencies.
 dotenvy = "0.15"
@@ -44,7 +49,6 @@ sha2 = "0.10"
 rand = "0.8"
 dashmap = "6"
 base64 = "0.22"
-parking_lot = "0.12"
 async-trait = "0.1"
 
 [dev-dependencies]
