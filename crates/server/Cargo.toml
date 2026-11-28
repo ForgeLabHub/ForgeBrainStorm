@@ -54,9 +54,3 @@ async-trait = "0.1"
 tokio = { workspace = true, features = ["full", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 insta = { version = "1", features = ["json"] }
-
-[features]
-# Rate limiting is implemented but not wired: behind Caddy `ConnectInfo` is the
-# proxy address, so keying by it would throttle every player together. Enable
-# once the limiter keys on X-Forwarded-For; see src/middleware/rate_limit.rs.
-rate-limit = []

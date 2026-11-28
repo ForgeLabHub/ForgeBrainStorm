@@ -7,8 +7,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Request};
-use axum::middleware::Next;
-use axum::response::Response;
 use dashmap::DashMap;
 
 use crate::error::AppError;
@@ -80,18 +78,30 @@ impl RateLimiter {
     }
 }
 
-/// Axum middleware that rate-limits by client IP.
-pub async fn rate_limit_middleware(
-    limiter: axum::extract::Extension<Arc<RateLimiter>>,
-    request: Request,
-    next: Next,
-) -> Result<Response, AppError> {
-    let ip = request
+/// Identity a request is throttled under.
+///
+/// Behind the deployment proxy every socket comes from the proxy address, so
+/// keying on `ConnectInfo` alone would throttle all players as one. When
+/// `trust_proxy` is on, the left-most `X-Forwarded-For` entry is the client
+/// that the proxy vouches for.
+pub fn client_ip(request: &Request, trust_proxy: bool) -> String {
+    if trust_proxy {
+        if let Some(forwarded) = request
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Some(first) = forwarded.split(',').next() {
+                let first = first.trim();
+                if !first.is_empty() {
+                    return first.to_string();
+                }
+            }
+        }
+    }
+    request
         .extensions()
         .get::<ConnectInfo<std::net::SocketAddr>>()
-        .map(|c| c.0.ip().to_string())
-        .unwrap_or_else(|| "unknown".to_string());
-
-    limiter.check(&ip)?;
-    Ok(next.run(request).await)
+        .map(|info| info.0.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_string())
 }

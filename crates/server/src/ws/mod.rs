@@ -7,6 +7,7 @@
 //!   * `use_power_up`  `{ power_up }`       (one of `double_points`,
 //!     `freeze_time`, `remove_two_options`)
 //!   * `play_again`    `{}`                 (host only)
+//!   * `close_room`    `{}`                 (host only: ends the room for everyone)
 //!   * `chat_send`     `{ text }`
 //!   * `emoji`         `{ emoji, target? }`  (palette is server-side)
 //!   * `cheat_power`   `{ power, target?, payload? }` — `target` is a player
@@ -136,7 +137,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     continue;
                 }
 
-                let (topic, mode, is_host, players, subscription) = {
+                let joined = {
                     let mut room = room.write();
                     // A reload opens a new socket for the same account: carry the game
                     // state over instead of leaving a ghost player behind.
@@ -147,26 +148,51 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         .map(Player::reconnect_state);
                     room.players
                         .retain(|_, player| player.user_id != Some(auth.user_id));
-                    let mut player = Player::new(
-                        sid.clone(),
-                        auth.username.clone(),
-                        Some(auth.user_id),
-                        Some(auth.username.clone()),
-                    );
-                    if let Some(state) = carried {
-                        player.apply_reconnect(state);
+                    let connected = room
+                        .players
+                        .values()
+                        .filter(|player| !player.is_disconnected())
+                        .count();
+                    // `max_players` used to be advertised and never enforced. A
+                    // full lobby now turns people away, but a game in progress
+                    // still lets them watch instead of bouncing them.
+                    let spectator = connected >= room.settings.max_players;
+                    if spectator && room.state == RoomState::Waiting {
+                        None
+                    } else {
+                        let mut player = Player::new(
+                            sid.clone(),
+                            auth.username.clone(),
+                            Some(auth.user_id),
+                            Some(auth.username.clone()),
+                        );
+                        if let Some(state) = carried {
+                            player.apply_reconnect(state);
+                        }
+                        player.is_spectator |= spectator;
+                        player.is_cheat = auth.role.is_cheater();
+                        player.outbox = Some(out_tx.clone());
+                        room.players.insert(sid.clone(), player);
+                        room.touch();
+                        Some((
+                            room.settings.topic.clone(),
+                            room.settings.mode.as_str().to_string(),
+                            room.host_user_id == auth.user_id,
+                            spectator,
+                            players_event(&room),
+                            room.tx.subscribe(),
+                        ))
                     }
-                    player.is_cheat = auth.role.is_cheater();
-                    player.outbox = Some(out_tx.clone());
-                    room.players.insert(sid.clone(), player);
-                    room.touch();
-                    (
-                        room.settings.topic.clone(),
-                        room.settings.mode.as_str().to_string(),
-                        room.host_user_id == auth.user_id,
-                        players_event(&room),
-                        room.tx.subscribe(),
-                    )
+                };
+                let Some((topic, mode, is_host, spectator, players, subscription)) = joined else {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {
+                            "message": "Комната заполнена",
+                            "code": "room_full"
+                        }}),
+                    );
+                    continue;
                 };
 
                 room_arc = Some(room.clone());
@@ -185,6 +211,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                             // proposal ownership are both keyed by it.
                             "sid": sid.as_str(),
                             "is_host": is_host,
+                            "is_spectator": spectator,
                             "topic": topic,
                             "mode": mode,
                             "mode_title": GameMode::parse(&mode)
@@ -1120,6 +1147,38 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 }
             }
 
+            "close_room" => {
+                let Some(room) = room_arc.clone() else {
+                    continue;
+                };
+                let (allowed, code) = {
+                    let room = room.read();
+                    (room.host_user_id == auth.user_id, room.code.clone())
+                };
+                if !allowed {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Только хост может закрыть комнату"}}),
+                    );
+                    continue;
+                }
+                {
+                    let mut room = room.write();
+                    room.closed = true;
+                    // Everyone still attached gets the news through the normal
+                    // broadcast; the registry stops listing the room at once.
+                    let _ = room.tx.send(
+                        json!({
+                            "type": "room_closed",
+                            "data": {"message": "Хост закрыл комнату"}
+                        })
+                        .to_string(),
+                    );
+                }
+                state.rooms.remove(&code);
+                info!(room = %code, user_id = auth.user_id, "host closed the room");
+            }
+
             "play_again" => {
                 let Some(room) = room_arc.clone() else {
                     continue;
@@ -1381,17 +1440,51 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
         handle.abort();
     }
     if let Some(room) = room_arc {
-        let event = {
+        let mut events = Vec::new();
+        {
             let mut room = room.write();
             if room.state == RoomState::Waiting {
                 room.players.remove(&sid);
             } else if let Some(player) = room.players.get_mut(&sid) {
                 player.disconnected_at = Some(Instant::now());
             }
+
+            // The host's tab is gone, so nobody could start the next round or
+            // accept a proposal. Hand the room to the longest-seated player
+            // who is still connected; guests have no account to promote.
+            let host_gone = room.host_user_id == auth.user_id
+                && !room.players.values().any(|player| {
+                    player.user_id == Some(auth.user_id) && !player.is_disconnected()
+                });
+            if host_gone {
+                let successor = room
+                    .players
+                    .values()
+                    .filter(|player| !player.is_disconnected() && player.user_id.is_some())
+                    .min_by_key(|player| player.joined_at)
+                    .map(|player| {
+                        (
+                            player.user_id.unwrap_or_default(),
+                            player.display_name.clone(),
+                        )
+                    });
+                if let Some((user_id, display_name)) = successor {
+                    room.host_user_id = user_id;
+                    room.host_name = display_name.clone();
+                    events.push(
+                        json!({"type": "host_changed", "data": {"host": display_name}}).to_string(),
+                    );
+                    info!(room = %room.code, user_id, "host handed over");
+                }
+            }
+
             room.touch();
-            players_event(&room)
-        };
-        let _ = room.read().tx.send(event);
+            events.push(players_event(&room));
+        }
+        let tx = room.read().tx.clone();
+        for event in events {
+            let _ = tx.send(event);
+        }
     }
     writer.abort();
     metrics.ws_connections_active.dec();

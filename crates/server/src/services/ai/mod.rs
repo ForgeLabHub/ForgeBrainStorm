@@ -62,6 +62,50 @@ pub struct AiQuestion {
     pub category: Option<String>,
 }
 
+impl AiQuestion {
+    /// Turn a provider's idea of a question into one the game can actually play.
+    ///
+    /// Providers regularly return three options when four were asked for, an
+    /// index past the end of the list, a blank option, or the same text twice.
+    /// Each of those used to reach the client as a question that could not be
+    /// answered, so they are dropped or repaired here rather than in the UI.
+    pub fn sanitize(mut self, num_options: usize) -> Option<Self> {
+        self.question = self.question.trim().to_string();
+        if self.question.is_empty() {
+            return None;
+        }
+
+        let correct = self.options.get(self.correct_index)?.trim().to_string();
+        let mut seen = std::collections::HashSet::new();
+        self.options = self
+            .options
+            .drain(..)
+            .filter_map(|option| {
+                let option = option.trim().to_string();
+                (!option.is_empty() && seen.insert(option.to_lowercase())).then_some(option)
+            })
+            .collect();
+        if self.options.len() < 2 {
+            return None;
+        }
+        // De-duplication may have shifted the answer.
+        self.correct_index = self.options.iter().position(|option| *option == correct)?;
+
+        if num_options >= 2 && self.options.len() > num_options {
+            let correct = self.options[self.correct_index].clone();
+            self.options.truncate(num_options);
+            if self.correct_index >= self.options.len() {
+                if let Some(last) = self.options.last_mut() {
+                    *last = correct;
+                }
+                self.correct_index = self.options.len() - 1;
+            }
+        }
+
+        Some(self)
+    }
+}
+
 /// AI generation request.
 #[derive(Debug, Clone)]
 pub struct GenerationRequest {
@@ -130,4 +174,58 @@ pub enum AiError {
 
     #[error("Internal error: {0}")]
     Internal(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AiQuestion;
+
+    fn question(options: &[&str], correct_index: usize) -> AiQuestion {
+        AiQuestion {
+            question: "  Сколько будет 2+2?  ".into(),
+            options: options.iter().map(|option| option.to_string()).collect(),
+            correct_index,
+            explanation: String::new(),
+            hint: String::new(),
+            difficulty: "medium".into(),
+            category: None,
+        }
+    }
+
+    #[test]
+    fn a_question_with_an_index_past_the_end_is_dropped() {
+        assert!(question(&["a", "b"], 5).sanitize(4).is_none());
+    }
+
+    #[test]
+    fn a_question_with_fewer_than_two_options_is_dropped() {
+        assert!(question(&["a"], 0).sanitize(4).is_none());
+        assert!(question(&["a", "  "], 0).sanitize(4).is_none());
+    }
+
+    #[test]
+    fn duplicate_and_blank_options_are_removed_and_the_answer_follows() {
+        let clean = question(&["Париж", "  ", "париж", "Рим"], 3)
+            .sanitize(4)
+            .expect("playable");
+        assert_eq!(clean.options, vec!["Париж", "Рим"]);
+        assert_eq!(clean.correct_index, 1);
+        assert_eq!(clean.question, "Сколько будет 2+2?");
+    }
+
+    #[test]
+    fn over_delivery_is_cut_to_the_requested_width_with_the_answer_kept() {
+        let clean = question(&["a", "b", "c", "d", "e"], 4)
+            .sanitize(2)
+            .expect("playable");
+        assert_eq!(clean.options.len(), 2);
+        assert_eq!(clean.options[clean.correct_index], "e");
+    }
+
+    #[test]
+    fn a_question_inside_the_width_is_left_alone() {
+        let clean = question(&["a", "b", "c"], 1).sanitize(6).expect("playable");
+        assert_eq!(clean.options, vec!["a", "b", "c"]);
+        assert_eq!(clean.correct_index, 1);
+    }
 }
