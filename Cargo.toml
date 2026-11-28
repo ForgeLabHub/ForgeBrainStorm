@@ -62,6 +62,12 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 bytes = "1"
 
+# Concurrency
+parking_lot = { version = "0.12", features = ["deadlock_detection"] }
+
+# Randomness
+rand = "0.8"
+
 [profile.release]
 opt-level = 3
 lto = "fat"

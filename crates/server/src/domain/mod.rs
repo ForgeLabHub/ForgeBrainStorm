@@ -1,10 +1,6 @@
 //! Domain models: Room, Player, GameMode, Role, cheat powers, chat, scoring.
+//!
+//! This module re-exports from the forgebrain-domain crate for backward
+//! compatibility. New code should import from forgebrain_domain directly.
 
-pub mod chat;
-pub mod cheat;
-pub mod mode;
-pub mod player;
-pub mod power_up;
-pub mod proposal;
-pub mod role;
-pub mod room;
+pub use forgebrain_domain::*;
