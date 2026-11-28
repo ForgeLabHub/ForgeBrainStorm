@@ -26,13 +26,13 @@ use tracing::info;
 use tracing_subscriber::{fmt, EnvFilter};
 
 use crate::config::Settings;
-use crate::domain::room::RoomRegistry;
 use crate::error::AppError;
 use crate::middleware::auth::{SessionCache, SESSION_COOKIE};
 #[cfg(feature = "rate-limit")]
 use crate::middleware::rate_limit::RateLimiter;
 use crate::services::ai::router::AiRouter;
 use crate::services::ai::{AiCapability, ProviderConfig, ProviderType};
+use crate::services::registry::RoomRegistry;
 
 /// Shared application state passed to all handlers.
 #[derive(Clone)]

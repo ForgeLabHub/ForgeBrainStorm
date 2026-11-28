@@ -18,6 +18,7 @@ pub const BLIND_SECS: u64 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+/// A private ability available to the `cheater` role.
 pub enum CheatPower {
     /// Reveal the correct option to the cheater only.
     Peek,
@@ -51,6 +52,7 @@ pub enum CheatPower {
 }
 
 impl CheatPower {
+    /// Every power, in the order the client renders the palette.
     pub const ALL: [CheatPower; 12] = [
         CheatPower::Peek,
         CheatPower::Freeze,
@@ -66,6 +68,7 @@ impl CheatPower {
         CheatPower::Hint,
     ];
 
+    /// Wire name sent to the client and used by `cheat_power`.
     pub fn as_str(self) -> &'static str {
         match self {
             CheatPower::Peek => "peek",
@@ -106,6 +109,7 @@ impl CheatPower {
         )
     }
 
+    /// Parse a wire name; `None` for an unknown power.
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|power| power.as_str() == value)
     }
@@ -153,6 +157,7 @@ impl Default for CheatPowers {
 }
 
 impl CheatPowers {
+    /// Fresh hand: every power at its full budget.
     pub fn new() -> Self {
         Self {
             peek: CheatPower::Peek.budget(),
@@ -170,6 +175,7 @@ impl CheatPowers {
         }
     }
 
+    /// Uses left for `power`.
     pub fn remaining(&self, power: CheatPower) -> u8 {
         match power {
             CheatPower::Peek => self.peek,
@@ -230,6 +236,7 @@ impl CheatPowers {
         *slot = slot.saturating_add(1).min(power.budget());
     }
 
+    /// Refill every power, e.g. when a rematch starts.
     pub fn reset(&mut self) {
         *self = Self::new();
     }

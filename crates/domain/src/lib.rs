@@ -20,6 +20,8 @@
 #![deny(clippy::unimplemented)]
 #![deny(clippy::unreachable)]
 #![allow(clippy::module_name_repetitions)]
+// Tests assert with `expect`: a panic there is the failure report, not a bug.
+#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used, clippy::panic))]
 
 pub mod chat;
 pub mod cheat;

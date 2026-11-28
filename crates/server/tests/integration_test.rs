@@ -118,7 +118,8 @@ fn test_duplicate_answer_rejected() {
 /// Test that room cleanup removes stale rooms.
 #[test]
 fn test_room_cleanup_removes_stale() {
-    use brainstorm::domain::room::{RoomRegistry, RoomSettings};
+    use brainstorm::domain::room::RoomSettings;
+    use brainstorm::services::registry::RoomRegistry;
 
     let registry = RoomRegistry::new(100);
     let created = registry

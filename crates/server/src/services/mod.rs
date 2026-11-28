@@ -6,3 +6,4 @@ pub mod audit;
 pub mod history;
 pub mod leaderboard;
 pub mod questions;
+pub mod registry;
