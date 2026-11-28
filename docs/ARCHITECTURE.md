@@ -36,11 +36,11 @@ PR, который меняет структуру.
 | Сейчас | Целевой крейт | Что это | Статус |
 | --- | --- | --- | --- |
 | `crates/server` (весь крейт) | `crates/server` | перенос без изменения кода | ✅ PR-1.1 |
-| — | `crates/protocol/src/messages.rs` | WS-конверт `{type,data}`, типизированные `ClientMessage`/`ServerMessage` вместо `serde_json::Value` | ⏳ PR-1.2 |
-| — | `crates/protocol/src/dto.rs` | DTO REST-роутов (`RegisterRequest`, `RoomSnapshot`, …), сейчас разбросаны по `routes/*.rs` | ⏳ PR-1.2 |
-| — | `crates/protocol/src/ids.rs` | `RoomCode`, `UserId`, `Qid` — newtype'ы вместо `String`/`i64` | ⏳ PR-1.2 |
-| — | `crates/protocol/src/validation.rs` | общие валидаторы (код комнаты, тема, границы настроек) | ⏳ PR-1.2 |
-| `src/domain/{room,player,mode,power_up,cheat,role}.rs` | `crates/domain` | чистая логика без I/O | ⏳ PR-1.3 |
+| — | `crates/protocol` | WS-протокол: типизированные сообщения, ID newtypes, валидация | ✅ PR-1.2 (база) |
+| — | `crates/protocol/src/messages.rs` | WS-конверт `{type,data}`, типизированные `ClientMessage`/`ServerMessage` | ✅ создано, ⏳ интеграция |
+| — | `crates/protocol/src/ids.rs` | `RoomCode`, `UserId`, `QuestionId`, `SessionId` — newtype'ы | ✅ создано |
+| — | `crates/protocol/src/validation.rs` | общие валидаторы (код комнаты, тема, границы настроек) | ✅ создано |
+| `src/domain/{room,player,mode,power_up,cheat,role}.rs` | `crates/domain` | чистая логика без I/O | ✅ PR-1.3 |
 | `src/domain/room.rs` (скоринг внутри) | `crates/domain/src/scoring/` | формулы очков по режимам | ⏳ PR-1.3 |
 | `src/db.rs`, `src/services/{accounts,history,leaderboard,audit}.rs` | `crates/storage/src/postgres/` | репозитории sqlx | ⏳ PR-2.x |
 | `src/services/questions.rs` (кэш) | `crates/storage/src/redis/` | кэш вопросов и снапшоты комнат | ⏳ PR-2.1 |
