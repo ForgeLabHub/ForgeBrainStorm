@@ -14,6 +14,7 @@ use crate::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/health", get(health))
+        .route("/healthz", get(health))
         .route("/livez", get(livez))
         .route("/readyz", get(ready))
         .route("/metrics", get(metrics_endpoint))

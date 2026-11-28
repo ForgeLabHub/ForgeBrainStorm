@@ -16,10 +16,19 @@ use crate::error::{AppError, AppResult, ValidationError};
 use crate::middleware::auth::{SessionCache, SESSION_COOKIE};
 use crate::AppState;
 
-pub fn routes(session_cache: SessionCache) -> Router<AppState> {
-    Router::new()
+pub fn routes(state: AppState) -> Router<AppState> {
+    let session_cache = state.session_cache.clone();
+    // Only the endpoints that hash a password are throttled: `logout` and `me`
+    // must keep working for a player who is already in a game.
+    let credential = Router::new()
         .route("/register", post(register))
         .route("/login", post(login))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth_rate_limit,
+        ));
+
+    credential
         .route("/logout", post(logout))
         .route("/me", get(me))
         .layer(Extension(session_cache))

@@ -21,6 +21,7 @@ use axum::extract::State;
 use axum::routing::get;
 use axum::Router;
 use tokio::net::TcpListener;
+use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::trace::TraceLayer;
 use tracing::info;
 use tracing_subscriber::{fmt, EnvFilter};
@@ -28,7 +29,6 @@ use tracing_subscriber::{fmt, EnvFilter};
 use crate::config::Settings;
 use crate::error::AppError;
 use crate::middleware::auth::{SessionCache, SESSION_COOKIE};
-#[cfg(feature = "rate-limit")]
 use crate::middleware::rate_limit::RateLimiter;
 use crate::services::ai::router::AiRouter;
 use crate::services::ai::{AiCapability, ProviderConfig, ProviderType};
@@ -42,6 +42,8 @@ pub struct AppState {
     pub rooms: RoomRegistry,
     pub ai_router: Arc<AiRouter>,
     pub session_cache: SessionCache,
+    /// Shared per-IP token buckets for the credential endpoints.
+    pub rate_limiter: Arc<RateLimiter>,
 }
 
 /// Database handle wrapper.
@@ -137,21 +139,21 @@ async fn main() -> anyhow::Result<()> {
     let session_cache = SessionCache::new(Duration::from_secs(300), pool.clone());
     let rooms = RoomRegistry::new(settings.max_rooms);
 
+    let rate_limiter = Arc::new(RateLimiter::new(
+        settings.auth_rate_limit,
+        settings.auth_rate_window,
+    ));
     let state = AppState {
         settings: Arc::new(settings.clone()),
         db: DbHandle::new(pool),
         rooms: rooms.clone(),
         ai_router,
         session_cache: session_cache.clone(),
+        rate_limiter: rate_limiter.clone(),
     };
 
     // Build router.
     let cors = middleware::cors::build_cors_layer(&settings);
-    #[cfg(feature = "rate-limit")]
-    let rate_limiter = Arc::new(RateLimiter::new(
-        settings.auth_rate_limit,
-        settings.auth_rate_window,
-    ));
 
     let app = Router::new()
         .merge(routes::build_router(state.clone()))
@@ -167,10 +169,11 @@ async fn main() -> anyhow::Result<()> {
             middleware::metrics::track_http_request,
         ))
         .layer(axum::Extension(session_cache.clone()))
+        // A panic inside a handler must fail one request, not the connection
+        // or the whole task; the default is to drop the socket silently.
+        .layer(CatchPanicLayer::new())
         .layer(TraceLayer::new_for_http())
         .with_state(state);
-    #[cfg(feature = "rate-limit")]
-    let app = app.layer(axum::Extension(rate_limiter));
 
     // Start server with graceful shutdown.
     info!(addr = %settings.listen, "starting HTTP server");
@@ -231,6 +234,23 @@ async fn main() -> anyhow::Result<()> {
     info!("server shutdown complete");
 
     Ok(())
+}
+
+/// Throttle the credential endpoints per client IP.
+///
+/// Signing in hashes a password (~100 ms of CPU), so an unthrottled login
+/// route is both a brute-force surface and a cheap way to pin the server.
+/// Switched off only by `RATE_LIMIT_ENABLED=false`.
+async fn auth_rate_limit(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<axum::response::Response, AppError> {
+    if state.settings.rate_limit_enabled {
+        let ip = middleware::rate_limit::client_ip(&request, state.settings.trust_proxy);
+        state.rate_limiter.check(&ip)?;
+    }
+    Ok(next.run(request).await)
 }
 
 /// Middleware for WebSocket authentication.
