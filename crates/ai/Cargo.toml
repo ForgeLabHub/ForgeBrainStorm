@@ -1,0 +1,45 @@
+[package]
+name = "forgebrain-ai"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "AI provider abstraction layer for ForgeBrain - multi-provider support with fallback"
+license.workspace = true
+
+[lib]
+name = "forgebrain_ai"
+path = "src/lib.rs"
+
+[dependencies]
+# Workspace crates
+forgebrain-domain = { path = "../domain" }
+forgebrain-protocol = { path = "../protocol" }
+
+# Async runtime
+tokio = { workspace = true }
+async-trait = "0.1"
+
+# HTTP client
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling
+thiserror = { workspace = true }
+
+# Request IDs for GigaChat
+uuid = { workspace = true }
+
+# Concurrency
+dashmap = "6"
+
+# Logging
+tracing = { workspace = true }
+
+# Time
+chrono = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
