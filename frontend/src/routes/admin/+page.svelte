@@ -37,6 +37,12 @@ let providers = $state<string[]>([]);
 let activeProvider = $state('');
 let cached = $state({ questions_cached: 0, hints_cached: 0 });
 
+// Admin spectate state
+let spectatingRoom = $state<AdminRoom | null>(null);
+let spectateWs = $state<WebSocket | null>(null);
+let spectateState = $state<any>(null);
+let spectateMessages = $state<Array<{type: string, data: any}>>([]);
+
 // Admin abilities work from the panel, without joining the room as a player.
 let powerRoom = $state('');
 let powerPlayers = $state<AdminRoomPlayer[]>([]);
@@ -235,6 +241,86 @@ roomDetail = null;
 act(async () => {
 roomDetail = await api.adminRoomDetail(room.code);
 }, `Комната ${room.code}: детали загружены`);
+}
+
+async function spectateRoom(room: AdminRoom) {
+// Close existing spectate if any
+if (spectateWs) {
+spectateWs.close();
+spectateWs = null;
+}
+
+spectatingRoom = room;
+spectateState = null;
+spectateMessages = [];
+
+// Get WebSocket URL
+const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+const wsHost = window.location.host;
+const wsUrl = `${wsProtocol}//${wsHost}/ws`;
+
+try {
+const ws = new WebSocket(wsUrl);
+spectateWs = ws;
+
+ws.onopen = () => {
+// Send admin_spectate_join message
+ws.send(JSON.stringify({
+type: 'admin_spectate_join',
+data: { code: room.code }
+}));
+};
+
+ws.onmessage = (event) => {
+try {
+const msg = JSON.parse(event.data);
+// Store messages for display
+spectateMessages = [...spectateMessages.slice(-50), msg]; // Keep last 50 messages
+
+// Update state if it's a state message
+if (msg.type === 'admin_spectate_state') {
+spectateState = msg.data;
+} else if (msg.type === 'players') {
+// Update players in state
+if (spectateState) {
+spectateState = { ...spectateState, players: msg.data.players };
+}
+} else if (msg.type === 'question') {
+// Update question in state
+if (spectateState) {
+spectateState = { ...spectateState, question: msg.data };
+}
+}
+} catch (e) {
+console.error('Failed to parse spectate message:', e);
+}
+};
+
+ws.onerror = (error) => {
+console.error('Spectate WebSocket error:', error);
+};
+
+ws.onclose = () => {
+spectateWs = null;
+};
+} catch (error) {
+console.error('Failed to connect to spectate:', error);
+spectatingRoom = null;
+}
+}
+
+function stopSpectating() {
+if (spectateWs) {
+spectateWs.send(JSON.stringify({
+type: 'admin_spectate_leave',
+data: {}
+}));
+spectateWs.close();
+spectateWs = null;
+}
+spectatingRoom = null;
+spectateState = null;
+spectateMessages = [];
 }
 
 async function kickPlayer(player: AdminRoomPlayer) {
@@ -532,6 +618,9 @@ class="rounded-md border border-line bg-ink-850 px-2 py-1 text-xs"
 <button onclick={() => openRoom(room)} disabled={busy} class="rounded-md border border-line px-3 py-1.5 text-xs text-dim hover:text-chalk">
 Детали
 </button>
+<button onclick={() => spectateRoom(room)} disabled={busy} class="rounded-md border border-amber/40 px-3 py-1.5 text-xs text-amber hover:bg-amber/10">
+👁 Наблюдать
+</button>
 <button onclick={() => closeRoom(room)} class="rounded-md border border-coral/40 px-3 py-1.5 text-xs text-coral">
 Закрыть комнату
 </button>
@@ -764,5 +853,119 @@ class="rounded-md border border-coral/40 px-2 py-1 text-xs text-coral disabled:o
 </ul>
 {/if}
 {/if}
+</div>
+{/if}
+
+{#if spectatingRoom}
+<!-- Admin Spectate Overlay -->
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/90 backdrop-blur-sm p-4">
+<div class="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl border border-amber/30 bg-ink-900 p-6 shadow-2xl">
+<div class="mb-4 flex items-center justify-between">
+<div>
+<h2 class="font-display text-2xl tracking-wider text-amber">👁 Наблюдение за комнатой</h2>
+<p class="text-sm text-dim">Комната: {spectatingRoom.code} · {spectatingRoom.topic}</p>
+</div>
+<button onclick={stopSpectating} class="rounded-lg border border-line px-4 py-2 text-sm text-dim hover:text-chalk">
+✕ Закрыть
+</button>
+</div>
+
+{#if spectateState}
+<div class="space-y-4">
+<!-- Room Info -->
+<div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+<div class="rounded-lg border border-line bg-ink-850 p-3">
+<p class="text-xs text-dim">Состояние</p>
+<p class="text-lg font-semibold">{spectateState.state}</p>
+</div>
+<div class="rounded-lg border border-line bg-ink-850 p-3">
+<p class="text-xs text-dim">Режим</p>
+<p class="text-lg font-semibold">{spectateState.mode}</p>
+</div>
+<div class="rounded-lg border border-line bg-ink-850 p-3">
+<p class="text-xs text-dim">Вопрос</p>
+<p class="text-lg font-semibold">{spectateState.current_q + 1}/{spectateState.total_q}</p>
+</div>
+<div class="rounded-lg border border-line bg-ink-850 p-3">
+<p class="text-xs text-dim">Хост</p>
+<p class="text-lg font-semibold truncate">{spectateState.host}</p>
+</div>
+</div>
+
+<!-- Question (if playing) -->
+{#if spectateState.question}
+<div class="rounded-lg border border-amber/30 bg-amber/5 p-4">
+<p class="mb-2 text-xs text-amber">Текущий вопрос (виден только админу)</p>
+<p class="text-sm">{spectateState.question.question}</p>
+{#if spectateState.question.options}
+<ul class="mt-2 space-y-1 text-xs text-dim">
+{#each spectateState.question.options as option, i}
+<li class={i === spectateState.question.correct_index ? 'text-mint font-semibold' : ''}>
+{i + 1}. {option} {i === spectateState.question.correct_index ? '✓' : ''}
+</li>
+{/each}
+</ul>
+{/if}
+</div>
+{/if}
+
+<!-- Players -->
+<div class="rounded-lg border border-line bg-ink-850 p-4">
+<h3 class="mb-3 text-sm font-semibold text-amber">Игроки ({spectateState.players?.length || 0})</h3>
+<div class="space-y-2">
+{#if spectateState.players && spectateState.players.length > 0}
+{#each spectateState.players as player}
+<div class="flex items-center justify-between rounded-md border border-line/60 bg-ink-900 p-2">
+<div class="flex-1 min-w-0">
+<p class="text-sm font-medium truncate">{player.name}</p>
+<p class="text-xs text-dim">
+{#if player.eliminated}
+<span class="text-coral">выбыл</span>
+{:else}
+<span class="text-mint">в игре</span>
+{/if}
+{#if !player.connected}
+<span class="ml-2">офлайн</span>
+{/if}
+</p>
+</div>
+<div class="text-right">
+<p class="text-lg font-semibold text-amber">{player.score}</p>
+<p class="text-xs text-dim">очков</p>
+</div>
+</div>
+{/each}
+{:else}
+<p class="text-sm text-dim">Нет игроков</p>
+{/if}
+</div>
+</div>
+
+<!-- Chat Lock Status -->
+{#if spectateState.chat_locked}
+<div class="rounded-lg border border-coral/30 bg-coral/5 p-3 text-sm text-coral">
+⚠️ Чат заморожен администратором
+</div>
+{/if}
+</div>
+{:else}
+<div class="py-12 text-center text-dim">
+<p class="text-sm">Подключение к комнате...</p>
+</div>
+{/if}
+
+<!-- Recent Messages -->
+<div class="mt-4 rounded-lg border border-line bg-ink-850 p-4">
+<h3 class="mb-2 text-xs font-semibold text-dim">Последние события ({spectateMessages.length})</h3>
+<div class="max-h-48 overflow-y-auto space-y-1 text-xs">
+{#each spectateMessages.slice(-10).reverse() as msg}
+<div class="flex gap-2 rounded bg-ink-900 p-2">
+<span class="shrink-0 text-amber">{msg.type}</span>
+<span class="truncate text-dim">{JSON.stringify(msg.data).substring(0, 100)}</span>
+</div>
+{/each}
+</div>
+</div>
+</div>
 </div>
 {/if}

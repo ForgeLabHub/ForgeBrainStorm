@@ -1524,6 +1524,139 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 send_json(&out_tx, json!({"type": "proposals_list", "data": payload}));
             }
 
+            "admin_spectate_join" => {
+                // Admin spectator joins a room to observe without participating.
+                // Only admins can use this message type.
+                if !auth.role.is_admin() {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Только администраторы могут наблюдать за комнатами"}}),
+                    );
+                    continue;
+                }
+
+                let code = message["data"]["code"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_uppercase();
+
+                let Some(room) = state.rooms.get_arc(&code) else {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Комната не найдена", "code": "room_not_found"}}),
+                    );
+                    continue;
+                };
+
+                if room.read().closed {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Комната закрыта", "code": "room_closed"}}),
+                    );
+                    continue;
+                }
+
+                // If admin is already spectating a different room, leave it first
+                if let Some(old_room) = room_arc.as_ref() {
+                    let mut old = old_room.write();
+                    old.remove_admin_spectator(&sid);
+                }
+                // Abort any existing forwarder from previous spectate
+                if let Some(handle) = forwarder.take() {
+                    handle.abort();
+                }
+
+                let (subscription, state_snapshot) = {
+                    let mut room = room.write();
+                    room.add_admin_spectator(sid.clone());
+                    room.touch();
+                    
+                    // Build complete room state snapshot for the admin spectator
+                    let players: Vec<Value> = room
+                        .players
+                        .values()
+                        .map(|p| {
+                            json!({
+                                "name": p.display_name,
+                                "score": p.score,
+                                "team": p.team,
+                                "answered": p.answered,
+                                "eliminated": p.is_spectator,
+                                "connected": !p.is_disconnected(),
+                            })
+                        })
+                        .collect();
+
+                    let question = if room.state == RoomState::Playing {
+                        room.questions.get(room.current_q).cloned()
+                    } else {
+                        None
+                    };
+
+                    let snapshot = json!({
+                        "type": "admin_spectate_state",
+                        "data": {
+                            "code": room.code,
+                            "topic": room.settings.topic,
+                            "mode": room.settings.mode.as_str(),
+                            "state": format!("{:?}", room.state).to_lowercase(),
+                            "host": room.host_name,
+                            "players": players,
+                            "current_q": room.current_q,
+                            "total_q": room.settings.question_count,
+                            "question": question,
+                            "chat_locked": room.chat_locked,
+                            "admin_spectator_count": room.admin_spectator_count(),
+                        }
+                    });
+                    
+                    (room.tx.subscribe(), snapshot)
+                };
+
+                room_arc = Some(room.clone());
+                
+                // Subscribe to room broadcasts
+                let mut rx = subscription;
+                let out_tx_fwd = out_tx.clone();
+                let admin_sid = sid.clone();
+                let admin_room = room.clone();
+                
+                forwarder = Some(tokio::spawn(async move {
+                    while let Ok(msg) = rx.recv().await {
+                        // Forward all room events to admin spectator
+                        // (except player-specific messages that don't apply)
+                        if let Ok(parsed) = serde_json::from_str::<Value>(&msg) {
+                            let msg_type = parsed["type"].as_str().unwrap_or_default();
+                            // Skip messages that are only relevant to players
+                            if !matches!(msg_type, "power_ups" | "cheat_result" | "cheat_no_effect") {
+                                if out_tx_fwd.send(msg).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    // Clean up when forwarder exits
+                    admin_room.write().remove_admin_spectator(&admin_sid);
+                }));
+
+                send_json(&out_tx, state_snapshot);
+                info!(room = %code, user_id = auth.user_id, "admin started spectating");
+            }
+
+            "admin_spectate_leave" => {
+                // Admin spectator leaves the room they're observing.
+                if let Some(room) = room_arc.as_ref() {
+                    let mut room = room.write();
+                    room.remove_admin_spectator(&sid);
+                    info!(room = %room.code, user_id = auth.user_id, "admin stopped spectating");
+                }
+                room_arc = None;
+                if let Some(handle) = forwarder.take() {
+                    handle.abort();
+                }
+                send_json(&out_tx, json!({"type": "admin_spectate_left", "data": {}}));
+            }
+
             other => debug!(
                 user_id = auth.user_id,
                 kind = other,
@@ -1539,6 +1672,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
         let mut events = Vec::new();
         {
             let mut room = room.write();
+            // Remove admin spectator if they were spectating
+            room.remove_admin_spectator(&sid);
+            
             if room.state == RoomState::Waiting {
                 room.players.remove(&sid);
             } else if let Some(player) = room.players.get_mut(&sid) {
