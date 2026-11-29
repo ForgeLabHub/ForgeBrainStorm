@@ -107,7 +107,7 @@
 						type="button"
 						onclick={() => throwEmoji(emoji)}
 						disabled={muted || locked || !canChat}
-						class="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-base leading-none transition hover:border-blue-400/40 hover:bg-blue-500/10 disabled:opacity-40"
+						class="emoji rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-base leading-none transition hover:border-blue-400/40 hover:bg-blue-500/10 disabled:opacity-40"
 						title="Кинуть {emoji}"
 					>
 						{emoji}

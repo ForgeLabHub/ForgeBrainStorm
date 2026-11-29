@@ -11,8 +11,9 @@ type AdminUser,
 type Role
 } from '$lib/api';
 import { onMount } from 'svelte';
+import { confirmAction } from '$lib/confirm';
 
-type Tab = 'overview' | 'users' | 'rooms' | 'sessions' | 'audit';
+type Tab = 'overview' | 'users' | 'rooms' | 'powers' | 'sessions' | 'audit';
 
 let loading = $state(true);
 let denied = $state(false);
@@ -35,6 +36,12 @@ let broadcastText = $state('');
 let providers = $state<string[]>([]);
 let activeProvider = $state('');
 let cached = $state({ questions_cached: 0, hints_cached: 0 });
+
+// Admin abilities work from the panel, without joining the room as a player.
+let powerRoom = $state('');
+let powerPlayers = $state<AdminRoomPlayer[]>([]);
+let powerTarget = $state('');
+let peek = $state<{ question: string; options: string[]; correct_index: number } | null>(null);
 
 const ROLE_LABEL: Record<Role, string> = { player: 'Игрок', cheater: 'Читер', admin: 'Админ' };
 const ROLE_STYLE: Record<Role, string> = {
@@ -110,6 +117,60 @@ busy = false;
 }
 }
 
+async function loadPowerPlayers(code: string) {
+try {
+const detail = await api.adminRoomDetail(code);
+powerPlayers = detail.players;
+} catch (error) {
+notice = error instanceof Error ? error.message : 'Не удалось загрузить комнату';
+}
+}
+
+async function pickPowerRoom(code: string) {
+powerRoom = code;
+powerTarget = '';
+powerPlayers = [];
+peek = null;
+if (!code) return;
+await loadPowerPlayers(code);
+}
+
+async function useAbility(power: 'peek' | 'freeze' | 'steal' | 'double') {
+if (!powerRoom) {
+notice = 'Выберите комнату';
+return;
+}
+if ((power === 'steal' || power === 'double') && !powerTarget) {
+notice = 'Выберите игрока';
+return;
+}
+if (power === 'steal' || power === 'double' || power === 'freeze') {
+const labels = {
+freeze: ['Заморозить раунд?', 'Таймер текущего вопроса продлится на 10 секунд для всех игроков.'],
+steal: ['Забрать очки?', `У ${powerTarget} спишутся очки, как при краже.`],
+double: ['Удвоить очки?', `Очки ${powerTarget} в этой партии удвоятся.`]
+} as const;
+const [title, body] = labels[power];
+const ok = await confirmAction({ title, body, confirmLabel: 'Применить', danger: true });
+if (!ok) return;
+}
+busy = true;
+try {
+const response = await api.adminAbility(powerRoom, power, power === 'peek' ? undefined : powerTarget);
+if (power === 'peek') {
+peek = response.result as unknown as typeof peek;
+notice = 'Правильный ответ подсмотрен';
+} else {
+notice = 'Способность применена';
+}
+await loadPowerPlayers(powerRoom);
+} catch (error) {
+notice = error instanceof Error ? error.message : 'Не удалось применить способность';
+} finally {
+busy = false;
+}
+}
+
 function setRole(user: AdminUser, role: Role) {
 if (user.role === role) return;
 act(() => api.adminSetRole(user.user_id, role), `${user.username}: роль «${ROLE_LABEL[role]}»`);
@@ -127,12 +188,25 @@ function reset(user: AdminUser) {
 act(() => api.adminResetUser(user.user_id), `${user.username}: статистика обнулена`);
 }
 
-function remove(user: AdminUser) {
-if (!confirm(`Удалить аккаунт ${user.username}? Это необратимо.`)) return;
+async function remove(user: AdminUser) {
+const ok = await confirmAction({
+title: `Удалить аккаунт ${user.username}?`,
+body: 'Партии, очки и сессии исчезнут вместе с ним. Отменить это нельзя.',
+confirmLabel: 'Удалить',
+danger: true
+});
+if (!ok) return;
 act(() => api.adminDeleteUser(user.user_id), `${user.username} удалён`);
 }
 
-function closeRoom(room: AdminRoom) {
+async function closeRoom(room: AdminRoom) {
+const ok = await confirmAction({
+title: `Закрыть комнату ${room.code}?`,
+body: 'Игра прервётся у всех игроков комнаты.',
+confirmLabel: 'Закрыть',
+danger: true
+});
+if (!ok) return;
 act(() => api.adminCloseRoom(room.code), `Комната ${room.code} закрыта`);
 }
 
@@ -163,8 +237,15 @@ roomDetail = await api.adminRoomDetail(room.code);
 }, `Комната ${room.code}: детали загружены`);
 }
 
-function kickPlayer(player: AdminRoomPlayer) {
+async function kickPlayer(player: AdminRoomPlayer) {
 if (!roomDetail) return;
+const ok = await confirmAction({
+title: `Удалить ${player.name} из комнаты?`,
+body: 'Игрок вернётся только по коду, если комната ещё жива.',
+confirmLabel: 'Удалить',
+danger: true
+});
+if (!ok) return;
 act(
 () =>
 api.adminKick(
@@ -249,7 +330,7 @@ finished: 'Итоги'
 </header>
 
 <div class="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-{#each [['overview', 'Обзор'], ['users', 'Игроки'], ['rooms', 'Комнаты'], ['sessions', 'Сессии'], ['audit', 'Журнал']] as const as [key, label]}
+{#each [['overview', 'Обзор'], ['users', 'Игроки'], ['rooms', 'Комнаты'], ['powers', 'Способности'], ['sessions', 'Сессии'], ['audit', 'Журнал']] as const as [key, label]}
 <button
 class="shrink-0 rounded-lg border px-4 py-2 text-sm transition
 {tab === key ? 'border-amber/40 bg-amber/10 text-amber' : 'border-line bg-ink-900 text-dim hover:text-chalk'}"
@@ -543,6 +624,74 @@ class="rounded-md border border-coral/40 px-2 py-1 text-xs text-coral disabled:o
 </div>
 </section>
 {/if}
+{/if}
+
+{#if tab === 'powers'}
+<div class="space-y-4">
+<p class="text-sm text-dim">
+Способности читера доступны администратору без входа в комнату: выберите комнату, затем примените
+эффект к ней или к игроку.
+</p>
+
+<div class="grid gap-3 sm:grid-cols-2">
+<label class="block">
+<span class="text-xs uppercase tracking-wide text-dim">Комната</span>
+<select
+class="mt-1 w-full rounded-lg border border-line bg-ink-900 px-3 py-2 text-sm"
+value={powerRoom}
+onchange={(event) => pickPowerRoom(event.currentTarget.value)}
+>
+<option value="">— выберите —</option>
+{#each rooms as room}
+<option value={room.code}>{room.code} · {room.topic}</option>
+{/each}
+</select>
+</label>
+
+<label class="block">
+<span class="text-xs uppercase tracking-wide text-dim">Игрок</span>
+<select
+class="mt-1 w-full rounded-lg border border-line bg-ink-900 px-3 py-2 text-sm"
+bind:value={powerTarget}
+disabled={powerPlayers.length === 0}
+>
+<option value="">— выберите —</option>
+{#each powerPlayers as player}
+<option value={player.name}>{player.name}</option>
+{/each}
+</select>
+</label>
+</div>
+
+<div class="flex flex-wrap gap-2">
+<button onclick={() => useAbility('peek')} disabled={busy || !powerRoom} class="min-h-10 rounded-lg border border-azure/40 bg-azure/10 px-4 text-sm text-azure disabled:opacity-40">
+Подсмотреть ответ
+</button>
+<button onclick={() => useAbility('freeze')} disabled={busy || !powerRoom} class="min-h-10 rounded-lg border border-line bg-ink-900 px-4 text-sm text-chalk disabled:opacity-40">
++10 секунд
+</button>
+<button onclick={() => useAbility('steal')} disabled={busy || !powerTarget} class="min-h-10 rounded-lg border border-coral/40 bg-coral/10 px-4 text-sm text-coral disabled:opacity-40">
+Забрать очки
+</button>
+<button onclick={() => useAbility('double')} disabled={busy || !powerTarget} class="min-h-10 rounded-lg border border-amber/40 bg-amber/10 px-4 text-sm text-amber disabled:opacity-40">
+Удвоить очки
+</button>
+</div>
+
+{#if peek}
+<div class="rounded-xl2 border border-azure/30 bg-ink-900 p-4">
+<p class="text-xs uppercase tracking-wide text-dim">Текущий вопрос</p>
+<p class="mt-1 text-sm text-chalk">{peek.question}</p>
+<ol class="mt-2 space-y-1">
+{#each peek.options as option, index}
+<li class="rounded-md px-2 py-1 text-sm {index === peek.correct_index ? 'bg-mint/10 text-mint' : 'text-dim'}">
+{option}
+</li>
+{/each}
+</ol>
+</div>
+{/if}
+</div>
 {/if}
 
 {#if tab === 'sessions'}

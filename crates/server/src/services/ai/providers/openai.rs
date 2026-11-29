@@ -69,30 +69,7 @@ impl OpenAIProvider {
     }
 
     fn build_prompt(&self, request: &GenerationRequest) -> String {
-        let difficulty_map = match request.difficulty.as_str() {
-            "easy" => "simple, for school students",
-            "hard" => "difficult, for experts",
-            _ => "medium difficulty",
-        };
-
-        format!(
-            "Create {} quiz questions about \"{}\" at {} level.\n\
-             Each question must have exactly {} answer options.\n\
-             Return JSON format:\n\
-             {{\n\
-               \"questions\": [\n\
-                 {{\n\
-                   \"question\": \"question text\",\n\
-                   \"options\": [\"option1\", \"option2\", ...],\n\
-                   \"correct_index\": 0,\n\
-                   \"explanation\": \"explanation of correct answer\",\n\
-                   \"hint\": \"hint\"\n\
-                 }}\n\
-               ]\n\
-             }}\n\
-             Return ONLY JSON without additional text.",
-            request.count, request.topic, difficulty_map, request.num_options
-        )
+        crate::services::ai::prompt::question_set(request)
     }
 
     fn parse_questions(&self, content: &str) -> Result<Vec<AiQuestion>, AiError> {

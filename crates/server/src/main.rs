@@ -240,7 +240,7 @@ async fn main() -> anyhow::Result<()> {
         // or the whole task; the default is to drop the socket silently.
         .layer(CatchPanicLayer::new())
         .layer(TraceLayer::new_for_http())
-        .with_state(state);
+        .with_state(state.clone());
 
     // Start server with graceful shutdown.
     info!(addr = %settings.listen, "starting HTTP server");
@@ -279,7 +279,7 @@ async fn main() -> anyhow::Result<()> {
                 let timeout = std::time::Duration::from_secs(60);
                 
                 // Clean up disconnected players in all rooms
-                for (_, room_arc) in rooms.list() {
+                for (_, room_arc) in rooms.entries() {
                     let mut room = room_arc.write();
                     let to_remove: Vec<String> = room
                         .players

@@ -288,22 +288,22 @@
 					<h3 class="mb-4 text-lg font-semibold text-white">Достижения</h3>
 					<div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
 						<div class="rounded-xl bg-gradient-to-br from-yellow-500/20 to-orange-500/20 p-4 text-center">
-							<div class="text-3xl">🏆</div>
+							<div class="emoji text-3xl">🏆</div>
 							<div class="mt-2 text-sm font-medium text-white">Победитель</div>
 							<div class="text-xs text-slate-400">{profile.wins} побед</div>
 						</div>
 						<div class="rounded-xl bg-gradient-to-br from-blue-500/20 to-purple-500/20 p-4 text-center">
-							<div class="text-3xl">🎮</div>
+							<div class="emoji text-3xl">🎮</div>
 							<div class="mt-2 text-sm font-medium text-white">Геймер</div>
 							<div class="text-xs text-slate-400">{profile.games_played} игр</div>
 						</div>
 						<div class="rounded-xl bg-gradient-to-br from-green-500/20 to-emerald-500/20 p-4 text-center">
-							<div class="text-3xl">⭐</div>
+							<div class="emoji text-3xl">⭐</div>
 							<div class="mt-2 text-sm font-medium text-white">Опытный</div>
 							<div class="text-xs text-slate-400">Уровень {profile.level}</div>
 						</div>
 						<div class="rounded-xl bg-gradient-to-br from-pink-500/20 to-rose-500/20 p-4 text-center">
-							<div class="text-3xl">💎</div>
+							<div class="emoji text-3xl">💎</div>
 							<div class="mt-2 text-sm font-medium text-white">Богач</div>
 							<div class="text-xs text-slate-400">{profile.coins} монет</div>
 						</div>

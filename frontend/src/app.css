@@ -61,6 +61,13 @@ body {
 		border: 1px solid rgba(255, 255, 255, 0.05);
 	}
 
+	/* Custom display fonts carry no emoji glyphs, so emoji fall back to a
+	   missing-glyph box unless they get a colour-emoji family of their own. */
+	.emoji {
+		font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
+			'Twemoji Mozilla', 'EmojiOne Color', sans-serif;
+	}
+
 	.glass-strong {
 		background: rgba(255, 255, 255, 0.05);
 		backdrop-filter: blur(20px);
