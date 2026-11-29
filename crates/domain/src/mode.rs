@@ -72,6 +72,7 @@ impl GameMode {
         }
     }
 
+    /// Wire name used by the API and the client.
     pub fn as_str(self) -> &'static str {
         match self {
             GameMode::Classic => "classic",

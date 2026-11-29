@@ -2,6 +2,7 @@
 	import { modeLabel } from '$lib/ui';
 	import Icon, { type IconName } from '$lib/Icon.svelte';
 	import { page } from '$app/stores';
+	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
         import { ws } from '$lib/ws';
 	import { onMount, onDestroy } from 'svelte';
@@ -61,6 +62,9 @@
 	let gamePhase: 'waiting' | 'preparing' | 'playing' | 'result' | 'finished' = $state('waiting');
 	let questionSource = $state('');
 	let isHost = $state(false);
+	let myName = $state('');
+	let spectating = $state(false);
+	let copied = $state(false);
 	let topic = $state('');
 	let mode = $state('');
 	let error = $state('');
@@ -168,7 +172,9 @@
 		});
 		ws.on('room_joined', (data: any) => {
 			isHost = data.is_host;
+			spectating = Boolean(data.is_spectator);
 			myId = typeof data.sid === 'string' ? data.sid : '';
+			myName = [...(data.players ?? [])].find((p: any) => p.id === myId)?.name ?? '';
 			topic = data.topic || '';
 			mode = data.mode || 'classic';
 			modeTitle = data.mode_title || '';
@@ -337,6 +343,18 @@
 		ws.on('chat_cleared', () => {
 			chatMessages = [];
 		});
+		ws.on('host_changed', (data: any) => {
+			// The server moved the crown; without this the new host has no start
+			// button and the room stalls on the next round.
+			const nextHost = typeof data?.host === 'string' ? data.host : '';
+			isHost = nextHost !== '' && nextHost === myName;
+			players = players.map((player) => ({ ...player, is_host: player.name === nextHost }));
+			if (isHost) cheatNotice = 'Хост вышел — теперь комнатой управляете вы';
+		});
+		ws.on('room_closed', (data: any) => {
+			roomMissing = true;
+			error = data?.message || 'Комната закрыта';
+		});
 		ws.on('kicked', (data: any) => {
 			roomMissing = true;
 			error = data?.message || 'Вас удалили из комнаты';
@@ -438,6 +456,11 @@
 				roomMissing = true;
 				return;
 			}
+			if (data?.code === 'room_full') {
+				roomMissing = true;
+				error = data.message || 'В комнате нет свободных мест';
+				return;
+			}
 			if (typeof data?.code === 'string' && data.code.startsWith('cheat')) {
 				cheatNotice = data.message || 'Способность не сработала';
 				return;
@@ -451,6 +474,10 @@
 	});
 
 	onDestroy(() => {
+		// The socket is a singleton: without this, the destroyed page keeps reacting
+		// to `connected` and silently rejoins the room the player just left.
+		ws.clearHandlers();
+		ws.disconnect();
 		stopTimer();
 		if (blindTimer) clearInterval(blindTimer);
 	});
@@ -495,6 +522,27 @@
 	function usePowerUp(kind: PowerUpKind) {
 		if (gamePhase !== 'playing' || !powerUps.includes(kind)) return;
 		ws.send('use_power_up', { power_up: kind });
+	}
+
+	async function copyCode() {
+		try {
+			await navigator.clipboard.writeText(roomCode);
+			copied = true;
+			setTimeout(() => (copied = false), 1600);
+		} catch {
+			copied = false;
+		}
+	}
+
+	function leaveRoom() {
+		ws.send('leave_room', {});
+		void goto('/lobby');
+	}
+
+	function closeRoom() {
+		if (!confirm('Закрыть комнату для всех игроков?')) return;
+		ws.send('close_room', {});
+		void goto('/lobby');
 	}
 
 	function startGame() {
@@ -580,7 +628,27 @@
 			{/if}
 		</div>
 		{#if !roomMissing}
-			<div class="flex items-center gap-4">
+			<div class="flex items-center gap-2">
+				<button
+					onclick={copyCode}
+					class="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10"
+				>
+					{copied ? 'Скопировано' : 'Код'}
+				</button>
+				<button
+					onclick={leaveRoom}
+					class="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10"
+				>
+					Покинуть
+				</button>
+				{#if isHost}
+					<button
+						onclick={closeRoom}
+						class="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-300 transition hover:bg-red-500/20"
+					>
+						Закрыть
+					</button>
+				{/if}
 				<div class="text-right">
 					<div class="text-xs text-slate-500">Игроков</div>
 					<div class="text-2xl font-bold text-white">{players.length}</div>
@@ -606,6 +674,12 @@
 			</div>
 		</div>
 	{:else}
+	{#if spectating}
+		<div class="mb-4 flex items-center gap-3 rounded-xl border border-blue-500/20 bg-blue-500/10 p-4 text-blue-300">
+			<Icon name="eye" class="h-5 w-5 flex-shrink-0" />
+			Вы наблюдатель: игра уже идёт, ответы недоступны.
+		</div>
+	{/if}
 	{#if error}
 		<div class="mb-4 flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-red-400">
 			<svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
@@ -850,7 +924,7 @@
 							{@const isHidden = hiddenOptions.includes(i)}
 							<button
 								onclick={() => submitAnswer(i)}
-								disabled={selectedAnswer !== null || isHidden || eliminated || blindSeconds > 0}
+								disabled={spectating || selectedAnswer !== null || isHidden || eliminated || blindSeconds > 0}
 								class="group relative overflow-hidden rounded-xl border p-5 text-left transition-all {
 									isHidden
 										? 'border-white/5 bg-white/[0.01] opacity-30 line-through'

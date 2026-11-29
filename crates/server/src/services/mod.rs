@@ -5,4 +5,6 @@ pub mod ai;
 pub mod audit;
 pub mod history;
 pub mod leaderboard;
+pub mod question_bank;
 pub mod questions;
+pub mod registry;

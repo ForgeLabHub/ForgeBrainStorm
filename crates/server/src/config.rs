@@ -89,6 +89,14 @@ pub struct Settings {
     /// Disconnect grace period in seconds.
     #[serde(default = "default_grace_period")]
     pub disconnect_grace_secs: u64,
+
+    /// Account that becomes an administrator on registration.
+    ///
+    /// This is how a fresh deployment gets its first admin: set
+    /// `BOOTSTRAP_ADMIN_USERNAME` before the first registration. Leaving it
+    /// empty means nobody gets the role except by an existing admin's action.
+    #[serde(default)]
+    pub bootstrap_admin_username: Option<String>,
 }
 
 /// AI provider configuration.
@@ -213,6 +221,9 @@ impl Settings {
         if let Some(v) = var("REDIS_URL") {
             self.redis_url = v;
         }
+        if let Some(v) = var("BOOTSTRAP_ADMIN_USERNAME") {
+            self.bootstrap_admin_username = Some(v);
+        }
         if let Some(v) = var("PORT") {
             if let Ok(port) = v.parse::<u16>() {
                 self.listen.set_port(port);
@@ -319,6 +330,7 @@ mod tests {
             max_rooms: 200,
             max_players: 30,
             disconnect_grace_secs: 30,
+            bootstrap_admin_username: None,
         }
     }
 

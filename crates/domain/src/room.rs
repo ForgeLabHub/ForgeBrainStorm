@@ -1,77 +1,82 @@
-//! Room domain logic - pure business rules without I/O
+//! Room model: settings, lifecycle and the rules that mutate it.
 //!
-//! This module contains room state machine, settings, and game logic.
-//! Infrastructure concerns (broadcast channels, timers, database) are in server crate.
+//! Pure data plus deterministic transitions. The in-memory registry, the
+//! broadcast channel plumbing and the HTTP snapshots live in the server crate.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use rand::Rng;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use tokio::sync::broadcast;
 
-use crate::mode::GameMode;
+use crate::chat::ChatLog;
+use crate::cheat::{BLIND_SECS, LEECH_POINTS};
+use crate::mode::{GameMode, TEAM_NAMES};
 use crate::player::Player;
 use crate::proposal::{Proposal, ProposalType};
 
-/// Room lifecycle states
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Room lifecycle states. Transitions are CAS-protected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RoomState {
-    /// Waiting for players to join
+    /// Lobby: players joining, settings still adjustable.
     Waiting,
-    /// Starting the game
+    /// Questions are being generated; the clock has not started.
     Starting,
-    /// Game in progress
+    /// A question is live and answers are accepted.
     Playing,
-    /// Game finished
+    /// Every question was played; results are shown.
     Finished,
-    /// Error state
+    /// Question generation failed; the host can retry.
     Error,
 }
 
-impl std::fmt::Display for RoomState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            RoomState::Waiting => write!(f, "waiting"),
-            RoomState::Starting => write!(f, "starting"),
-            RoomState::Playing => write!(f, "playing"),
-            RoomState::Finished => write!(f, "finished"),
-            RoomState::Error => write!(f, "error"),
-        }
-    }
-}
-
-/// Room settings - mutable by host before game starts
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Settings applied to a room (mutable by the host before start).
+#[derive(Debug, Clone, Serialize)]
 pub struct RoomSettings {
-    /// Room topic for question generation
+    /// Topic the questions are generated for.
     pub topic: String,
-    /// Game mode
+    /// Rule set: lives, clock and scoring all come from here.
     pub mode: GameMode,
-    /// Maximum players allowed
+    /// Cap advertised to the lobby; enforced on join.
     pub max_players: usize,
-    /// Number of questions
+    #[serde(default = "default_question_count")]
+    /// Questions per game (mode may override).
     pub question_count: usize,
-    /// Number of answer options per question
+    #[serde(default = "default_num_options")]
+    /// Answer options per question.
     pub num_options: usize,
-    /// Timer duration in seconds
+    #[serde(default = "default_timer", alias = "timer_seconds")]
+    /// Seconds per question (mode may override).
     pub timer_secs: u64,
-    /// Difficulty level: easy, medium, hard
+    #[serde(default)]
+    /// `easy`, `medium` or `hard`; anything else falls back to `medium`.
     pub difficulty: String,
-    /// AI provider for question generation (None = auto)
+    /// Provider the host picked for question generation; `None` means the
+    /// router's own chain decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_provider: Option<String>,
+}
+
+fn default_question_count() -> usize {
+    10
+}
+fn default_num_options() -> usize {
+    4
+}
+fn default_timer() -> u64 {
+    30
 }
 
 impl Default for RoomSettings {
     fn default() -> Self {
         Self {
-            topic: "General Knowledge".into(),
+            topic: "Общие знания".into(),
             mode: GameMode::Classic,
             max_players: 30,
-            question_count: 10,
-            num_options: 4,
-            timer_secs: 30,
+            question_count: default_question_count(),
+            num_options: default_num_options(),
+            timer_secs: default_timer(),
             difficulty: "medium".into(),
             ai_provider: None,
         }
@@ -79,7 +84,7 @@ impl Default for RoomSettings {
 }
 
 impl RoomSettings {
-    /// Clamp values to safe ranges
+    /// Clamp values to safe ranges — applies to sandbox rooms too.
     pub fn clamp(&mut self) {
         self.question_count = self
             .mode
@@ -90,51 +95,68 @@ impl RoomSettings {
             .mode
             .timer_override()
             .unwrap_or_else(|| self.timer_secs.clamp(10, 120));
-        self.topic.truncate(200);
+        // `truncate` counts bytes and panics when it splits a character, so a
+        // 60-character emoji topic (240 bytes) killed the request task.
+        self.topic = self.topic.chars().take(200).collect();
         if !["easy", "medium", "hard"].contains(&self.difficulty.as_str()) {
             self.difficulty = "medium".into();
         }
     }
 }
 
-/// Room domain model - pure data and business logic
-#[derive(Debug, Clone)]
+/// A live room.
+#[derive(Debug)]
 pub struct Room {
-    /// Unique room code (6 characters)
+    /// Six-character join code.
     pub code: String,
-    /// Host user ID
+    /// Account that created the room; only it may start or close.
     pub host_user_id: i64,
-    /// Host display name
+    /// Display name of the host.
     pub host_name: String,
-    /// Current room state
+    /// Current lifecycle state.
     pub state: RoomState,
-    /// Room settings
+    /// Settings in force for this game.
     pub settings: RoomSettings,
-    /// Players in the room (keyed by session ID)
-    pub players: HashMap<String, Player>,
-    /// Questions for the game
+    /// Players keyed by session id.
+    pub players: HashMap<String, Player>, // keyed by sid
+    /// Question set for the current game.
     pub questions: Vec<serde_json::Value>,
-    /// Current question index
+    /// Index into `questions`.
     pub current_q: usize,
-    /// Game deadline (absolute time)
+    /// Absolute deadline of the live question.
     pub deadline: Option<Instant>,
-    /// When room was created
+    /// Creation time, used by the idle reaper.
     pub created_at: Instant,
-    /// Last activity timestamp
+    /// Last accepted client action, used by the idle reaper.
     pub last_activity: Instant,
-    /// When game started
+    /// Set when the first question goes out; used to record game duration.
     pub started_at: Option<Instant>,
-    /// Question token for idempotency
+    /// Broadcast channel for fan-out to all players in this room.
+    /// Messages are pre-serialised `{type, data}` JSON objects.
+    pub tx: broadcast::Sender<String>,
+    /// Monotonic token identifying the current question. Timer tasks compare
+    /// it before advancing so a stale timer can never skip a question.
     pub question_token: u64,
-    /// Active proposals
+    /// Where the current question set came from: `ai:<provider>`, `fallback`
+    /// or `cheat` once a cheater rewrote the question.
+    pub question_source: String,
+    /// Chat history and per-player flood control.
+    pub chat: ChatLog,
+    /// Set by an admin: chat and emoji are refused until it is lifted.
+    pub chat_locked: bool,
+    /// Set when an admin closes the room. Sockets are told to leave and every
+    /// further message is refused, so a closed room cannot keep playing on a
+    /// stale `Arc`.
+    pub closed: bool,
+    /// Settings changes proposed by players while the room is in the lobby.
     pub proposals: Vec<Proposal>,
-    /// Proposal counter for unique IDs
     proposal_counter: u64,
 }
 
 impl Room {
-    /// Create a new room
+    /// Create a waiting room with `settings` already clamped by the caller.
     pub fn new(code: String, host_user_id: i64, host_name: String, settings: RoomSettings) -> Self {
+        let (tx, _) = broadcast::channel(256);
         Self {
             code,
             host_user_id,
@@ -148,18 +170,24 @@ impl Room {
             created_at: Instant::now(),
             last_activity: Instant::now(),
             started_at: None,
+            tx,
             question_token: 0,
+            question_source: String::new(),
+            chat: ChatLog::new(),
+            chat_locked: false,
+            closed: false,
             proposals: Vec::new(),
             proposal_counter: 0,
         }
     }
 
-    /// Update last activity timestamp
+    /// Mark the room as active now, so the reaper leaves it alone.
     pub fn touch(&mut self) {
         self.last_activity = Instant::now();
     }
 
-    /// Calculate speed ratio (1.0 = full time, 0.0 = time's up)
+    /// Share of the clock still left (1.0 right after the question appears,
+    /// 0.0 at the buzzer). Modes with speed scoring turn this into points.
     pub fn speed_ratio(&self) -> f64 {
         let Some(deadline) = self.deadline else {
             return 1.0;
@@ -171,7 +199,7 @@ impl Room {
         (left / total).clamp(0.0, 1.0)
     }
 
-    /// Transition to Starting state
+    /// CAS transition: Waiting → Starting. Returns false if already taken.
     pub fn try_start(&mut self) -> bool {
         if self.state == RoomState::Waiting {
             self.state = RoomState::Starting;
@@ -181,96 +209,12 @@ impl Room {
         }
     }
 
-    /// Begin the game
-    pub fn begin(&mut self) -> bool {
-        match self.state {
-            RoomState::Waiting => {}
-            RoomState::Finished => self.reset_for_rematch(),
-            _ => return false,
-        }
-        self.state = RoomState::Starting;
-        true
-    }
-
-    /// Reset room for a new game
-    pub fn reset_for_rematch(&mut self) {
-        self.state = RoomState::Waiting;
-        self.questions.clear();
-        self.current_q = 0;
-        self.started_at = None;
-        self.deadline = None;
-        self.question_token += 1;
-        self.players.retain(|_, player| !player.is_disconnected());
-        for player in self.players.values_mut() {
-            player.reset_for_new_game();
-        }
-        self.touch();
-    }
-
-    /// Assign players to teams
-    pub fn assign_teams(&mut self) {
-        if !self.settings.mode.is_team() {
-            for player in self.players.values_mut() {
-                player.team = None;
-            }
-            return;
-        }
-
-        let mut seats: Vec<(Instant, String)> = self
-            .players
-            .values()
-            .map(|player| (player.joined_at, player.sid.clone()))
-            .collect();
-        seats.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-
-        let coop = self.settings.mode.is_coop();
-        for (index, (_, sid)) in seats.iter().enumerate() {
-            if let Some(player) = self.players.get_mut(&sid) {
-                player.team = Some(if coop {
-                    0
-                } else {
-                    (index % crate::mode::TEAM_NAMES.len()) as u8
-                });
-            }
-        }
-    }
-
-    /// Check if all players have answered
-    pub fn all_answered(&self) -> bool {
-        self.players
-            .values()
-            .filter(|p| !p.is_spectator && !p.is_disconnected())
-            .all(|p| p.answered)
-    }
-
-    /// Move to next question
-    pub fn advance_question(&mut self) -> bool {
-        self.current_q += 1;
-        self.current_q < self.questions.len()
-    }
-
-    /// Set questions and start playing
-    pub fn set_questions(&mut self, questions: Vec<serde_json::Value>) {
-        self.questions = questions;
-        self.current_q = 0;
-        self.question_token = 1;
-        self.state = RoomState::Playing;
-        self.started_at = Some(Instant::now());
-        self.deadline = Some(Instant::now() + Duration::from_secs(self.settings.timer_secs));
-        self.reset_answers();
-        self.touch();
-    }
-
-    /// Reset all player answers
-    pub fn reset_answers(&mut self) {
-        for player in self.players.values_mut() {
-            player.answered = false;
-            player.answer_index = None;
-            player.answer_time = None;
-        }
-    }
-
-    /// Create a new proposal
+    /// Take the room into a new game. A waiting room starts as it is; a finished
+    /// one is wiped first, so the host can run another round without the players
+    /// rejoining. Anything in between is refused — a mid-game call would let the
+    /// host erase the scores being played for.
+    /// Record a player's proposal and return its id. The proposer starts as
+    /// the only voter, which is what the UI shows as vote count 1.
     pub fn create_proposal(
         &mut self,
         proposer_sid: String,
@@ -281,107 +225,453 @@ impl Room {
     ) -> String {
         self.proposal_counter += 1;
         let id = format!("prop_{}_{}", self.code, self.proposal_counter);
-        let proposal = Proposal::new(
+        self.proposals.push(Proposal::new(
             id.clone(),
             proposer_sid,
             proposer_name,
             proposal_type,
             value,
             description,
-        );
-        self.proposals.push(proposal);
+        ));
+        // A lobby can run for hours; only the recent proposals stay usable.
         if self.proposals.len() > 50 {
             self.proposals.drain(0..self.proposals.len() - 50);
         }
         id
     }
 
-    /// Get proposal by ID
+    /// Look a proposal up by id.
     pub fn get_proposal(&self, id: &str) -> Option<&Proposal> {
-        self.proposals.iter().find(|p| p.id == id)
+        self.proposals.iter().find(|proposal| proposal.id == id)
     }
 
-    /// Get mutable proposal by ID
+    /// Mutable variant of [`Self::get_proposal`].
     pub fn get_proposal_mut(&mut self, id: &str) -> Option<&mut Proposal> {
-        self.proposals.iter_mut().find(|p| p.id == id)
+        self.proposals.iter_mut().find(|proposal| proposal.id == id)
     }
 
-    /// Remove proposal by ID
-    pub fn remove_proposal(&mut self, id: &str) -> bool {
-        let len_before = self.proposals.len();
-        self.proposals.retain(|p| p.id != id);
-        self.proposals.len() < len_before
+    /// Start (or restart after a finished game); false when already playing.
+    pub fn begin(&mut self) -> bool {
+        match self.state {
+            RoomState::Waiting => {}
+            RoomState::Finished => self.reset_for_rematch(),
+            _ => return false,
+        }
+        self.state = RoomState::Starting;
+        true
     }
 
-    /// Get active proposals
-    pub fn get_active_proposals(&self) -> Vec<&Proposal> {
-        self.proposals.iter().filter(|p| p.active).collect()
+    /// Clear the previous game and put the room back in `Waiting`.
+    pub fn reset_for_rematch(&mut self) {
+        self.state = RoomState::Waiting;
+        self.questions.clear();
+        self.current_q = 0;
+        self.started_at = None;
+        self.deadline = None;
+        // Bump the token so any in-flight timer becomes a no-op.
+        self.question_token += 1;
+        self.chat.clear();
+        self.players.retain(|_, player| !player.is_disconnected());
+        for player in self.players.values_mut() {
+            player.reset_for_new_game();
+        }
+        self.touch();
+    }
+
+    /// Seat players into teams by join order: alternating, so the sides stay
+    /// even to within one player. Other modes clear the field, which keeps a
+    /// rematch from carrying team badges into a free-for-all.
+    pub fn assign_teams(&mut self) {
+        if !self.settings.mode.is_team() {
+            for player in self.players.values_mut() {
+                player.team = None;
+            }
+            return;
+        }
+        let mut seats: Vec<(Instant, String)> = self
+            .players
+            .values()
+            .map(|player| (player.joined_at, player.sid.clone()))
+            .collect();
+        seats.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        let coop = self.settings.mode.is_coop();
+        for (index, (_, sid)) in seats.iter().enumerate() {
+            if let Some(player) = self.players.get_mut(sid) {
+                // Coop has a single side, so every player scores into the same pool.
+                player.team = Some(if coop {
+                    0
+                } else {
+                    (index % TEAM_NAMES.len()) as u8
+                });
+            }
+        }
+    }
+
+    /// True when every connected, non-spectating player has answered.
+    pub fn all_answered(&self) -> bool {
+        self.players
+            .values()
+            .filter(|p| !p.is_spectator && !p.is_disconnected())
+            .all(|p| p.answered)
+    }
+
+    /// Clear per-player answer state for the next question.
+    pub fn reset_answers(&mut self) {
+        for p in self.players.values_mut() {
+            p.answered = false;
+            p.answer_index = None;
+            p.answer_time = None;
+        }
+    }
+
+    /// Move to the next question; false when the set is exhausted.
+    pub fn advance_question(&mut self) -> bool {
+        self.current_q += 1;
+        self.current_q < self.questions.len()
+    }
+
+    /// Install a freshly generated question set and start playing.
+    pub fn set_questions(&mut self, questions: Vec<serde_json::Value>, source: &str) {
+        self.questions = questions;
+        self.question_source = source.to_string();
+        self.current_q = 0;
+        self.question_token = 1;
+        self.state = RoomState::Playing;
+        self.started_at = Some(Instant::now());
+        self.deadline = Some(Instant::now() + Duration::from_secs(self.settings.timer_secs));
+        self.reset_answers();
+        self.touch();
+    }
+
+    /// Resolve a cheat target: a socket id or a display name, case-insensitive.
+    /// Spectators and the cheater themselves are not valid victims.
+    pub fn resolve_victim(&self, needle: &str, cheater_sid: &str) -> Option<String> {
+        let needle = needle.trim();
+        if needle.is_empty() {
+            return None;
+        }
+        let lower = needle.to_lowercase();
+        self.players
+            .values()
+            .filter(|player| player.sid != cheater_sid && !player.is_spectator)
+            .find(|player| player.sid == needle || player.display_name.to_lowercase() == lower)
+            .map(|player| player.sid.clone())
+    }
+
+    /// Take over `victim`: their points move to `cheater` and they finish the
+    /// game as a spectator. Returns the victim's name and the points moved.
+    pub fn hijack(&mut self, cheater_sid: &str, victim_sid: &str) -> Option<(String, i64)> {
+        if cheater_sid == victim_sid {
+            return None;
+        }
+        let (name, points) = {
+            let victim = self.players.get_mut(victim_sid)?;
+            if victim.is_spectator {
+                return None;
+            }
+            let points = victim.score.max(0);
+            victim.score = 0;
+            victim.is_spectator = true;
+            victim.hijacked = true;
+            victim.answered = true;
+            victim.answer_index = None;
+            (victim.display_name.clone(), points)
+        };
+        let cheater = self.players.get_mut(cheater_sid)?;
+        cheater.score += points;
+        Some((name, points))
+    }
+
+    /// Take [`crate::domain::cheat::LEECH_POINTS`] from every other active
+    /// player. Scores never go below zero, so a player sitting at zero cannot
+    /// fund the cheater. Returns the number of victims and the points moved;
+    /// zero points means the power found nothing to do and the caller should
+    /// refund it.
+    pub fn leech(&mut self, cheater_sid: &str) -> (usize, i64) {
+        let victims: Vec<String> = self
+            .players
+            .values()
+            .filter(|player| player.sid != cheater_sid && !player.is_spectator && player.score > 0)
+            .map(|player| player.sid.clone())
+            .collect();
+
+        let mut taken = 0;
+        for victim in &victims {
+            if let Some(player) = self.players.get_mut(victim) {
+                let amount = player.score.min(LEECH_POINTS);
+                player.score -= amount;
+                taken += amount;
+            }
+        }
+        if let Some(cheater) = self.players.get_mut(cheater_sid) {
+            cheater.score += taken;
+        }
+        (victims.len(), taken)
+    }
+
+    /// Trade scores with the current leader. Returns the leader's name, the
+    /// cheater's old score and the leader's, so the room can be told what
+    /// happened. `None` when the cheater is already leading — swapping with
+    /// yourself would spend a use for nothing.
+    pub fn swap_with_leader(&mut self, cheater_sid: &str) -> Option<(String, i64, i64)> {
+        let (leader_sid, leader_score) = self
+            .players
+            .iter()
+            .filter(|(sid, player)| sid.as_str() != cheater_sid && !player.is_spectator)
+            .map(|(sid, player)| (sid.clone(), player.score))
+            .max_by_key(|(_, score)| *score)?;
+
+        let cheater_score = self.players.get(cheater_sid)?.score;
+        if leader_score <= cheater_score {
+            return None;
+        }
+
+        let leader_name = {
+            let leader = self.players.get_mut(&leader_sid)?;
+            leader.score = cheater_score;
+            leader.display_name.clone()
+        };
+        let cheater = self.players.get_mut(cheater_sid)?;
+        cheater.score = leader_score;
+
+        Some((leader_name, cheater_score, leader_score))
+    }
+
+    /// Silence `victim` for the rest of the game. `None` when they are already
+    /// muted, so the caller can refund the use.
+    pub fn mute(&mut self, victim_sid: &str) -> Option<String> {
+        let victim = self.players.get_mut(victim_sid)?;
+        if victim.muted {
+            return None;
+        }
+        victim.muted = true;
+        Some(victim.display_name.clone())
+    }
+
+    /// Curse `victim`: their next answer scores nothing. `None` when a curse is
+    /// already pending, because a second one would be wasted.
+    pub fn jinx(&mut self, victim_sid: &str) -> Option<String> {
+        let victim = self.players.get_mut(victim_sid)?;
+        if victim.jinxed {
+            return None;
+        }
+        victim.jinxed = true;
+        Some(victim.display_name.clone())
+    }
+
+    /// Blind `victim` for [`crate::domain::cheat::BLIND_SECS`]. Returns their
+    /// name, or `None` when they are already blind (the caller refunds).
+    pub fn blind(&mut self, victim_sid: &str) -> Option<String> {
+        let victim = self.players.get_mut(victim_sid)?;
+        if victim.is_blind() {
+            return None;
+        }
+        victim.blind_until = Some(Instant::now() + Duration::from_secs(BLIND_SECS));
+        Some(victim.display_name.clone())
+    }
+
+    /// Replace the current question with one the cheater wrote. Answers already
+    /// given are dropped so the whole room answers the new text.
+    pub fn rewrite_question(
+        &mut self,
+        text: String,
+        options: Vec<String>,
+        correct_index: usize,
+    ) -> bool {
+        if options.len() < 2 || correct_index >= options.len() {
+            return false;
+        }
+        let Some(slot) = self.questions.get_mut(self.current_q) else {
+            return false;
+        };
+        *slot = serde_json::json!({
+            "question": text,
+            "options": options,
+            "correct_index": correct_index,
+            "explanation": "Вопрос подменил читер. Верный ответ знает только он.",
+        });
+        self.question_source = "cheat".to_string();
+        self.reset_answers();
+        self.touch();
+        true
     }
 }
 
-/// Generate a random 6-character room code
-pub fn generate_room_code() -> String {
-    let mut rng = rand::thread_rng();
-    (0..6)
-        .map(|_| {
-            let idx = rng.gen_range(0..26);
-            (b'A' + idx) as char
-        })
-        .collect()
-}
-
+/// In-memory room registry.
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::Player;
 
-    #[test]
-    fn test_room_creation() {
-        let room = Room::new(
-            "ABC123".into(),
-            1,
-            "Host".into(),
-            RoomSettings::default(),
-        );
-        assert_eq!(room.code, "ABC123");
-        assert_eq!(room.state, RoomState::Waiting);
-    }
-
-    #[test]
-    fn test_room_state_transitions() {
-        let mut room = Room::new(
-            "ABC123".into(),
-            1,
-            "Host".into(),
-            RoomSettings::default(),
-        );
-
-        // Can start from Waiting
-        assert!(room.try_start());
-        assert_eq!(room.state, RoomState::Starting);
-
-        // Cannot start again
-        assert!(!room.try_start());
-    }
-
-    #[test]
-    fn test_room_settings_clamp() {
-        let mut settings = RoomSettings {
-            question_count: 100,
-            num_options: 10,
-            timer_secs: 300,
-            ..Default::default()
+    fn room_with_player(score: i64) -> Room {
+        let settings = RoomSettings {
+            topic: "Космос".into(),
+            ..RoomSettings::default()
         };
-        settings.clamp();
+        let mut room = Room::new("TEST01".into(), 1, "host".into(), settings);
+        let mut player = Player::new("sid".into(), "host".into(), Some(1), Some("host".into()));
+        player.score = score;
+        room.players.insert("sid".into(), player);
+        room.questions = vec![serde_json::json!({"question": "q"})];
+        room
+    }
 
-        assert_eq!(settings.question_count, 30);
-        assert_eq!(settings.num_options, 6);
-        assert_eq!(settings.timer_secs, 120);
+    fn room_with_two_players() -> Room {
+        let mut room = room_with_player(500);
+        let mut victim = Player::new("v1".into(), "Боря".into(), Some(2), Some("borya".into()));
+        victim.score = 300;
+        room.players.insert("v1".into(), victim);
+        room.state = RoomState::Playing;
+        room
     }
 
     #[test]
-    fn test_generate_room_code() {
-        let code = generate_room_code();
-        assert_eq!(code.len(), 6);
-        assert!(code.chars().all(|c| c.is_ascii_uppercase()));
+    fn a_victim_is_found_by_name_case_insensitively() {
+        let room = room_with_two_players();
+        assert_eq!(room.resolve_victim("боря", "sid"), Some("v1".into()));
+        assert_eq!(room.resolve_victim("v1", "sid"), Some("v1".into()));
+        // A cheater cannot target themselves, an unknown name, or nothing.
+        assert_eq!(room.resolve_victim("host", "sid"), None);
+        assert_eq!(room.resolve_victim("никого", "sid"), None);
+        assert_eq!(room.resolve_victim("   ", "sid"), None);
+    }
+
+    #[test]
+    fn hijacking_moves_the_points_and_benches_the_victim() {
+        let mut room = room_with_two_players();
+        let taken = room.hijack("sid", "v1").expect("hijacked");
+
+        assert_eq!(taken, ("Боря".into(), 300));
+        assert_eq!(room.players["sid"].score, 800);
+        assert_eq!(room.players["v1"].score, 0);
+        assert!(room.players["v1"].is_spectator);
+        assert!(room.players["v1"].hijacked);
+        // The victim is out of the game, so they no longer count as answering.
+        assert_eq!(room.resolve_victim("v1", "sid"), None);
+    }
+
+    #[test]
+    fn leeching_takes_from_everyone_but_never_below_zero() {
+        let mut room = room_with_two_players();
+        room.players.get_mut("v1").unwrap().score = 10;
+
+        let (victims, taken) = room.leech("sid");
+        assert_eq!(victims, 1);
+        assert_eq!(taken, 10);
+        assert_eq!(room.players["v1"].score, 0);
+        assert_eq!(room.players["sid"].score, 510);
+
+        // Nothing left to take: the caller refunds instead of charging again.
+        assert_eq!(room.leech("sid"), (0, 0));
+    }
+
+    #[test]
+    fn leeching_skips_spectators() {
+        let mut room = room_with_two_players();
+        room.players.get_mut("v1").unwrap().is_spectator = true;
+        assert_eq!(room.leech("sid"), (0, 0));
+    }
+
+    #[test]
+    fn swapping_scores_only_pays_off_when_behind() {
+        let mut room = room_with_two_players();
+        // The host has 500, the victim 300, so a swap would lose points.
+        assert!(room.swap_with_leader("sid").is_none());
+
+        room.players.get_mut("sid").unwrap().score = 100;
+        let (name, old, new) = room.swap_with_leader("sid").expect("swapped");
+        assert_eq!(name, "Боря");
+        assert_eq!((old, new), (100, 300));
+        assert_eq!(room.players["sid"].score, 300);
+        assert_eq!(room.players["v1"].score, 100);
+    }
+
+    #[test]
+    fn swapping_ignores_benched_players() {
+        let mut room = room_with_two_players();
+        room.players.get_mut("sid").unwrap().score = 100;
+        room.players.get_mut("v1").unwrap().is_spectator = true;
+        assert!(room.swap_with_leader("sid").is_none());
+    }
+
+    #[test]
+    fn muting_and_cursing_report_repeats() {
+        let mut room = room_with_two_players();
+        assert_eq!(room.mute("v1"), Some("Боря".into()));
+        assert_eq!(room.mute("v1"), None);
+        assert_eq!(room.jinx("v1"), Some("Боря".into()));
+        assert_eq!(room.jinx("v1"), None);
+        assert_eq!(room.mute("nobody"), None);
+    }
+
+    #[test]
+    fn blinding_sets_a_deadline_and_does_not_stack() {
+        let mut room = room_with_two_players();
+        assert_eq!(room.blind("v1"), Some("Боря".into()));
+        assert!(room.players["v1"].is_blind());
+        assert_eq!(room.blind("v1"), None, "a second blind would be wasted");
+        assert_eq!(room.blind("nobody"), None);
+    }
+
+    #[test]
+    fn an_already_benched_player_cannot_be_hijacked_twice() {
+        let mut room = room_with_two_players();
+        room.players.get_mut("v1").unwrap().is_spectator = true;
+        assert!(room.hijack("sid", "v1").is_none());
+    }
+
+    #[test]
+    fn rewriting_replaces_the_question_and_drops_the_answers() {
+        let mut room = room_with_two_players();
+        room.players.get_mut("v1").unwrap().answered = true;
+
+        let ok =
+            room.rewrite_question("Сколько будет 2+2?".into(), vec!["3".into(), "4".into()], 1);
+
+        assert!(ok);
+        let question = &room.questions[room.current_q];
+        assert_eq!(question["question"], "Сколько будет 2+2?");
+        assert_eq!(question["correct_index"], 1);
+        assert_eq!(room.question_source, "cheat");
+        assert!(!room.players["v1"].answered);
+    }
+
+    #[test]
+    fn a_rewrite_with_a_bad_correct_index_is_refused() {
+        let mut room = room_with_two_players();
+        assert!(!room.rewrite_question("Вопрос".into(), vec!["a".into()], 0));
+        assert!(!room.rewrite_question("Вопрос".into(), vec!["a".into(), "b".into()], 5));
+        assert_eq!(room.questions[0]["question"], "q");
+    }
+
+    #[test]
+    fn a_finished_room_can_play_again_from_zero() {
+        let mut room = room_with_player(900);
+        room.state = RoomState::Finished;
+
+        assert!(room.begin());
+        assert_eq!(room.state, RoomState::Starting);
+        assert_eq!(room.players["sid"].score, 0);
+        assert!(room.questions.is_empty());
+        assert_eq!(room.current_q, 0);
+        assert!(room.started_at.is_none());
+    }
+
+    #[test]
+    fn a_running_game_cannot_be_restarted_under_the_players() {
+        let mut room = room_with_player(300);
+        room.state = RoomState::Playing;
+
+        assert!(!room.begin());
+        assert_eq!(room.state, RoomState::Playing);
+        assert_eq!(room.players["sid"].score, 300);
+    }
+
+    #[test]
+    fn a_second_start_on_a_starting_room_is_refused() {
+        let mut room = room_with_player(0);
+        room.state = RoomState::Starting;
+
+        assert!(!room.begin());
     }
 }

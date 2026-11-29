@@ -18,7 +18,6 @@
 
 <button
   class="btn btn-{variant} btn-{size}"
-  {disabled}
   disabled={disabled || loading}
   on:click
 >

@@ -59,7 +59,7 @@ impl AuditRepository {
         .bind(reason)
         .execute(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
         Ok(())
     }
 
@@ -74,7 +74,7 @@ impl AuditRepository {
         .bind(limit)
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         Ok(entries)
     }
@@ -96,7 +96,7 @@ impl AuditRepository {
         .bind(limit)
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         Ok(entries)
     }
@@ -118,7 +118,7 @@ impl AuditRepository {
         .bind(limit)
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         Ok(entries)
     }
@@ -131,7 +131,7 @@ impl AuditRepository {
         .bind(days)
         .execute(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         Ok(result.rows_affected())
     }

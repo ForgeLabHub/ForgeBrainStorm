@@ -222,6 +222,11 @@ impl AiRouter {
                         match self.providers[idx].generate_questions(request).await {
                             Ok(mut response) => {
                                 response.provider_used = self.providers[idx].name().to_string();
+                                response.questions = response
+                                    .questions
+                                    .into_iter()
+                                    .filter_map(|question| question.sanitize(request.num_options))
+                                    .collect();
                                 if let Ok(mut circuits) = self.circuits.write() {
                                     if let Some(circuit) = circuits.get_mut(idx) {
                                         circuit.record_success();
@@ -287,6 +292,14 @@ impl AiRouter {
 
             match provider.generate_questions(request).await {
                 Ok(response) => {
+                    let response = GenerationResponse {
+                        questions: response
+                            .questions
+                            .into_iter()
+                            .filter_map(|question| question.sanitize(request.num_options))
+                            .collect(),
+                        ..response
+                    };
                     // Record success
                     if let Ok(mut circuits) = self.circuits.write() {
                         if let Some(cb) = circuits.get_mut(provider_idx) {

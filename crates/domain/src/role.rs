@@ -1,25 +1,28 @@
-//! Account roles and the registration codes that grant them.
+//! Account roles.
 //!
-//! Roles are a property of the account (`users.role`), not of the session, so
-//! signing in again never promotes or demotes anybody.
+//! A role belongs to the account (`users.role`), not to the session, so signing
+//! in again never promotes or demotes anybody. Privilege is granted by an
+//! existing administrator (`POST /api/admin/users/role`) or by the deployment's
+//! `BOOTSTRAP_ADMIN_USERNAME`. Nothing a player types at registration can raise
+//! their own role: the password is only ever compared against a stored hash.
 
 use serde::{Deserialize, Serialize};
 
-/// Password that creates an administrator account.
-pub const ADMIN_CODE: &str = "19112009";
-/// Password that creates a cheater account.
-pub const CHEAT_CODE: &str = "1778";
-
+/// Role stored in `users.role` and sent to the client as `role`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// Ordinary player.
     #[default]
     Player,
+    /// Player with private in-game abilities (see [`crate::cheat`]).
     Cheater,
+    /// Can open the admin panel and act on other accounts.
     Admin,
 }
 
 impl Role {
+    /// Wire representation used in the database and the API.
     pub fn as_str(self) -> &'static str {
         match self {
             Role::Player => "player",
@@ -28,6 +31,7 @@ impl Role {
         }
     }
 
+    /// Parse the wire representation; `None` for an unknown role.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "player" => Some(Role::Player),
@@ -37,21 +41,12 @@ impl Role {
         }
     }
 
-    /// Role granted by a password typed at registration.
-    ///
-    /// `None` means "an ordinary password": the account is a plain player.
-    pub fn from_registration_password(password: &str) -> Option<Role> {
-        match password {
-            ADMIN_CODE => Some(Role::Admin),
-            CHEAT_CODE => Some(Role::Cheater),
-            _ => None,
-        }
-    }
-
+    /// True for administrators.
     pub fn is_admin(self) -> bool {
         matches!(self, Role::Admin)
     }
 
+    /// True for cheaters.
     pub fn is_cheater(self) -> bool {
         matches!(self, Role::Cheater)
     }
@@ -67,26 +62,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codes_grant_roles() {
-        assert_eq!(
-            Role::from_registration_password("19112009"),
-            Some(Role::Admin)
-        );
-        assert_eq!(
-            Role::from_registration_password("1778"),
-            Some(Role::Cheater)
-        );
-        assert_eq!(
-            Role::from_registration_password("ordinary-passphrase"),
-            None
-        );
-    }
-
-    #[test]
     fn wire_names_round_trip() {
         for role in [Role::Player, Role::Cheater, Role::Admin] {
             assert_eq!(Role::parse(role.as_str()), Some(role));
         }
+    }
+
+    #[test]
+    fn unknown_role_is_rejected() {
+        assert_eq!(Role::parse("root"), None);
+        assert_eq!(Role::parse(""), None);
     }
 
     #[test]

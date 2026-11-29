@@ -2,70 +2,117 @@
 
 use std::time::Instant;
 
+use tokio::sync::mpsc::UnboundedSender;
+
 use crate::cheat::CheatPowers;
-use crate::mode::SURVIVAL_LIVES;
+use crate::mode::{GameMode, SURVIVAL_LIVES};
 use crate::power_up::PowerUp;
 
 /// A player within a room.
 #[derive(Debug, Clone)]
 pub struct Player {
-    /// Session identifier
+    /// Socket/session id, stable for the life of the connection.
     pub sid: String,
-    /// Optional authenticated user ID
+    /// Registered account, `None` for a guest.
     pub user_id: Option<i64>,
-    /// Username
+    /// Login name of the account, empty for a guest.
     pub username: String,
-    /// Display name
+    /// Name shown in the room.
     pub display_name: String,
-    /// Current score
+    /// Points earned in the current game.
     pub score: i64,
-    /// Current win streak
+    /// Consecutive correct answers in the current game.
     pub streak: u32,
-    /// Total correct answers in this game
+    /// Correct answers in the current game.
     pub total_correct: u32,
-    /// Whether this player has answered the current question
+    /// Set once this player answered the current question.
     pub answered: bool,
-    /// The answer index chosen (if any)
+    /// Index the player picked for the current question.
     pub answer_index: Option<usize>,
-    /// When they answered
+    /// When that answer landed, used for the speed bonus.
     pub answer_time: Option<Instant>,
-    /// Lives remaining (survival mode)
+    /// Lives left in survival modes.
     pub lives: u8,
-    /// Infinite lives power-up active
+    /// Mode without elimination: the lives counter is cosmetic.
     pub infinite_lives: bool,
-    /// Is this player spectating only
+    /// Watching instead of playing (eliminated, hijacked, or joined mid-game).
     pub is_spectator: bool,
-    /// Account has the `cheater` role
+    /// Account has the `cheater` role; the server, never the client, sets this.
     pub is_cheat: bool,
-    /// Cheater powers remaining
+    /// Cheater powers left in this game.
     pub cheat: CheatPowers,
-    /// Team assignment
+    /// Team index in team modes (see [`crate::mode::TEAM_NAMES`]).
     pub team: Option<u8>,
-    /// When the player joined the room
+    /// Used to seat teams in join order.
     pub joined_at: Instant,
-    /// When the player disconnected (None if connected)
+    /// When the socket dropped; `None` while connected.
     pub disconnected_at: Option<Instant>,
-    /// Power-ups in hand
+    /// Power-ups still in hand for this game.
     pub power_ups: Vec<PowerUp>,
-    /// Double points power-up active
+    /// Armed by `DoublePoints`, spent by the next correct answer.
     pub double_points: bool,
-    /// Chat silenced by cheater
+    /// Chat silenced by a cheater for the rest of the game.
     pub muted: bool,
-    /// Cursed by cheater: next correct answer scores nothing
+    /// Cursed by a cheater: the next answer scores nothing even when correct.
     pub jinxed: bool,
-    /// Account taken over by cheater
+    /// Account taken over by a cheater; the player watches as a spectator.
     pub hijacked: bool,
-    /// Blind duration from cheater power
+    /// Until when a cheater's `blind` keeps this player from answering.
     pub blind_until: Option<Instant>,
+    /// This player's own socket. Private events (a hand, hidden options) must
+    /// not go through the room broadcast or everyone would see them.
+    pub outbox: Option<UnboundedSender<String>>,
+}
+
+/// State that must survive a page reload. A reload opens a new socket, and
+/// handing out a fresh cheat budget (or lifting a curse) on reconnect would be
+/// a free exploit, so the room copies this across instead of starting over.
+#[derive(Debug, Clone)]
+pub struct ReconnectState {
+    /// Points carried across the reload.
+    pub score: i64,
+    /// Streak carried across the reload.
+    pub streak: u32,
+    /// Correct answers carried across the reload.
+    pub total_correct: u32,
+    /// Lives carried across the reload.
+    pub lives: u8,
+    /// Power-ups carried across the reload.
+    pub power_ups: Vec<PowerUp>,
+    /// Armed double still armed after the reload.
+    pub double_points: bool,
+    /// Spectator flag.
+    pub is_spectator: bool,
+    /// No-elimination flag.
+    pub infinite_lives: bool,
+    /// Mute survives a reload, otherwise a refresh lifts it.
+    pub muted: bool,
+    /// Curse survives a reload.
+    pub jinxed: bool,
+    /// Hijack survives a reload.
+    pub hijacked: bool,
+    /// Blind deadline survives a reload.
+    pub blind_until: Option<Instant>,
+    /// Cheat budget left.
+    pub cheat: CheatPowers,
+    /// Team seat.
+    pub team: Option<u8>,
+    /// Cheater flag.
+    pub is_cheat: bool,
 }
 
 impl Player {
-    /// Create a new player
-    pub fn new(sid: String, username: String, display_name: String) -> Self {
+    /// Create a player for `sid`; guests pass `None` for account fields.
+    pub fn new(
+        sid: String,
+        display_name: String,
+        user_id: Option<i64>,
+        username: Option<String>,
+    ) -> Self {
         Self {
             sid,
-            user_id: None,
-            username,
+            user_id,
+            username: username.unwrap_or_default(),
             display_name,
             score: 0,
             streak: 0,
@@ -77,7 +124,7 @@ impl Player {
             infinite_lives: false,
             is_spectator: false,
             is_cheat: false,
-            cheat: CheatPowers::default(),
+            cheat: CheatPowers::new(),
             team: None,
             joined_at: Instant::now(),
             disconnected_at: None,
@@ -87,32 +134,92 @@ impl Player {
             jinxed: false,
             hijacked: false,
             blind_until: None,
+            outbox: None,
         }
     }
 
-    /// Check if this player is disconnected
+    /// True while the socket is dropped.
     pub fn is_disconnected(&self) -> bool {
         self.disconnected_at.is_some()
     }
 
-    /// Check how long this player has been disconnected
+    /// How long the player has been away, or `None` while connected.
     pub fn disconnect_duration(&self) -> Option<std::time::Duration> {
         self.disconnected_at.map(|t| t.elapsed())
     }
 
-    /// Check if player has a specific power-up
+    /// Is this power-up still in hand?
     pub fn has_power_up(&self, kind: PowerUp) -> bool {
-        self.power_ups.iter().any(|p| *p == kind)
+        self.power_ups.contains(&kind)
     }
 
-    /// Remove a power-up from hand
+    /// Take one copy of `kind` out of the hand.
     pub fn remove_power_up(&mut self, kind: PowerUp) -> bool {
-        let len_before = self.power_ups.len();
-        self.power_ups.retain(|p| *p != kind);
-        self.power_ups.len() < len_before
+        match self.power_ups.iter().position(|owned| *owned == kind) {
+            Some(index) => {
+                self.power_ups.remove(index);
+                true
+            }
+            None => false,
+        }
     }
 
-    /// Reset player state for a new game
+    /// True while a `blind` power is in force. The deadline lives on the
+    /// server, so a client that ignores the event still cannot answer.
+    /// True while a `blind` power is in force.
+    pub fn is_blind(&self) -> bool {
+        self.blind_until.is_some_and(|until| until > Instant::now())
+    }
+
+    /// Apply an answer and return the points it earned.
+    ///
+    /// `speed` is the share of the clock left when the answer landed; only
+    /// speed-scored modes use it. An armed `DoublePoints` is consumed here,
+    /// whether the answer is right or not: the power-up buys one attempt, not
+    /// one guaranteed hit.
+    /// Apply an answer and return the points it earned.
+    pub fn award(&mut self, correct: bool, mode: GameMode, speed: f64) -> i64 {
+        // A curse is spent on the first answer after it lands, right or wrong.
+        // An armed double survives it, so the player is not robbed of both.
+        if std::mem::take(&mut self.jinxed) {
+            self.streak = 0;
+            if mode.lives().is_some() {
+                self.lives = self.lives.saturating_sub(1);
+            }
+            return 0;
+        }
+        let doubled = std::mem::take(&mut self.double_points);
+        if !correct {
+            self.streak = 0;
+            if mode.lives().is_some() {
+                self.lives = self.lives.saturating_sub(1);
+            }
+            return 0;
+        }
+        self.streak += 1;
+        self.total_correct += 1;
+        let mut points = mode.points(speed, self.streak);
+        if doubled {
+            points *= 2;
+        }
+        self.score += points;
+        points
+    }
+
+    /// Take `kind` out of the hand; false when it is not there.
+    /// Take `kind` out of the hand; false when it is not there.
+    pub fn spend(&mut self, kind: PowerUp) -> bool {
+        match self.power_ups.iter().position(|owned| *owned == kind) {
+            Some(index) => {
+                self.power_ups.remove(index);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Reset everything that belongs to a single game, and deal a new hand.
+    /// Reset everything that belongs to a single game, and deal a new hand.
     pub fn reset_for_new_game(&mut self) {
         self.score = 0;
         self.streak = 0;
@@ -121,18 +228,17 @@ impl Player {
         self.answer_index = None;
         self.answer_time = None;
         self.lives = SURVIVAL_LIVES;
-        self.infinite_lives = false;
-        self.disconnected_at = None;
-        self.power_ups.clear();
+        self.is_spectator = false;
         self.double_points = false;
         self.muted = false;
         self.jinxed = false;
         self.hijacked = false;
         self.blind_until = None;
-        self.cheat = CheatPowers::default();
+        self.power_ups = PowerUp::STARTING_HAND.to_vec();
+        self.cheat.reset();
     }
 
-    /// Serialize the reconnect state so a reload can restore the player.
+    /// Snapshot of everything that must survive a reload.
     pub fn reconnect_state(&self) -> ReconnectState {
         ReconnectState {
             score: self.score,
@@ -140,67 +246,158 @@ impl Player {
             total_correct: self.total_correct,
             lives: self.lives,
             power_ups: self.power_ups.clone(),
-            is_cheat: self.is_cheat,
-            cheat: self.cheat.clone(),
+            double_points: self.double_points,
+            is_spectator: self.is_spectator,
+            infinite_lives: self.infinite_lives,
+            muted: self.muted,
+            jinxed: self.jinxed,
+            hijacked: self.hijacked,
+            blind_until: self.blind_until,
+            cheat: self.cheat,
             team: self.team,
+            is_cheat: self.is_cheat,
         }
     }
-}
 
-/// State that must survive a page reload. A reload opens a new socket, and
-/// handing out a fresh cheat budget (or lifting a curse) on reconnect would be
-/// a free exploit, so the room copies this across instead of starting over.
-#[derive(Debug, Clone, Default)]
-pub struct ReconnectState {
-    /// Score to restore
-    pub score: i64,
-    /// Streak to restore
-    pub streak: u32,
-    /// Total correct to restore
-    pub total_correct: u32,
-    /// Lives to restore
-    pub lives: u8,
-    /// Power-ups to restore
-    pub power_ups: Vec<PowerUp>,
-    /// Cheater flag to restore
-    pub is_cheat: bool,
-    /// Cheat powers to restore
-    pub cheat: CheatPowers,
-    /// Team to restore
-    pub team: Option<u8>,
+    /// Restore a snapshot taken by [`Self::reconnect_state`].
+    pub fn apply_reconnect(&mut self, state: ReconnectState) {
+        self.score = state.score;
+        self.streak = state.streak;
+        self.total_correct = state.total_correct;
+        self.lives = state.lives;
+        self.power_ups = state.power_ups;
+        self.double_points = state.double_points;
+        self.is_spectator = state.is_spectator;
+        self.infinite_lives = state.infinite_lives;
+        self.muted = state.muted;
+        self.jinxed = state.jinxed;
+        self.hijacked = state.hijacked;
+        self.blind_until = state.blind_until;
+        self.cheat = state.cheat;
+        self.team = state.team;
+        self.is_cheat = state.is_cheat;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_player_creation() {
-        let player = Player::new("sid123".into(), "alice".into(), "Alice".into());
-        assert_eq!(player.sid, "sid123");
-        assert_eq!(player.score, 0);
-        assert_eq!(player.lives, SURVIVAL_LIVES);
+    fn player() -> Player {
+        Player::new("sid".into(), "Аня".into(), Some(1), Some("anya".into()))
     }
 
     #[test]
-    fn test_player_disconnect() {
-        let mut player = Player::new("sid123".into(), "alice".into(), "Alice".into());
-        assert!(!player.is_disconnected());
-
-        player.disconnected_at = Some(Instant::now());
-        assert!(player.is_disconnected());
+    fn a_survival_game_takes_one_life_per_wrong_answer() {
+        let mut p = player();
+        for left in [2, 1, 0] {
+            p.award(false, GameMode::Lives, 1.0);
+            assert_eq!(p.lives, left);
+        }
     }
 
     #[test]
-    fn test_player_reset() {
-        let mut player = Player::new("sid123".into(), "alice".into(), "Alice".into());
-        player.score = 100;
-        player.streak = 5;
-        player.answered = true;
+    fn a_classic_game_never_touches_lives() {
+        let mut p = player();
+        p.award(false, GameMode::Classic, 1.0);
+        assert_eq!(p.lives, SURVIVAL_LIVES);
+    }
 
-        player.reset_for_new_game();
-        assert_eq!(player.score, 0);
-        assert_eq!(player.streak, 0);
-        assert!(!player.answered);
+    #[test]
+    fn a_new_game_brings_a_knocked_out_player_back() {
+        let mut p = player();
+        p.lives = 0;
+        p.is_spectator = true;
+        p.score = 400;
+
+        p.reset_for_new_game();
+        assert_eq!(p.lives, SURVIVAL_LIVES);
+        assert!(!p.is_spectator);
+        assert_eq!(p.score, 0);
+    }
+
+    #[test]
+    fn double_points_doubles_the_next_correct_answer() {
+        let mut p = player();
+        p.double_points = true;
+        assert_eq!(p.award(true, GameMode::Classic, 1.0), 200);
+        assert_eq!(p.score, 200);
+        // Spent: the answer after it scores normally again.
+        assert_eq!(p.award(true, GameMode::Classic, 1.0), 100);
+        assert_eq!(p.score, 300);
+    }
+
+    #[test]
+    fn a_cursed_player_scores_nothing_even_when_right() {
+        let mut p = player();
+        p.jinxed = true;
+        assert_eq!(p.award(true, GameMode::Lives, 1.0), 0);
+        assert_eq!(p.score, 0);
+        assert_eq!(p.lives, 2);
+        assert_eq!(p.streak, 0);
+        // The curse is spent: the next answer scores normally.
+        assert!(p.award(true, GameMode::Lives, 1.0) > 0);
+    }
+
+    #[test]
+    fn a_curse_does_not_swallow_an_armed_double() {
+        let mut p = player();
+        p.jinxed = true;
+        p.double_points = true;
+        assert_eq!(p.award(true, GameMode::Classic, 1.0), 0);
+        // The double is still armed and pays out on the next correct answer.
+        assert!(p.double_points);
+        assert_eq!(p.award(true, GameMode::Classic, 1.0), 200);
+    }
+
+    #[test]
+    fn a_new_game_clears_mute_curse_and_hijack() {
+        let mut p = player();
+        p.muted = true;
+        p.jinxed = true;
+        p.hijacked = true;
+        p.reset_for_new_game();
+        assert!(!p.muted && !p.jinxed && !p.hijacked);
+    }
+
+    #[test]
+    fn double_points_is_lost_on_a_wrong_answer() {
+        let mut p = player();
+        p.double_points = true;
+        assert_eq!(p.award(false, GameMode::Classic, 1.0), 0);
+        assert_eq!(p.award(true, GameMode::Classic, 1.0), 100);
+    }
+
+    #[test]
+    fn wrong_answer_resets_streak_and_costs_a_life_in_lives_mode() {
+        let mut p = player();
+        p.award(true, GameMode::Lives, 1.0);
+        p.award(true, GameMode::Lives, 1.0);
+        assert_eq!(p.streak, 2);
+        p.award(false, GameMode::Lives, 1.0);
+        assert_eq!(p.streak, 0);
+        assert_eq!(p.lives, 2);
+        // Classic mode has no lives to lose.
+        p.award(false, GameMode::Classic, 1.0);
+        assert_eq!(p.lives, 2);
+    }
+
+    #[test]
+    fn spending_removes_exactly_one_or_nothing() {
+        let mut p = player();
+        p.reset_for_new_game();
+        assert!(p.spend(PowerUp::FreezeTime));
+        assert_eq!(p.power_ups.len(), 2);
+        assert!(!p.spend(PowerUp::FreezeTime));
+    }
+
+    #[test]
+    fn new_game_deals_a_full_hand_and_clears_score() {
+        let mut p = player();
+        p.award(true, GameMode::Classic, 1.0);
+        p.power_ups.clear();
+        p.reset_for_new_game();
+        assert_eq!(p.score, 0);
+        assert_eq!(p.power_ups, PowerUp::STARTING_HAND.to_vec());
     }
 }

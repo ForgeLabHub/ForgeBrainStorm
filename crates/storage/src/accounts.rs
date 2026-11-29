@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use crate::error::{StorageError, StorageResult};
 
 /// User account model.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct User {
     /// User ID.
     pub id: i64,
@@ -40,7 +40,7 @@ pub struct User {
 }
 
 /// User statistics summary.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct UserStats {
     /// User ID.
     pub user_id: i64,
@@ -141,7 +141,7 @@ impl AccountRepository {
         .bind(xp_gain.max(0))
         .execute(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
         Ok(())
     }
 
@@ -154,7 +154,7 @@ impl AccountRepository {
         .bind(amount)
         .fetch_one(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
         Ok(coins)
     }
 
@@ -169,7 +169,7 @@ impl AccountRepository {
             .bind(provider)
             .execute(&self.pool)
             .await
-            .map_err(|e| e.into())?;
+            ?;
         Ok(())
     }
 
@@ -200,7 +200,7 @@ impl AccountRepository {
             .bind(username)
             .fetch_one(&self.pool)
             .await
-            .map_err(|e| e.into())?;
+            ?;
         Ok(exists)
     }
 }

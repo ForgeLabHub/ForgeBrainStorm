@@ -7,6 +7,7 @@ pub const FREEZE_SECS: u64 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+/// A single-use boost every player gets at the start of a game.
 pub enum PowerUp {
     /// Doubles the points of the next correct answer.
     DoublePoints,
@@ -24,6 +25,7 @@ impl PowerUp {
         PowerUp::RemoveTwoOptions,
     ];
 
+    /// Wire name used by `use_power_up`.
     pub fn as_str(self) -> &'static str {
         match self {
             PowerUp::DoublePoints => "double_points",
