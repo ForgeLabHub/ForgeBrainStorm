@@ -36,6 +36,7 @@ rand.workspace = true
 # Workspace crates
 forgebrain-domain = { path = "../domain" }
 forgebrain-protocol = { path = "../protocol" }
+forgebrain-storage = { path = "../storage" }
 
 # Server-only dependencies.
 dotenvy = "0.15"

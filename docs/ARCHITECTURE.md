@@ -42,8 +42,8 @@ PR, который меняет структуру.
 | — | `crates/protocol/src/validation.rs` | общие валидаторы (код комнаты, тема, границы настроек) | ✅ создано |
 | `src/domain/{room,player,mode,power_up,cheat,role}.rs` | `crates/domain` | чистая логика без I/O | ✅ PR-1.3 |
 | `src/domain/room.rs` (скоринг внутри) | `crates/domain/src/scoring/` | формулы очков по режимам | ⏳ PR-1.3 |
-| `src/db.rs`, `src/services/{accounts,history,leaderboard,audit}.rs` | `crates/storage/src/postgres/` | репозитории sqlx | ⏳ PR-2.x |
-| `src/services/questions.rs` (кэш) | `crates/storage/src/redis/` | кэш вопросов и снапшоты комнат | ⏳ PR-2.1 |
+| `src/db.rs`, `src/services/{accounts,history,leaderboard,audit}.rs` | `crates/storage` | репозитории sqlx | ✅ PR-2.1 (база) |
+| `src/services/questions.rs` (кэш) | `crates/storage/src/redis/` | кэш вопросов и снапшоты комнат | ⏳ PR-2.2 |
 | `src/services/ai/**` (router, cache, providers) | `crates/ai` | провайдеры, роутер, кэш, quality gate | ⏳ PR-4.x |
 | `src/config.rs` (секция `ai_providers`) | `crates/ai` + `crates/server/src/config.rs` | конфиг провайдеров переезжает к ним | ⏳ PR-4.x |
 | `src/routes/**`, `src/middleware/**`, `src/ws/**`, `src/error.rs`, `src/metrics.rs`, `src/state.rs` | `crates/server` | HTTP/WS слой, склейка | ✅ остаётся |
