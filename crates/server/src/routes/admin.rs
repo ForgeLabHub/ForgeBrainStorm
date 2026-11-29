@@ -6,8 +6,8 @@
 
 use axum::extract::{Query, State};
 use axum::middleware;
-use axum::routing::{get, post};
 use axum::response::IntoResponse;
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 
@@ -310,7 +310,11 @@ async fn update_room_settings(
         if let Some(mode) = mode {
             room.settings.mode = mode;
         }
-        if let Some(difficulty) = input.difficulty.as_deref().filter(|value| !value.is_empty()) {
+        if let Some(difficulty) = input
+            .difficulty
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
             room.settings.difficulty = difficulty.to_string();
         }
         if let Some(count) = input.question_count {

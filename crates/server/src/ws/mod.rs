@@ -117,7 +117,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
     let metrics = Metrics::global();
     metrics.ws_connections_active.inc();
     info!(user_id = auth.user_id, "WebSocket connected");
-    
+
     // Spawn ping task to detect dead connections
     let ping_out_tx = out_tx.clone();
     ping_task = Some(tokio::spawn(async move {
@@ -224,14 +224,14 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         player.outbox = Some(out_tx.clone());
                         room.players.insert(sid.clone(), player);
                         room.touch();
-                        
+
                         // Notify other players about reconnection
                         if is_reconnect {
                             let _ = room.tx.send(
                                 json!({"type": "player_reconnected", "data": {"name": auth.username.clone()}}).to_string()
                             );
                         }
-                        
+
                         Some((
                             room.settings.topic.clone(),
                             room.settings.mode.as_str().to_string(),
@@ -1473,7 +1473,8 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 // Notify other players about disconnection
                 let player_name = player.display_name.clone();
                 events.push(
-                    json!({"type": "player_disconnected", "data": {"name": player_name}}).to_string(),
+                    json!({"type": "player_disconnected", "data": {"name": player_name}})
+                        .to_string(),
                 );
             }
 

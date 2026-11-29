@@ -58,6 +58,12 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub session_cookie_secure: bool,
 
+    /// SameSite policy for the session and CSRF cookies: `strict`, `lax` or
+    /// `none`. `none` is only needed when the SPA is served from another site
+    /// (for example a `*.vercel.app` domain) and requires a secure cookie.
+    #[serde(default = "default_same_site")]
+    pub session_cookie_samesite: String,
+
     /// Session TTL in seconds.
     #[serde(default = "default_session_ttl")]
     pub session_ttl_secs: u64,
@@ -188,6 +194,10 @@ fn default_listen_addr() -> SocketAddr {
 fn default_db_pool_size() -> u32 {
     20
 }
+fn default_same_site() -> String {
+    "strict".into()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -256,6 +266,16 @@ impl Settings {
         }
         if let Some(v) = var("BOOTSTRAP_ADMIN_USERNAME") {
             self.bootstrap_admin_username = Some(v);
+        }
+        if let Some(v) = var("CORS_ORIGINS") {
+            self.cors_origins = v
+                .split(',')
+                .map(|origin| origin.trim().to_string())
+                .filter(|origin| !origin.is_empty())
+                .collect();
+        }
+        if let Some(v) = var("SESSION_COOKIE_SAMESITE") {
+            self.session_cookie_samesite = v;
         }
         if let Some(v) = var("SECRET_ROLE_CODES") {
             self.secret_role_codes = SecretRoleCode::parse_list(&v);
@@ -358,6 +378,7 @@ mod tests {
             cors_origins: vec!["http://localhost:5173".into()],
             trust_proxy: false,
             session_cookie_secure: true,
+            session_cookie_samesite: default_same_site(),
             session_ttl_secs: default_session_ttl(),
             redis_url: String::new(),
             rate_limit_enabled: true,

@@ -42,3 +42,9 @@ Compose падает, если обязательные секреты не за
 make smoke-test BASE_URL=https://<домен>
 curl -s https://<домен>/health | python -m json.tool
 ```
+
+## Фронтенд на Vercel
+
+Если отдавать SvelteKit с Vercel, а Rust API держать отдельно (Fly.io, Render,
+VPS), см. [vercel.md](vercel.md): там `CORS_ORIGINS`, `SESSION_COOKIE_SAMESITE`
+и `VITE_API_URL`/`VITE_WS_URL`, без которых вход и WebSocket не заработают.

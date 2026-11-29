@@ -155,7 +155,10 @@ pub fn is_valid_email(email: &str) -> bool {
 
 /// Check if a string is a valid URL.
 pub fn is_valid_url(url: &str) -> bool {
-    url.starts_with("http://") || url.starts_with("https://") || url.starts_with("ws://") || url.starts_with("wss://")
+    url.starts_with("http://")
+        || url.starts_with("https://")
+        || url.starts_with("ws://")
+        || url.starts_with("wss://")
 }
 
 /// Escape HTML to prevent XSS attacks.
@@ -172,10 +175,7 @@ pub fn escape_html(input: &str) -> String {
 /// Sanitize user input by removing dangerous characters.
 pub fn sanitize_input(input: &str) -> String {
     // Remove control characters
-    let sanitized: String = input
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
+    let sanitized: String = input.chars().filter(|c| !c.is_control()).collect();
 
     // Escape HTML
     escape_html(&sanitized)
@@ -251,7 +251,10 @@ mod tests {
 
     #[test]
     fn test_sanitize_input() {
-        assert_eq!(sanitize_input("<script>alert('xss')</script>"), "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;&#x2F;script&gt;");
+        assert_eq!(
+            sanitize_input("<script>alert('xss')</script>"),
+            "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;&#x2F;script&gt;"
+        );
         assert_eq!(sanitize_input("normal text"), "normal text");
     }
 

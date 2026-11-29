@@ -95,6 +95,11 @@ pub struct CsrfProtection {
     pub validity_hours: i64,
     /// Whether CSRF protection is enabled
     pub enabled: bool,
+    /// `SameSite` attribute of the cookie; mirrors the session cookie so a
+    /// cross-site SPA keeps both halves of the double-submit pair.
+    pub same_site: String,
+    /// Add the `Secure` attribute (mandatory for `SameSite=None`).
+    pub secure: bool,
 }
 
 impl Default for CsrfProtection {
@@ -104,6 +109,8 @@ impl Default for CsrfProtection {
             header_name: "X-CSRF-Token".to_string(),
             validity_hours: 24,
             enabled: true,
+            same_site: "Lax".into(),
+            secure: false,
         }
     }
 }
@@ -120,10 +127,12 @@ impl CsrfProtection {
     /// requires the SPA to echo the value back in a header.
     pub fn generate_token(&self) -> (CsrfToken, String) {
         let token = CsrfToken::generate(self.validity_hours);
+        let secure = if self.secure { "; Secure" } else { "" };
         let cookie = format!(
-            "{}={}; Path=/; SameSite=Lax; Max-Age={}",
+            "{}={}; Path=/; SameSite={}{secure}; Max-Age={}",
             self.cookie_name,
             token.token,
+            self.same_site,
             self.validity_hours * 3600
         );
         (token, cookie)
@@ -154,9 +163,7 @@ impl CsrfProtection {
 }
 
 /// Issue a CSRF cookie when the caller has none, and hand the token back.
-pub async fn csrf_token_handler(
-    config: axum::extract::Extension<CsrfProtection>,
-) -> Response {
+pub async fn csrf_token_handler(config: axum::extract::Extension<CsrfProtection>) -> Response {
     let (token, cookie) = config.generate_token();
     let mut response = axum::Json(serde_json::json!({ "token": token.token })).into_response();
     if let Ok(value) = header::HeaderValue::from_str(&cookie) {
@@ -183,7 +190,8 @@ pub async fn csrf_middleware(
         .unwrap_or("")
         .to_string();
 
-    let authenticated = cookie_header.contains(&format!("{}=", crate::middleware::auth::SESSION_COOKIE));
+    let authenticated =
+        cookie_header.contains(&format!("{}=", crate::middleware::auth::SESSION_COOKIE));
 
     if method == axum::http::Method::GET
         || method == axum::http::Method::HEAD

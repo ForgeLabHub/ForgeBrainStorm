@@ -143,7 +143,10 @@ async fn metrics(State(state): State<AppState>) -> String {
     // Request metrics
     output.push_str("# HELP sandbox_requests_total Total HTTP requests\n");
     output.push_str("# TYPE sandbox_requests_total counter\n");
-    output.push_str(&format!("sandbox_requests_total {}\n", metrics.total_requests));
+    output.push_str(&format!(
+        "sandbox_requests_total {}\n",
+        metrics.total_requests
+    ));
 
     output.push_str("# HELP sandbox_requests_per_second Current requests per second\n");
     output.push_str("# TYPE sandbox_requests_per_second gauge\n");

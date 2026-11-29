@@ -196,8 +196,7 @@ impl MetricsCollector {
         // Update average latency (simple moving average)
         let current_avg = state.metrics.avg_request_latency_ms;
         let count = state.metrics.total_requests as f64;
-        state.metrics.avg_request_latency_ms =
-            (current_avg * (count - 1.0) + latency_ms) / count;
+        state.metrics.avg_request_latency_ms = (current_avg * (count - 1.0) + latency_ms) / count;
     }
 
     /// Record an error

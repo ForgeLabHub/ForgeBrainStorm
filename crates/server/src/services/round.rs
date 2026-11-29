@@ -74,7 +74,9 @@ pub async fn prepare(
             );
         }
 
-        match ai.generate_questions_with_provider(&request, requested_provider).await
+        match ai
+            .generate_questions_with_provider(&request, requested_provider)
+            .await
         {
             Ok(response) => {
                 provider = response.provider_used.clone();

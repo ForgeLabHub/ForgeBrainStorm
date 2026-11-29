@@ -72,8 +72,12 @@ impl Watchdog {
             return;
         }
 
-        self.running.store(true, std::sync::atomic::Ordering::SeqCst);
-        info!("Starting watchdog with interval: {}s", self.config.check_interval_secs);
+        self.running
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        info!(
+            "Starting watchdog with interval: {}s",
+            self.config.check_interval_secs
+        );
 
         let mut interval_timer = interval(Duration::from_secs(self.config.check_interval_secs));
 
@@ -117,7 +121,8 @@ impl Watchdog {
 
     /// Stop the watchdog process
     pub fn stop(&self) {
-        self.running.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.running
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         info!("Watchdog stop requested");
     }
 

@@ -136,11 +136,7 @@ impl HealthCheckManager {
     }
 
     /// Update component health status
-    pub async fn update_component(
-        &self,
-        component: ComponentType,
-        status: HealthStatus,
-    ) {
+    pub async fn update_component(&self, component: ComponentType, status: HealthStatus) {
         let mut state = self.state.write().await;
 
         match component {
@@ -221,9 +217,15 @@ mod tests {
     async fn test_healthy_when_all_components_healthy() {
         let manager = HealthCheckManager::new("1.0.0");
 
-        manager.update_component(ComponentType::Database, HealthStatus::Healthy).await;
-        manager.update_component(ComponentType::WebSocket, HealthStatus::Healthy).await;
-        manager.update_component(ComponentType::AiProvider, HealthStatus::Healthy).await;
+        manager
+            .update_component(ComponentType::Database, HealthStatus::Healthy)
+            .await;
+        manager
+            .update_component(ComponentType::WebSocket, HealthStatus::Healthy)
+            .await;
+        manager
+            .update_component(ComponentType::AiProvider, HealthStatus::Healthy)
+            .await;
 
         assert_eq!(manager.get_status().await, HealthStatus::Healthy);
     }
@@ -232,9 +234,15 @@ mod tests {
     async fn test_unhealthy_when_component_unhealthy() {
         let manager = HealthCheckManager::new("1.0.0");
 
-        manager.update_component(ComponentType::Database, HealthStatus::Healthy).await;
-        manager.update_component(ComponentType::WebSocket, HealthStatus::Unhealthy).await;
-        manager.update_component(ComponentType::AiProvider, HealthStatus::Healthy).await;
+        manager
+            .update_component(ComponentType::Database, HealthStatus::Healthy)
+            .await;
+        manager
+            .update_component(ComponentType::WebSocket, HealthStatus::Unhealthy)
+            .await;
+        manager
+            .update_component(ComponentType::AiProvider, HealthStatus::Healthy)
+            .await;
 
         assert_eq!(manager.get_status().await, HealthStatus::Unhealthy);
     }
@@ -243,9 +251,15 @@ mod tests {
     async fn test_degraded_when_component_degraded() {
         let manager = HealthCheckManager::new("1.0.0");
 
-        manager.update_component(ComponentType::Database, HealthStatus::Healthy).await;
-        manager.update_component(ComponentType::WebSocket, HealthStatus::Degraded).await;
-        manager.update_component(ComponentType::AiProvider, HealthStatus::Healthy).await;
+        manager
+            .update_component(ComponentType::Database, HealthStatus::Healthy)
+            .await;
+        manager
+            .update_component(ComponentType::WebSocket, HealthStatus::Degraded)
+            .await;
+        manager
+            .update_component(ComponentType::AiProvider, HealthStatus::Healthy)
+            .await;
 
         assert_eq!(manager.get_status().await, HealthStatus::Degraded);
     }
@@ -258,9 +272,15 @@ mod tests {
         assert!(manager.liveness_check().await);
 
         // After 3 failures, should be dead
-        manager.update_component(ComponentType::Database, HealthStatus::Unhealthy).await;
-        manager.update_component(ComponentType::Database, HealthStatus::Unhealthy).await;
-        manager.update_component(ComponentType::Database, HealthStatus::Unhealthy).await;
+        manager
+            .update_component(ComponentType::Database, HealthStatus::Unhealthy)
+            .await;
+        manager
+            .update_component(ComponentType::Database, HealthStatus::Unhealthy)
+            .await;
+        manager
+            .update_component(ComponentType::Database, HealthStatus::Unhealthy)
+            .await;
 
         assert!(!manager.liveness_check().await);
     }
@@ -273,9 +293,15 @@ mod tests {
         assert!(!manager.readiness_check().await);
 
         // Mark all components healthy
-        manager.update_component(ComponentType::Database, HealthStatus::Healthy).await;
-        manager.update_component(ComponentType::WebSocket, HealthStatus::Healthy).await;
-        manager.update_component(ComponentType::AiProvider, HealthStatus::Healthy).await;
+        manager
+            .update_component(ComponentType::Database, HealthStatus::Healthy)
+            .await;
+        manager
+            .update_component(ComponentType::WebSocket, HealthStatus::Healthy)
+            .await;
+        manager
+            .update_component(ComponentType::AiProvider, HealthStatus::Healthy)
+            .await;
 
         // Now should be ready
         assert!(manager.readiness_check().await);

@@ -13,5 +13,5 @@ pub mod validation;
 
 pub use csrf::{CsrfError, CsrfProtection, CsrfToken};
 pub use headers::SecurityHeaders;
-pub use rbac::{Permission, Role, RbacError};
+pub use rbac::{Permission, RbacError, Role};
 pub use validation::{ValidationError, Validator};

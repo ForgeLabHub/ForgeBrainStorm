@@ -112,7 +112,10 @@ impl SecurityHeaders {
         }
 
         // X-XSS-Protection (legacy, but still useful for older browsers)
-        headers.insert("X-XSS-Protection", HeaderValue::from_static("1; mode=block"));
+        headers.insert(
+            "X-XSS-Protection",
+            HeaderValue::from_static("1; mode=block"),
+        );
 
         // Remove X-Powered-By if present (information leakage)
         headers.remove("X-Powered-By");

@@ -88,11 +88,7 @@ impl HistoryRepository {
     }
 
     /// Save a finished game for all players.
-    pub async fn save_game(
-        &self,
-        info: &GameInfo,
-        outcomes: &[GameOutcome],
-    ) -> StorageResult<()> {
+    pub async fn save_game(&self, info: &GameInfo, outcomes: &[GameOutcome]) -> StorageResult<()> {
         // Save individual player records
         for outcome in outcomes {
             if let Err(error) = sqlx::query(
@@ -151,8 +147,7 @@ impl HistoryRepository {
         .bind(user_id)
         .bind(limit)
         .fetch_all(&self.pool)
-        .await
-        ?;
+        .await?;
 
         Ok(games)
     }
@@ -167,34 +162,29 @@ impl HistoryRepository {
         )
         .bind(limit)
         .fetch_all(&self.pool)
-        .await
-        ?;
+        .await?;
 
         Ok(history)
     }
 
     /// Get game count for a user.
     pub async fn get_game_count(&self, user_id: i64) -> StorageResult<i64> {
-        let count = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM user_games WHERE user_id = $1",
-        )
-        .bind(user_id)
-        .fetch_one(&self.pool)
-        .await
-        ?;
+        let count =
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_games WHERE user_id = $1")
+                .bind(user_id)
+                .fetch_one(&self.pool)
+                .await?;
 
         Ok(count)
     }
 
     /// Delete old game history (older than specified days).
     pub async fn cleanup_old_games(&self, days: i32) -> StorageResult<u64> {
-        let result = sqlx::query(
-            "DELETE FROM user_games WHERE played_at < NOW() - INTERVAL '$1 days'",
-        )
-        .bind(days)
-        .execute(&self.pool)
-        .await
-        ?;
+        let result =
+            sqlx::query("DELETE FROM user_games WHERE played_at < NOW() - INTERVAL '$1 days'")
+                .bind(days)
+                .execute(&self.pool)
+                .await?;
 
         Ok(result.rows_affected())
     }

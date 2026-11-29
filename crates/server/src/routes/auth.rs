@@ -208,11 +208,21 @@ async fn create_session(pool: &sqlx::PgPool, user_id: i64) -> AppResult<String> 
     Ok(token)
 }
 
+/// Cross-site deployments (SPA on Vercel, API elsewhere) need `SameSite=None`
+/// or the browser drops the session cookie on every request.
+fn same_site_policy(value: &str) -> axum_extra::extract::cookie::SameSite {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "none" => axum_extra::extract::cookie::SameSite::None,
+        "lax" => axum_extra::extract::cookie::SameSite::Lax,
+        _ => axum_extra::extract::cookie::SameSite::Strict,
+    }
+}
+
 fn set_session_cookie(jar: CookieJar, token: &str, state: &AppState) -> CookieJar {
     let mut cookie = Cookie::build((SESSION_COOKIE, token.to_string()))
         .path("/")
         .http_only(true)
-        .same_site(axum_extra::extract::cookie::SameSite::Strict);
+        .same_site(same_site_policy(&state.settings.session_cookie_samesite));
     if state.settings.session_cookie_secure {
         cookie = cookie.secure(true);
     }

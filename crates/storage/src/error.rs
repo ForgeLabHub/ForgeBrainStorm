@@ -64,9 +64,7 @@ impl From<sqlx::Error> for StorageError {
                 if let Some(code) = db_err.code() {
                     match code.as_ref() {
                         "23505" => StorageError::UniqueViolation(db_err.message().to_string()),
-                        "23503" => {
-                            StorageError::ForeignKeyViolation(db_err.message().to_string())
-                        }
+                        "23503" => StorageError::ForeignKeyViolation(db_err.message().to_string()),
                         "23514" => StorageError::CheckViolation(db_err.message().to_string()),
                         _ => StorageError::QueryError(db_err.message().to_string()),
                     }
@@ -74,8 +72,12 @@ impl From<sqlx::Error> for StorageError {
                     StorageError::QueryError(db_err.message().to_string())
                 }
             }
-            sqlx::Error::PoolTimedOut => StorageError::PoolError("connection pool timeout".to_string()),
-            sqlx::Error::PoolClosed => StorageError::PoolError("connection pool closed".to_string()),
+            sqlx::Error::PoolTimedOut => {
+                StorageError::PoolError("connection pool timeout".to_string())
+            }
+            sqlx::Error::PoolClosed => {
+                StorageError::PoolError("connection pool closed".to_string())
+            }
             _ => StorageError::Internal(err.to_string()),
         }
     }

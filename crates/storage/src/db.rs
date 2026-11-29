@@ -172,7 +172,9 @@ mod tests {
             "postgres://postgres.abc:pw@aws-0-eu-central-1.pooler.supabase.com:6543/postgres"
         ));
         assert!(uses_transaction_pooler("postgres://u:p@host:6543/postgres"));
-        assert!(!uses_transaction_pooler("postgres://u:p@host:5432/postgres"));
+        assert!(!uses_transaction_pooler(
+            "postgres://u:p@host:5432/postgres"
+        ));
         assert!(!uses_transaction_pooler(
             "postgres://u:p@localhost:5432/brainstorm"
         ));

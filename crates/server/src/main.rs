@@ -212,7 +212,20 @@ async fn main() -> anyhow::Result<()> {
     } else {
         SecurityHeaders::default()
     };
-    let csrf_protection = CsrfProtection::new();
+    let csrf_protection = CsrfProtection {
+        same_site: match settings
+            .session_cookie_samesite
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "none" => "None".to_string(),
+            "lax" => "Lax".to_string(),
+            _ => "Strict".to_string(),
+        },
+        secure: settings.session_cookie_secure,
+        ..CsrfProtection::new()
+    };
 
     let app = Router::new()
         .merge(routes::build_router(state.clone()))
@@ -230,9 +243,7 @@ async fn main() -> anyhow::Result<()> {
         .layer(axum::middleware::from_fn(
             security::headers::security_headers_middleware,
         ))
-        .layer(axum::middleware::from_fn(
-            security::csrf::csrf_middleware,
-        ))
+        .layer(axum::middleware::from_fn(security::csrf::csrf_middleware))
         .layer(axum::Extension(security_headers))
         .layer(axum::Extension(csrf_protection))
         .layer(axum::Extension(session_cache.clone()))
@@ -277,7 +288,7 @@ async fn main() -> anyhow::Result<()> {
                 interval.tick().await;
                 let now = std::time::Instant::now();
                 let timeout = std::time::Duration::from_secs(60);
-                
+
                 // Clean up disconnected players in all rooms
                 for (_, room_arc) in rooms.entries() {
                     let mut room = room_arc.write();
@@ -285,12 +296,12 @@ async fn main() -> anyhow::Result<()> {
                         .players
                         .iter()
                         .filter(|(_, player)| {
-                            player.is_disconnected() && 
-                            player.disconnect_duration().unwrap_or_default() > timeout
+                            player.is_disconnected()
+                                && player.disconnect_duration().unwrap_or_default() > timeout
                         })
                         .map(|(sid, _)| sid.clone())
                         .collect();
-                    
+
                     for sid in to_remove {
                         room.players.remove(&sid);
                         info!(room = %room.code, sid = %sid, "Removed disconnected player after timeout");

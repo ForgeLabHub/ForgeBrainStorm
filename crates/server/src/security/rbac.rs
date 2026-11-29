@@ -274,10 +274,8 @@ mod tests {
 
     #[test]
     fn test_permission_checker() {
-        let checker = PermissionChecker::new(vec![
-            Permission::ViewProfile,
-            Permission::ModerateChat,
-        ]);
+        let checker =
+            PermissionChecker::new(vec![Permission::ViewProfile, Permission::ModerateChat]);
 
         assert!(checker.check(Role::User).is_err());
         assert!(checker.check(Role::Moderator).is_ok());

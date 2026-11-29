@@ -126,11 +126,7 @@ impl StatusManager {
     }
 
     /// Update sandbox status
-    pub async fn set_status(
-        &self,
-        new_status: SandboxStatus,
-        reason: Option<String>,
-    ) {
+    pub async fn set_status(&self, new_status: SandboxStatus, reason: Option<String>) {
         let mut state = self.state.write().await;
         let old_status = state.current_status;
 
@@ -179,7 +175,13 @@ impl StatusManager {
 
     /// Get status history
     pub async fn get_history(&self) -> Vec<StatusChange> {
-        self.state.read().await.status_history.iter().cloned().collect()
+        self.state
+            .read()
+            .await
+            .status_history
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Get uptime in seconds
@@ -259,7 +261,9 @@ mod tests {
         manager.set_status(SandboxStatus::Running, None).await;
         assert_eq!(manager.get_status().await, SandboxStatus::Running);
 
-        manager.set_status(SandboxStatus::Degraded, Some("High memory".to_string())).await;
+        manager
+            .set_status(SandboxStatus::Degraded, Some("High memory".to_string()))
+            .await;
         assert_eq!(manager.get_status().await, SandboxStatus::Degraded);
     }
 

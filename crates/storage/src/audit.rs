@@ -58,8 +58,7 @@ impl AuditRepository {
         .bind(target)
         .bind(reason)
         .execute(&self.pool)
-        .await
-        ?;
+        .await?;
         Ok(())
     }
 
@@ -73,18 +72,13 @@ impl AuditRepository {
         )
         .bind(limit)
         .fetch_all(&self.pool)
-        .await
-        ?;
+        .await?;
 
         Ok(entries)
     }
 
     /// Get audit entries for a specific actor.
-    pub async fn get_by_actor(
-        &self,
-        actor_id: i64,
-        limit: i64,
-    ) -> StorageResult<Vec<AuditEntry>> {
+    pub async fn get_by_actor(&self, actor_id: i64, limit: i64) -> StorageResult<Vec<AuditEntry>> {
         let entries = sqlx::query_as::<_, AuditEntry>(
             "SELECT id, actor_id, actor_name, action, target, reason, created_at
              FROM audit_log
@@ -95,18 +89,13 @@ impl AuditRepository {
         .bind(actor_id)
         .bind(limit)
         .fetch_all(&self.pool)
-        .await
-        ?;
+        .await?;
 
         Ok(entries)
     }
 
     /// Get audit entries for a specific action type.
-    pub async fn get_by_action(
-        &self,
-        action: &str,
-        limit: i64,
-    ) -> StorageResult<Vec<AuditEntry>> {
+    pub async fn get_by_action(&self, action: &str, limit: i64) -> StorageResult<Vec<AuditEntry>> {
         let entries = sqlx::query_as::<_, AuditEntry>(
             "SELECT id, actor_id, actor_name, action, target, reason, created_at
              FROM audit_log
@@ -117,21 +106,18 @@ impl AuditRepository {
         .bind(action)
         .bind(limit)
         .fetch_all(&self.pool)
-        .await
-        ?;
+        .await?;
 
         Ok(entries)
     }
 
     /// Delete old audit entries (older than specified days).
     pub async fn cleanup_old_entries(&self, days: i32) -> StorageResult<u64> {
-        let result = sqlx::query(
-            "DELETE FROM audit_log WHERE created_at < NOW() - INTERVAL '$1 days'",
-        )
-        .bind(days)
-        .execute(&self.pool)
-        .await
-        ?;
+        let result =
+            sqlx::query("DELETE FROM audit_log WHERE created_at < NOW() - INTERVAL '$1 days'")
+                .bind(days)
+                .execute(&self.pool)
+                .await?;
 
         Ok(result.rows_affected())
     }

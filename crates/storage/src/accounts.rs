@@ -140,8 +140,7 @@ impl AccountRepository {
         .bind(if won { 1 } else { 0 })
         .bind(xp_gain.max(0))
         .execute(&self.pool)
-        .await
-        ?;
+        .await?;
         Ok(())
     }
 
@@ -153,8 +152,7 @@ impl AccountRepository {
         .bind(user_id)
         .bind(amount)
         .fetch_one(&self.pool)
-        .await
-        ?;
+        .await?;
         Ok(coins)
     }
 
@@ -168,8 +166,7 @@ impl AccountRepository {
             .bind(user_id)
             .bind(provider)
             .execute(&self.pool)
-            .await
-            ?;
+            .await?;
         Ok(())
     }
 
@@ -196,11 +193,11 @@ impl AccountRepository {
 
     /// Check if username exists.
     pub async fn username_exists(&self, username: &str) -> StorageResult<bool> {
-        let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users WHERE username = $1)")
-            .bind(username)
-            .fetch_one(&self.pool)
-            .await
-            ?;
+        let exists =
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users WHERE username = $1)")
+                .bind(username)
+                .fetch_one(&self.pool)
+                .await?;
         Ok(exists)
     }
 }

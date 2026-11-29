@@ -98,8 +98,7 @@ impl LeaderboardRepository {
         )
         .bind(limit)
         .fetch_all(&self.pool)
-        .await
-        ?;
+        .await?;
 
         let rankings = entries
             .into_iter()
@@ -135,8 +134,7 @@ impl LeaderboardRepository {
         )
         .bind(user_id)
         .fetch_one(&self.pool)
-        .await
-        ?;
+        .await?;
 
         if rank == 0 {
             Ok(None)
@@ -149,8 +147,7 @@ impl LeaderboardRepository {
     pub async fn get_player_count(&self) -> StorageResult<i64> {
         let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM leaderboard")
             .fetch_one(&self.pool)
-            .await
-            ?;
+            .await?;
 
         Ok(count)
     }
