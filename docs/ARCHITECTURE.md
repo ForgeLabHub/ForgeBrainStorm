@@ -44,8 +44,8 @@ PR, который меняет структуру.
 | `src/domain/room.rs` (скоринг внутри) | `crates/domain/src/scoring/` | формулы очков по режимам | ⏳ PR-1.3 |
 | `src/db.rs`, `src/services/{accounts,history,leaderboard,audit}.rs` | `crates/storage` | репозитории sqlx | ✅ PR-2.1 (база) |
 | `src/services/questions.rs` (кэш) | `crates/storage/src/redis/` | кэш вопросов и снапшоты комнат | ⏳ PR-2.2 |
-| `src/services/ai/**` (router, cache, providers) | `crates/ai` | провайдеры, роутер, кэш, quality gate | ⏳ PR-4.x |
-| `src/config.rs` (секция `ai_providers`) | `crates/ai` + `crates/server/src/config.rs` | конфиг провайдеров переезжает к ним | ⏳ PR-4.x |
+| `src/services/ai/**` (router, cache, providers) | `crates/ai` | провайдеры, роутер, кэш, quality gate | ✅ PR-4.1 (база) |
+| `src/config.rs` (секция `ai_providers`) | `crates/ai` + `crates/server/src/config.rs` | конфиг провайдеров переезжает к ним | ⏳ PR-4.2 |
 | `src/routes/**`, `src/middleware/**`, `src/ws/**`, `src/error.rs`, `src/metrics.rs`, `src/state.rs` | `crates/server` | HTTP/WS слой, склейка | ✅ остаётся |
 | `migrations/` | `migrations/` (корень) | общие для storage и server | ⏳ PR-2.x |
 | `config/default.toml` | `crates/server/config/` | конфиг сервера | ✅ |
