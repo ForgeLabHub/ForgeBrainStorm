@@ -6,6 +6,12 @@ All notable changes to BrainStorm are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+- Persistent question bank (`question_bank`, migration `20240101000004`). Live games used to
+  bypass the AI cache and wait 7-15 s for the provider on every start; generated questions are
+  now stored per topic/difficulty/option-count and served least-recently-used first. A repeat
+  topic starts in ~0.3 s instead of ~8 s, and repeats stay rare until a topic's pool is used up.
+
 ### Changed
 - Expanded the Flask offline question bank with 16 new questions. Reduced-choice
   rounds now retain the correct answer instead of grading a distractor as correct.
