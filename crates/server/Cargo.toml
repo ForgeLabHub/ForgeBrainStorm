@@ -48,6 +48,9 @@ password-hash = "0.5"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 validator = { version = "0.18", features = ["derive"] }
 hmac = "0.12"
+regex = "1.10"
+time = "0.3"
+base64 = "0.22"
 sha2 = "0.10"
 rand = "0.8"
 dashmap = "6"
