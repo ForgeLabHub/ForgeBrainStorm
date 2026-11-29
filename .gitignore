@@ -55,3 +55,5 @@ deploy/.env.production
 # persistent toolchain + runtime state
 .toolchain/
 .run/
+mock-server/node_modules/
+mock-server/package-lock.json
