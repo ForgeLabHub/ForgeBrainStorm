@@ -12,6 +12,7 @@ mod metrics;
 mod middleware;
 mod routes;
 mod sandbox;
+mod security;
 mod services;
 mod ws;
 
@@ -194,6 +195,15 @@ async fn main() -> anyhow::Result<()> {
         settings.auth_rate_window,
     ));
 
+    // Initialize security components
+    use crate::security::{CsrfProtection, SecurityHeaders};
+    let security_headers = if settings.env == "development" {
+        SecurityHeaders::development()
+    } else {
+        SecurityHeaders::default()
+    };
+    let csrf_protection = CsrfProtection::new();
+
     let app = Router::new()
         .merge(routes::build_router(state.clone()))
         .route(
@@ -207,6 +217,14 @@ async fn main() -> anyhow::Result<()> {
         .layer(axum::middleware::from_fn(
             middleware::metrics::track_http_request,
         ))
+        .layer(axum::middleware::from_fn(
+            security::headers::security_headers_middleware,
+        ))
+        .layer(axum::middleware::from_fn(
+            security::csrf::csrf_middleware,
+        ))
+        .layer(axum::Extension(security_headers))
+        .layer(axum::Extension(csrf_protection))
         .layer(axum::Extension(session_cache.clone()))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
