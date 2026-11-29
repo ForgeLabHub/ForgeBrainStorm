@@ -1,0 +1,244 @@
+/*
+ * Mobile-First Responsive Utilities
+ *
+ * Comprehensive responsive design utilities for mobile-first development.
+ * Follows Linear/Vercel/Stripe mobile design principles.
+ */
+
+/* ============================================
+ * Responsive Display Utilities
+ * ============================================ */
+
+/* Hide on mobile, show on desktop */
+@media (max-width: 640px) {
+  .hidden-mobile {
+    display: none !important;
+  }
+}
+
+/* Show on mobile, hide on desktop */
+@media (min-width: 641px) {
+  .hidden-desktop {
+    display: none !important;
+  }
+}
+
+/* ============================================
+ * Responsive Spacing Utilities
+ * ============================================ */
+
+/* Reduce padding on mobile */
+@media (max-width: 640px) {
+  .responsive-p-compact {
+    padding: var(--space-3) !important;
+  }
+  
+  .responsive-py-compact {
+    padding-top: var(--space-3) !important;
+    padding-bottom: var(--space-3) !important;
+  }
+  
+  .responsive-px-compact {
+    padding-left: var(--space-3) !important;
+    padding-right: var(--space-3) !important;
+  }
+}
+
+/* ============================================
+ * Responsive Typography
+ * ============================================ */
+
+@media (max-width: 640px) {
+  .responsive-text-mobile {
+    font-size: var(--font-size-base) !important;
+  }
+  
+  .responsive-heading-mobile {
+    font-size: var(--font-size-2xl) !important;
+  }
+  
+  .responsive-title-mobile {
+    font-size: var(--font-size-xl) !important;
+  }
+}
+
+/* ============================================
+ * Responsive Grid Utilities
+ * ============================================ */
+
+/* Stack on mobile, grid on desktop */
+.responsive-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+@media (min-width: 768px) {
+  .responsive-stack {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: var(--space-6);
+  }
+}
+
+/* ============================================
+ * Touch-Friendly Utilities
+ * ============================================ */
+
+/* Minimum touch target size (44x44px) */
+.touch-target {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Increase tap area for buttons on mobile */
+@media (max-width: 640px) {
+  .touch-target-mobile {
+    min-width: 44px;
+    min-height: 44px;
+    padding: var(--space-3) var(--space-4) !important;
+  }
+}
+
+/* ============================================
+ * Responsive Container
+ * ============================================ */
+
+.container-responsive {
+  width: 100%;
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+@media (min-width: 640px) {
+  .container-responsive {
+    max-width: 640px;
+  }
+}
+
+@media (min-width: 768px) {
+  .container-responsive {
+    max-width: 768px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .container-responsive {
+    max-width: 1024px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .container-responsive {
+    max-width: 1280px;
+  }
+}
+
+/* ============================================
+ * Responsive Flex Direction
+ * ============================================ */
+
+/* Column on mobile, row on desktop */
+.responsive-flex-direction {
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 768px) {
+  .responsive-flex-direction {
+    flex-direction: row;
+  }
+}
+
+/* ============================================
+ * Safe Area Insets (for notched devices)
+ * ============================================ */
+
+.safe-area-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.safe-area-left {
+  padding-left: env(safe-area-inset-left);
+}
+
+.safe-area-right {
+  padding-right: env(safe-area-inset-right);
+}
+
+.safe-area-all {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+/* ============================================
+ * Responsive Images
+ * ============================================ */
+
+.img-responsive {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* ============================================
+ * Mobile-Specific Adjustments
+ * ============================================ */
+
+@media (max-width: 640px) {
+  /* Reduce gap on mobile */
+  .gap-responsive {
+    gap: var(--space-3) !important;
+  }
+  
+  /* Full width buttons on mobile */
+  .btn-full-mobile {
+    width: 100% !important;
+  }
+  
+  /* Smaller text on mobile */
+  .text-sm-mobile {
+    font-size: var(--font-size-sm) !important;
+  }
+}
+
+/* ============================================
+ * Tablet Adjustments
+ * ============================================ */
+
+@media (min-width: 641px) and (max-width: 1024px) {
+  .container-tablet {
+    max-width: 768px;
+    padding-left: var(--space-6);
+    padding-right: var(--space-6);
+  }
+}
+
+/* ============================================
+ * Print Styles
+ * ============================================ */
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  
+  .print-break-before {
+    page-break-before: always;
+  }
+  
+  .print-break-after {
+    page-break-after: always;
+  }
+}
