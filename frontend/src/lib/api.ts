@@ -185,6 +185,12 @@ getRoom: (code: string) => request<RoomResponse>(`/api/rooms/${code}`),
 aiProviders: () => request<{ ok: boolean; providers: string[] }>('/api/ai/providers'),
 
 // Profile
+profile: () => request<{ ok: boolean; profile: any }>('/api/profile'),
+updateProfile: (data: { bio?: string; country?: string; theme?: string; avatar?: string }) =>
+	request<{ ok: boolean; profile: any }>('/api/profile', {
+		method: 'PUT',
+		body: JSON.stringify(data),
+	}),
 recentGames: (limit = 5) => request<RecentGamesResponse>(`/api/profile/games?limit=${limit}`),
 
 // Leaderboard
