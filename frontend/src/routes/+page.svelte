@@ -1,5 +1,8 @@
 <script lang="ts">
 import { onMount } from 'svelte';
+import TargetIcon from '$lib/design-system/icons/TargetIcon.svelte';
+import UsersIcon from '$lib/design-system/icons/UsersIcon.svelte';
+import TrophyIcon from '$lib/design-system/icons/TrophyIcon.svelte';
 
 let visible = $state(false);
 
@@ -10,21 +13,21 @@ return () => clearTimeout(timer);
 
 const features = [
 {
-icon: '🎯',
+component: TargetIcon,
 href: '/rules',
 title: '10 режимов игры',
 text: 'Классика, блиц, команды, выживание, кооператив, «Своя игра», марафон и другие',
 accent: 'hover:border-blue-500/30'
 },
 {
-icon: '👥',
+component: UsersIcon,
 href: '/lobby',
 title: 'Игра в компании',
 text: 'До 30 человек в комнате, общий счёт в командах и кооперативе, объявления ведущего',
 accent: 'hover:border-purple-500/30'
 },
 {
-icon: '🏆',
+component: TrophyIcon,
 href: '/leaderboard',
 title: 'Рейтинг',
 text: 'Соревнуйтесь, зарабатывайте XP и монеты, поднимайтесь в таблице лидеров',
@@ -95,7 +98,7 @@ class="group relative block overflow-hidden rounded-2xl border border-white/5 bg
 >
 <div class="relative z-10">
 <div class="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-white/5 text-2xl">
-{feature.icon}
+<svelte:component this={feature.component} size={24} />
 </div>
 <h3 class="mb-2 text-xl font-bold text-white">{feature.title}</h3>
 <p class="text-sm leading-relaxed text-slate-400">{feature.text}</p>
