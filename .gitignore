@@ -57,3 +57,6 @@ deploy/.env.production
 .run/
 mock-server/node_modules/
 mock-server/package-lock.json
+.env
+.env.local
+.env.production
