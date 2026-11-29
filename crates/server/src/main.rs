@@ -268,6 +268,39 @@ async fn main() -> anyhow::Result<()> {
     };
     info!("watchdog process started");
 
+    // Spawn disconnected player cleanup task
+    let cleanup_handle = {
+        let rooms = state.rooms.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
+            loop {
+                interval.tick().await;
+                let now = std::time::Instant::now();
+                let timeout = std::time::Duration::from_secs(60);
+                
+                // Clean up disconnected players in all rooms
+                for (_, room_arc) in rooms.list() {
+                    let mut room = room_arc.write();
+                    let to_remove: Vec<String> = room
+                        .players
+                        .iter()
+                        .filter(|(_, player)| {
+                            player.is_disconnected() && 
+                            player.disconnect_duration().unwrap_or_default() > timeout
+                        })
+                        .map(|(sid, _)| sid.clone())
+                        .collect();
+                    
+                    for sid in to_remove {
+                        room.players.remove(&sid);
+                        info!(room = %room.code, sid = %sid, "Removed disconnected player after timeout");
+                    }
+                }
+            }
+        })
+    };
+    info!("disconnected player cleanup task started");
+
     // Graceful shutdown on SIGTERM or SIGINT.
     let shutdown_signal = async {
         let ctrl_c = async {
