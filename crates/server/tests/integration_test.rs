@@ -240,3 +240,101 @@ fn test_power_up_double_points() {
     assert_eq!(player.award(true, mode, 1.0), 200);
     assert_eq!(player.award(true, mode, 1.0), 100);
 }
+
+// ── Admin Spectate Tests ──────────────────────────────────────
+
+/// Admin spectators can join and leave a room without affecting gameplay.
+#[test]
+fn test_admin_spectator_join_and_leave() {
+    use brainstorm::domain::room::{Room, RoomSettings};
+
+    let settings = RoomSettings::default();
+    let mut room = Room::new("SPEC01".into(), 1, "host".into(), settings);
+
+    assert_eq!(room.admin_spectator_count(), 0);
+
+    // Admin joins
+    room.add_admin_spectator("admin-sid-1".into());
+    assert_eq!(room.admin_spectator_count(), 1);
+    assert!(room.is_admin_spectator("admin-sid-1"));
+
+    // Admin leaves
+    room.remove_admin_spectator("admin-sid-1");
+    assert_eq!(room.admin_spectator_count(), 0);
+    assert!(!room.is_admin_spectator("admin-sid-1"));
+}
+
+/// Multiple admin spectators can observe the same room simultaneously.
+#[test]
+fn test_multiple_admin_spectators() {
+    use brainstorm::domain::room::{Room, RoomSettings};
+
+    let settings = RoomSettings::default();
+    let mut room = Room::new("SPEC02".into(), 1, "host".into(), settings);
+
+    room.add_admin_spectator("admin-1".into());
+    room.add_admin_spectator("admin-2".into());
+    room.add_admin_spectator("admin-3".into());
+
+    assert_eq!(room.admin_spectator_count(), 3);
+    assert!(room.is_admin_spectator("admin-1"));
+    assert!(room.is_admin_spectator("admin-2"));
+    assert!(room.is_admin_spectator("admin-3"));
+    assert!(!room.is_admin_spectator("admin-4"));
+
+    room.remove_admin_spectator("admin-2");
+    assert_eq!(room.admin_spectator_count(), 2);
+    assert!(!room.is_admin_spectator("admin-2"));
+}
+
+/// Admin spectators do not count as players and do not affect game logic.
+#[test]
+fn test_admin_spectator_does_not_affect_gameplay() {
+    use brainstorm::domain::player::Player;
+    use brainstorm::domain::room::{Room, RoomSettings};
+
+    let settings = RoomSettings::default();
+    let mut room = Room::new("SPEC03".into(), 1, "host".into(), settings);
+
+    // Add a player
+    let player = Player::new("player-sid".into(), "Player".into(), Some(1), None);
+    room.players.insert("player-sid".into(), player);
+
+    // Add admin spectator
+    room.add_admin_spectator("admin-sid".into());
+
+    // Player count should not include admin spectator
+    assert_eq!(room.players.len(), 1);
+    assert_eq!(room.admin_spectator_count(), 1);
+
+    // Admin spectator is not in players map
+    assert!(!room.players.contains_key("admin-sid"));
+}
+
+/// Removing a non-existent admin spectator is safe (no panic).
+#[test]
+fn test_remove_nonexistent_spectator_is_safe() {
+    use brainstorm::domain::room::{Room, RoomSettings};
+
+    let settings = RoomSettings::default();
+    let mut room = Room::new("SPEC04".into(), 1, "host".into(), settings);
+
+    // Should not panic
+    room.remove_admin_spectator("nobody");
+    assert_eq!(room.admin_spectator_count(), 0);
+}
+
+/// Adding the same admin spectator twice does not duplicate.
+#[test]
+fn test_add_same_spectator_twice() {
+    use brainstorm::domain::room::{Room, RoomSettings};
+
+    let settings = RoomSettings::default();
+    let mut room = Room::new("SPEC05".into(), 1, "host".into(), settings);
+
+    room.add_admin_spectator("admin-sid".into());
+    room.add_admin_spectator("admin-sid".into());
+
+    // HashSet prevents duplicates
+    assert_eq!(room.admin_spectator_count(), 1);
+}
