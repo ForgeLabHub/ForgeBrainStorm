@@ -3,6 +3,7 @@
 	import { api } from '$lib/api';
 	import { goto } from '$app/navigation';
 	import { themeStore, themes, type Theme } from '$lib/stores/theme';
+	import { avatarPresets, avatarSrc } from '$lib/avatars';
 
 	let profile = $state<any>(null);
 	let loading = $state(true);
@@ -15,16 +16,7 @@
 	let country = $state('');
 	let selectedTheme = $state<Theme>('dark');
 	let avatarUrl = $state('');
-
-	// Avatar presets
-	const avatarPresets = [
-		'https://api.dicebear.com/7.0/bottts/avatar1.svg',
-		'https://api.dicebear.com/7.0/bottts/avatar2.svg',
-		'https://api.dicebear.com/7.0/bottts/avatar3.svg',
-		'https://api.dicebear.com/7.0/bottts/avatar4.svg',
-		'https://api.dicebear.com/7.0/bottts/avatar5.svg',
-		'https://api.dicebear.com/7.0/bottts/avatar6.svg',
-	];
+	let avatarBroken = $state(false);
 
 	const countries = [
 		{ code: 'RU', name: 'Россия' },
@@ -87,6 +79,7 @@
 	}
 
 	function selectAvatar(url: string) {
+		avatarBroken = false;
 		avatarUrl = url;
 	}
 
@@ -121,11 +114,17 @@
 						<div class="flex-shrink-0">
 							<div class="relative">
 								<div class="absolute -inset-1 rounded-full bg-gradient-to-r from-blue-500 to-purple-600 opacity-75 blur"></div>
-								<img
-									src={avatarUrl}
-									alt="Avatar"
-									class="relative h-24 w-24 rounded-full border-4 border-white/20 bg-slate-800"
-								/>
+								<div class="relative flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-4 border-white/20 bg-slate-800">
+									<span class="text-3xl font-bold text-white/70">{profile.username.slice(0, 1).toUpperCase()}</span>
+									{#if avatarUrl && !avatarBroken}
+										<img
+											src={avatarSrc(avatarUrl)}
+											alt=""
+											class="absolute inset-0 h-full w-full object-cover"
+											onerror={() => (avatarBroken = true)}
+										/>
+									{/if}
+								</div>
 							</div>
 						</div>
 
@@ -219,7 +218,7 @@
 										onclick={() => selectAvatar(preset)}
 										class="group relative aspect-square overflow-hidden rounded-xl border-2 transition {avatarUrl === preset ? 'border-blue-500 ring-2 ring-blue-500/50' : 'border-white/10 hover:border-white/30'}"
 									>
-										<img src={preset} alt="Avatar preset" class="h-full w-full object-cover" />
+										<img src={avatarSrc(preset)} alt="" class="h-full w-full object-cover" />
 										{#if avatarUrl === preset}
 											<div class="absolute inset-0 flex items-center justify-center bg-blue-500/20">
 												<svg class="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">

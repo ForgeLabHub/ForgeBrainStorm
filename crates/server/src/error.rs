@@ -15,6 +15,9 @@ pub enum AppError {
     #[error("validation error: {0}")]
     Validation(#[from] ValidationError),
 
+    #[error("bad request: {0}")]
+    BadRequest(String),
+
     #[error("authentication required")]
     Unauthorized,
 
@@ -79,6 +82,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, code, message) = match &self {
             AppError::Validation(e) => (StatusCode::BAD_REQUEST, "validation_error", e.to_string()),
+            AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, "bad_request", msg.clone()),
             AppError::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
