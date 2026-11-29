@@ -91,6 +91,8 @@
 	let persisted = $state(true);
 	let reconnecting = $state(false);
 	let connectionLost = $state(false);
+	let connectionQuality: 'excellent' | 'good' | 'poor' | 'lost' = $state('excellent');
+	let pingLatency = $state(0);
 
 	type Proposal = {
 		id: string;
@@ -178,11 +180,35 @@
 		ws.on('connected', () => {
 			connectionLost = false;
 			reconnecting = false;
+			connectionQuality = 'excellent';
 			ws.send('join_room', { code: roomCode });
 		});
 		ws.on('disconnected', () => {
 			connectionLost = true;
 			reconnecting = true;
+			connectionQuality = 'lost';
+		});
+		ws.on('ping', (data: any) => {
+			// Respond to ping with pong
+			const timestamp = data?.timestamp || Date.now();
+			ws.send('pong', { timestamp, clientTime: Date.now() });
+		});
+		ws.on('pong', (data: any) => {
+			// Calculate latency from pong response
+			const clientTime = data?.clientTime || Date.now();
+			const latency = Date.now() - clientTime;
+			pingLatency = latency;
+			
+			// Update connection quality based on latency
+			if (latency < 100) {
+				connectionQuality = 'excellent';
+			} else if (latency < 300) {
+				connectionQuality = 'good';
+			} else if (latency < 1000) {
+				connectionQuality = 'poor';
+			} else {
+				connectionQuality = 'lost';
+			}
 		});
 		ws.on('reconnect_failed', () => {
 			reconnecting = false;
@@ -233,6 +259,7 @@
 		});
 		ws.on('player_joined', (data: any) => {
 			if (data?.player) {
+				const playerName = data.player.name ?? data.player.username;
 				players = [...players, {
 					name: data.player.name ?? data.player.display_name ?? data.player.username,
 					score: data.player.score || 0,
@@ -248,10 +275,47 @@
 					is_ready: data.player.is_ready || false,
 					username: data.player.username,
 				}];
+				// Show notification
+				error = `${playerName} присоединился к игре`;
+				setTimeout(() => {
+					if (error === `${playerName} присоединился к игре`) {
+						error = '';
+					}
+				}, 3000);
 			}
 		});
 		ws.on('player_left', (data: any) => {
-			players = players.filter(p => p.name !== (data?.name ?? data?.username));
+			const playerName = data?.name ?? data?.username;
+			players = players.filter(p => p.name !== playerName);
+			// Show notification
+			error = `${playerName} покинул игру`;
+			setTimeout(() => {
+				if (error === `${playerName} покинул игру`) {
+					error = '';
+				}
+			}, 3000);
+		});
+		ws.on('player_disconnected', (data: any) => {
+			const playerName = data?.name ?? data?.username;
+			players = players.map(p => p.name === playerName ? {...p, disconnected: true} : p);
+			// Show notification
+			error = `${playerName} отключился`;
+			setTimeout(() => {
+				if (error === `${playerName} отключился`) {
+					error = '';
+				}
+			}, 3000);
+		});
+		ws.on('player_reconnected', (data: any) => {
+			const playerName = data?.name ?? data?.username;
+			players = players.map(p => p.name === playerName ? {...p, disconnected: false} : p);
+			// Show notification
+			error = `${playerName} переподключился`;
+			setTimeout(() => {
+				if (error === `${playerName} переподключился`) {
+					error = '';
+				}
+			}, 3000);
 		});
 		void api
 			.aiProviders()
@@ -693,6 +757,13 @@
 						Закрыть
 					</button>
 				{/if}
+				<!-- Connection quality indicator -->
+				<div class="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2">
+					<div class="flex items-center gap-1">
+						<div class="h-2 w-2 rounded-full {connectionQuality === 'excellent' ? 'bg-green-400' : connectionQuality === 'good' ? 'bg-yellow-400' : connectionQuality === 'poor' ? 'bg-orange-400' : 'bg-red-400'}"></div>
+						<span class="text-xs text-slate-400">{pingLatency}ms</span>
+					</div>
+				</div>
 				<div class="text-right">
 					<div class="text-xs text-slate-500">Игроков</div>
 					<div class="text-2xl font-bold text-white">{players.length}</div>
