@@ -144,6 +144,12 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build   # Postgres + ba
 | `OPENROUTER_API_KEY` | ключ OpenRouter (провайдер по умолчанию) | — |
 | `OPENAI_API_KEY`, `GIGACHAT_CREDENTIALS` | альтернативные провайдеры | — |
 | `RUST_LOG` | фильтр логов tracing | `brainstorm=info` |
+| `SECRET_ROLE_CODES` | пары `код:роль` через запятую; пароль-код выдаёт роль при регистрации и не подпадает под минимум 12 символов | пусто |
+| `BOOTSTRAP_ADMIN_USERNAME` | ник, который получает админа при регистрации | пусто |
+
+`SECRET_ROLE_CODES` живёт только в `.env` (он в `.gitignore`): значения задаёт
+оператор, в репозитории и в `.env.example` их нет. Формат: `<код>:cheater,<код>:admin`
+— роль `admin` или `cheater`, остальные записи игнорируются.
 
 Все значения из `crates/server/config/default.toml` переопределяются префиксом
 `BRAINSTORM_`. Секреты в репозиторий не попадают: см. [docs/security/secrets.md](docs/security/secrets.md).
@@ -177,8 +183,8 @@ WebSocket `/ws`, сообщения `{ "type": ..., "data": {...} }`:
 | Роль | Как получить | Что даёт |
 |---|---|---|
 | `player` | обычная регистрация (пароль от 12 символов) | игра и рейтинг |
-| `cheater` | пароль-код `1778` при регистрации | приватные способности: подсмотреть ответ (3), заморозка (2), кража очков (1), двойные очки (2) |
-| `admin` | пароль-код `19112009` при регистрации | панель `/admin` и весь `/api/admin/*` |
+| `cheater` | пароль-код из `SECRET_ROLE_CODES` при регистрации | приватные способности: подсмотреть ответ (3), заморозка (2), кража очков (1), двойные очки (2) |
+| `admin` | пароль-код из `SECRET_ROLE_CODES` при регистрации | панель `/admin` и весь `/api/admin/*` |
 
 Коды проверяются на сервере; роль хранится в `users.role` и приходит в
 `register`/`login`/`me`. Подробности — [docs/rust-backend.md](docs/rust-backend.md).

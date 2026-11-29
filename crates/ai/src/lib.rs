@@ -30,8 +30,7 @@
 //! ```rust,no_run
 //! use forgebrain_ai::{AiRouter, ProviderConfig, ProviderType, AiCapability};
 //!
-//! #[tokio::main]
-//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let config = ProviderConfig {
 //!         name: "openai".to_string(),
 //!         provider_type: ProviderType::OpenAI,
@@ -45,7 +44,7 @@
 //!         enabled: true,
 //!     };
 //!
-//!     let router = AiRouter::new(vec![config]).await?;
+//!     let router = AiRouter::new(vec![config]);
 //!     // Use router to generate questions
 //!     Ok(())
 //! }

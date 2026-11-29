@@ -239,7 +239,10 @@ mod tests {
 
         assert!(token.is_valid());
         assert!(cookie.contains("csrf_token="));
-        assert!(cookie.contains("HttpOnly"));
-        assert!(cookie.contains("SameSite=Strict"));
+        // Double-submit: the SPA must read the cookie, so it cannot be HttpOnly,
+        // and the cookie value is the raw token the client echoes back.
+        assert!(!cookie.contains("HttpOnly"));
+        assert!(cookie.contains(&token.token));
+        assert!(cookie.contains("SameSite=Lax"));
     }
 }
