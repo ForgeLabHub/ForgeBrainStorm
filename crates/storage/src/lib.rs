@@ -27,8 +27,8 @@
 //!
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     let db = Database::connect("postgresql://...").await?;
-//!     let repo = AccountRepository::new(db);
+//!     let db = Database::connect("postgresql://...", 10).await?;
+//!     let repo = AccountRepository::new(db.pool().clone());
 //!     
 //!     let user = repo.find_by_id(42).await?;
 //!     Ok(())

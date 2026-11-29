@@ -103,7 +103,7 @@ All notable changes to BrainStorm are documented here. The format is based on
   mode rules — team seating and totals, elimination at zero lives, the forced blitz clock,
   and that a training game leaves `games_played` untouched.
 - Roles on the account, not the session: a registration password can be an ordinary
-  password or one of the two role codes (`19112009` → `admin`, `1778` → `cheater`).
+  password or one of the operator-configured role codes (`SECRET_ROLE_CODES`).
   The server owns that policy, and `/admin` (players, rooms, audit log, broadcast, AI
   provider switch, question-cache flush) is closed to everyone else.
 - Cheater powers over the existing WebSocket protocol: reveal the correct answer (3),
@@ -220,7 +220,7 @@ All notable changes to BrainStorm are documented here. The format is based on
 - Secret scan gate: two false positives (the RFC 6455 sample WebSocket nonce and a test
   fixture that looked like a key) turned the blocking gitleaks step red on every branch.
   Build output is now allowlisted so a local `gitleaks dir .` is usable too.
-- Weak example credentials (`ADMIN_SECRET_KEY=1777`, `CHEAT_TESTER_CODE=19112009`) in
+- Weak example credentials (`ADMIN_SECRET_KEY`, `CHEAT_TESTER_CODE`) in
   `.env.example` and `BUILD.md` replaced with placeholders; `1777` failed production
   validation anyway.
 - README badges pointed at the upstream mirror and at a `tests.json` that does not exist.

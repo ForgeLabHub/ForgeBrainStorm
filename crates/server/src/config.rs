@@ -97,6 +97,39 @@ pub struct Settings {
     /// empty means nobody gets the role except by an existing admin's action.
     #[serde(default)]
     pub bootstrap_admin_username: Option<String>,
+
+    /// Secret passwords that grant a role at registration, as `code:role`
+    /// pairs. Operator-supplied through `SECRET_ROLE_CODES`, never committed.
+    #[serde(default)]
+    pub secret_role_codes: Vec<SecretRoleCode>,
+}
+
+/// One `code:role` entry of `SECRET_ROLE_CODES`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SecretRoleCode {
+    /// Password the player types instead of a normal one.
+    pub code: String,
+    /// Role it grants: `admin` or `cheater`.
+    pub role: String,
+}
+
+impl SecretRoleCode {
+    /// Parse `code:role,code:role`.
+    pub fn parse_list(raw: &str) -> Vec<Self> {
+        raw.split(',')
+            .filter_map(|entry| {
+                let (code, role) = entry.trim().split_once(':')?;
+                let (code, role) = (code.trim(), role.trim().to_ascii_lowercase());
+                if code.is_empty() || !matches!(role.as_str(), "admin" | "cheater") {
+                    return None;
+                }
+                Some(Self {
+                    code: code.to_string(),
+                    role,
+                })
+            })
+            .collect()
+    }
 }
 
 /// AI provider configuration.
@@ -224,6 +257,9 @@ impl Settings {
         if let Some(v) = var("BOOTSTRAP_ADMIN_USERNAME") {
             self.bootstrap_admin_username = Some(v);
         }
+        if let Some(v) = var("SECRET_ROLE_CODES") {
+            self.secret_role_codes = SecretRoleCode::parse_list(&v);
+        }
         if let Some(v) = var("PORT") {
             if let Ok(port) = v.parse::<u16>() {
                 self.listen.set_port(port);
@@ -331,7 +367,18 @@ mod tests {
             max_players: 30,
             disconnect_grace_secs: 30,
             bootstrap_admin_username: None,
+            secret_role_codes: Vec::new(),
         }
+    }
+
+    #[test]
+    fn parses_secret_role_codes() {
+        let parsed = SecretRoleCode::parse_list(" 4321:cheater , 87654321:ADMIN ,junk, x:player");
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].code, "4321");
+        assert_eq!(parsed[0].role, "cheater");
+        assert_eq!(parsed[1].role, "admin");
+        assert!(SecretRoleCode::parse_list("").is_empty());
     }
 
     #[test]

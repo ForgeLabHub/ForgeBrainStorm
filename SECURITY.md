@@ -41,8 +41,9 @@ BrainStorm is a self-hosted application. A few design decisions matter for deplo
   multi-worker deployments back this with Redis (see [ROADMAP.md](ROADMAP.md)).
 - **Cheat/admin mode** — no privilege lives in the client: the role is stored in
   `users.role`, `/api/admin/*` sits behind `admin_middleware`, and cheat powers are granted
-  and spent by the server. The codes `1778` (cheater) and `19112009` (admin) are
-  registration password codes, not separate configuration secrets.
+  and spent by the server. Role-granting password codes are not in the source: the
+  operator lists them in `SECRET_ROLE_CODES` (`.env`, gitignored) as `code:role`
+  pairs, and the server compares them at registration.
 - **Password storage** — Argon2id hashes with a per-password salt.
 
 If you find a gap in any of the above, please report it as described above.
