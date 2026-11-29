@@ -8,6 +8,7 @@
 //! - Dynamic provider selection based on availability and cost
 
 pub mod cache;
+pub mod prompt;
 pub mod providers;
 pub mod router;
 

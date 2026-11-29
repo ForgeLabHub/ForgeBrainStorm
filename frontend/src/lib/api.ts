@@ -272,6 +272,12 @@ method: 'POST',
 body: JSON.stringify({ code }),
 }),
 
+adminAbility: (code: string, power: 'peek' | 'freeze' | 'steal' | 'double', username?: string) =>
+request<{ ok: boolean; result: Record<string, unknown> }>('/api/admin/rooms/ability', {
+method: 'POST',
+body: JSON.stringify({ code, power, username })
+}),
+
 adminSessions: (userId?: number) =>
 request<AdminSession[]>(`/api/admin/sessions${userId ? `?user_id=${userId}` : ''}`),
 

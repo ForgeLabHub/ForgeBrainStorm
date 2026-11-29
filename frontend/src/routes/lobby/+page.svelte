@@ -104,7 +104,7 @@
 				<svg class="w-5 h-5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"></path></svg>
 				Присоединиться по коду
 			</h2>
-			<form onsubmit={(e) => { e.preventDefault(); joinRoom(); }} class="flex gap-3">
+			<form onsubmit={(e) => { e.preventDefault(); joinRoom(); }} class="flex flex-col gap-2 sm:flex-row sm:gap-3">
 				<input
 					type="text"
 					bind:value={joinCode}
@@ -115,7 +115,7 @@
 				<button
 					type="submit"
 					disabled={joining || joinCode.length !== 6}
-					class="rounded-xl bg-gradient-to-r from-green-500 to-emerald-600 px-8 py-3 font-semibold text-white shadow-lg transition-all hover:shadow-green-500/20 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
+					class="min-h-12 rounded-xl bg-gradient-to-r from-green-500 to-emerald-600 px-8 py-3 font-semibold text-white shadow-lg sm:w-auto transition-all hover:shadow-green-500/20 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
 				>
 					{#if joining}
 						<span class="flex items-center gap-2">
@@ -140,7 +140,7 @@
 	<div class="relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.02] p-6 backdrop-blur-sm">
 		<div class="absolute inset-0 bg-gradient-to-br from-blue-500/3 to-transparent"></div>
 		<div class="relative z-10">
-			<div class="mb-6 flex items-center justify-between">
+			<div class="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
 				<h2 class="text-lg font-semibold text-white flex items-center gap-2">
 					<svg class="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
 					Доступные комнаты

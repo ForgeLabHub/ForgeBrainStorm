@@ -57,30 +57,7 @@ impl OllamaProvider {
     }
 
     fn build_prompt(&self, request: &GenerationRequest) -> String {
-        let difficulty_map = match request.difficulty.as_str() {
-            "easy" => "простые, для школьников",
-            "hard" => "сложные, для экспертов",
-            _ => "средней сложности",
-        };
-
-        format!(
-            "Создай {} вопросов викторины по теме \"{}\" сложности {}.\n\
-             Каждый вопрос должен иметь ровно {} варианта ответа.\n\
-             Формат ответа (JSON):\n\
-             {{\n\
-               \"questions\": [\n\
-                 {{\n\
-                   \"question\": \"текст вопроса\",\n\
-                   \"options\": [\"вариант1\", \"вариант2\", ...],\n\
-                   \"correct_index\": 0,\n\
-                   \"explanation\": \"объяснение правильного ответа\",\n\
-                   \"hint\": \"подсказка\"\n\
-                 }}\n\
-               ]\n\
-             }}\n\
-             Верни ТОЛЬКО JSON без дополнительного текста.",
-            request.count, request.topic, difficulty_map, request.num_options
-        )
+        crate::services::ai::prompt::question_set(request)
     }
 
     fn parse_questions(&self, content: &str) -> Result<Vec<AiQuestion>, AiError> {

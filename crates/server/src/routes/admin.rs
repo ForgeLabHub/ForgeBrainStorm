@@ -7,9 +7,11 @@
 use axum::extract::{Query, State};
 use axum::middleware;
 use axum::routing::{get, post};
+use axum::response::IntoResponse;
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 
+use crate::domain::cheat::{CHEAT_FREEZE_SECS, STEAL_POINTS};
 use crate::domain::role::Role;
 use crate::error::{AppError, AppResult, ValidationError};
 use crate::middleware::auth::{AuthContext, SessionCache};
@@ -33,6 +35,7 @@ pub fn routes(session_cache: SessionCache) -> Router<AppState> {
         .route("/rooms/announce", post(room_announce))
         .route("/rooms/chat_lock", post(set_chat_lock))
         .route("/rooms/chat_clear", post(clear_chat))
+        .route("/rooms/ability", post(room_ability))
         .route("/sessions", get(list_sessions))
         .route("/sessions/revoke", post(revoke_session))
         .route("/broadcast", post(broadcast))
@@ -44,6 +47,118 @@ pub fn routes(session_cache: SessionCache) -> Router<AppState> {
             crate::middleware::auth::admin_middleware,
         ))
         .layer(Extension(session_cache))
+}
+
+// ── Admin abilities ─────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct AbilityInput {
+    code: String,
+    /// `peek`, `freeze`, `steal` or `double`.
+    power: String,
+    /// Player the power applies to; guests have no id, so a name works too.
+    username: Option<String>,
+}
+
+/// The cheat powers a cheater can only use from inside a round, offered to an
+/// administrator from the panel: the admin is not a player, so the effect is
+/// applied to the room (or to one of its players) through the same state the
+/// WebSocket handler touches.
+async fn room_ability(
+    Extension(auth): Extension<AuthContext>,
+    State(state): State<AppState>,
+    Json(input): Json<AbilityInput>,
+) -> AppResult<impl IntoResponse> {
+    let code = input.code.to_uppercase();
+    let Some(room) = state.rooms.get_arc(&code) else {
+        return Err(AppError::NotFound("Комната не найдена"));
+    };
+
+    let outcome = match input.power.as_str() {
+        "peek" => {
+            let room = room.read();
+            let question = room
+                .questions
+                .get(room.current_q)
+                .ok_or(AppError::InvalidState)?;
+            let options: Vec<String> = question
+                .get("options")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
+            let correct = question
+                .get("correct_index")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize;
+            serde_json::json!({
+                "power": "peek",
+                "question": question.get("question").cloned().unwrap_or_default(),
+                "options": options,
+                "correct_index": correct,
+            })
+        }
+        "freeze" => {
+            let mut room = room.write();
+            let deadline = room.deadline.ok_or(AppError::InvalidState)?;
+            room.deadline = Some(deadline + std::time::Duration::from_secs(CHEAT_FREEZE_SECS));
+            let event = serde_json::json!({
+                "type": "cheat_used",
+                "data": {"player": "Администратор", "power": "freeze", "seconds": CHEAT_FREEZE_SECS}
+            })
+            .to_string();
+            let _ = room.tx.send(event);
+            serde_json::json!({"power": "freeze", "seconds": CHEAT_FREEZE_SECS})
+        }
+        "steal" | "double" => {
+            let needle = input
+                .username
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| ValidationError::new("username", "Выберите игрока"))?
+                .to_lowercase();
+            let mut room = room.write();
+            let player = room
+                .players
+                .values_mut()
+                .find(|player| player.display_name.to_lowercase() == needle)
+                .ok_or(AppError::NotFound("Игрок не в комнате"))?;
+            let name = player.display_name.clone();
+            let delta = if input.power == "steal" {
+                -player.score.min(STEAL_POINTS)
+            } else {
+                player.score
+            };
+            player.score += delta;
+            let points = delta.unsigned_abs() as i64;
+            let event = serde_json::json!({
+                "type": "cheat_used",
+                "data": {"player": name, "power": input.power, "points": points}
+            })
+            .to_string();
+            let players = crate::ws::players_event(&room);
+            let _ = room.tx.send(event);
+            let _ = room.tx.send(players);
+            serde_json::json!({"power": input.power, "player": name, "points": points})
+        }
+        other => {
+            return Err(AppError::Validation(ValidationError::new(
+                "power",
+                format!("Неизвестная способность: {other}"),
+            )))
+        }
+    };
+
+    audit::log(
+        state.db.pool(),
+        auth.user_id,
+        &auth.username,
+        "room_ability",
+        &code,
+        &input.power,
+    )
+    .await?;
+
+    Ok(Json(serde_json::json!({"ok": true, "result": outcome})))
 }
 
 // ── Shared helpers ──────────────────────────────────────────

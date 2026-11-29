@@ -114,6 +114,15 @@ impl RoomRegistry {
         rooms
     }
 
+    /// Live rooms paired with their code, for maintenance tasks that need to
+    /// mutate rooms in place instead of reading snapshots.
+    pub fn entries(&self) -> Vec<(String, Arc<RwLock<Room>>)> {
+        self.rooms
+            .iter()
+            .map(|entry| (entry.key().clone(), entry.value().clone()))
+            .collect()
+    }
+
     /// Drop a room; the sockets attached to it are told separately.
     pub fn remove(&self, code: &str) {
         self.rooms.remove(code);

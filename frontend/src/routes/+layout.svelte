@@ -1,6 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { api } from '$lib/api';
+  import Confirm from '$lib/components/Confirm.svelte';
   import { onMount } from 'svelte';
   import { afterNavigate } from '$app/navigation';
 
@@ -11,6 +12,7 @@
   let userLevel = $state(1);
   let userXp = $state(0);
   let userCoins = $state(0);
+  let userRole = $state('player');
   let mobileMenuOpen = $state(false);
 
   async function loadUser() {
@@ -22,12 +24,14 @@
         userLevel = response.user.level || 1;
         userXp = response.user.xp || 0;
         userCoins = response.user.coins || 0;
+        userRole = response.user.role || 'player';
         return;
       }
     } catch {
       // Anonymous visitors are expected here; nothing to report.
     }
     isLoggedIn = false;
+    userRole = 'player';
   }
 
   async function logout() {
@@ -99,6 +103,14 @@
         >
           Создать
         </a>
+        {#if userRole === 'admin'}
+          <a
+            href="/admin"
+            class="rounded-xl border border-amber/40 bg-amber/10 px-4 py-2 text-sm font-medium text-amber transition-all hover:bg-amber/20"
+          >
+            Админка
+          </a>
+        {/if}
         {#if isLoggedIn}
           <a
             href="/profile"
@@ -190,6 +202,15 @@
           >
             Создать комнату
           </a>
+          {#if userRole === 'admin'}
+            <a
+              href="/admin"
+              onclick={closeMobileMenu}
+              class="block rounded-xl border border-amber/40 bg-amber/10 px-4 py-3 text-amber transition-all hover:bg-amber/20"
+            >
+              Админка
+            </a>
+          {/if}
           {#if isLoggedIn}
             <div class="mt-2 border-t border-white/5 pt-3">
               <div class="flex items-center gap-3 px-2 py-2">
@@ -226,6 +247,8 @@
   <main class="relative z-10 mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
     {@render children()}
   </main>
+
+  <Confirm />
 
   <footer class="relative z-10 border-t border-white/5 bg-[#0a0b1a]/80 px-4 py-6 backdrop-blur-xl sm:px-6">
     <div class="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 sm:flex-row">

@@ -12,7 +12,7 @@
 			style="left: {item.left}%; --drift: {(item.left - 50) / 4}px"
 			title="{item.from}{item.target ? ` → ${item.target}` : ''}"
 		>
-			<span class="text-5xl drop-shadow-[0_2px_12px_rgba(0,0,0,0.45)]">{item.emoji}</span>
+			<span class="emoji text-5xl drop-shadow-[0_2px_12px_rgba(0,0,0,0.45)]">{item.emoji}</span>
 			<span class="mt-1 block text-center text-[10px] font-semibold text-white/70">{item.from}</span>
 		</div>
 	{/each}

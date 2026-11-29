@@ -125,7 +125,8 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
         loop {
             interval.tick().await;
             // Send ping message
-            if send_json(&ping_out_tx, json!({"type": "ping", "data": {"timestamp": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()}})).is_err() {
+            let ping = json!({"type": "ping", "data": {"timestamp": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()}});
+            if ping_out_tx.send(ping.to_string()).is_err() {
                 break;
             }
         }
