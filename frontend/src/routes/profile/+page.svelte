@@ -3,6 +3,8 @@
 	import { api } from '$lib/api';
 	import type { User, RecentGame } from '$lib/api';
 	import { onMount } from 'svelte';
+	import ChartIcon from '$lib/design-system/icons/ChartIcon.svelte';
+	import SettingsIcon from '$lib/design-system/icons/SettingsIcon.svelte';
 
 	let user: User | null = $state(null);
 	let loading = $state(true);
@@ -307,7 +309,7 @@
 				<div class="flex items-center justify-between rounded-xl bg-white/[0.02] border border-white/5 p-4">
 					<div class="flex items-center gap-3">
 						<div class="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-500/10 text-lg">
-							📊
+							<ChartIcon size={20} />
 						</div>
 						<div>
 							<div class="text-sm font-medium text-white">Средний счёт</div>
@@ -393,7 +395,7 @@
 				<div class="absolute inset-0 bg-gradient-to-br from-purple-500/10 to-transparent opacity-0 transition-opacity group-hover:opacity-100"></div>
 				<div class="relative flex items-center gap-4">
 					<div class="flex h-12 w-12 items-center justify-center rounded-xl bg-purple-500/10 text-2xl transition-transform group-hover:scale-110">
-						⚙️
+						<SettingsIcon size={24} />
 					</div>
 					<div>
 						<div class="font-semibold text-white">Настройки AI</div>
