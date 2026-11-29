@@ -79,6 +79,12 @@ use crate::AppState;
 /// How long the answer is shown before the next question appears.
 const RESULT_PAUSE: Duration = Duration::from_secs(5);
 
+/// How long to wait for a disconnected player before removing them from the room.
+const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How often to send ping messages to detect dead connections.
+const PING_INTERVAL: Duration = Duration::from_secs(30);
+
 /// Upgrade HTTP to WebSocket. Auth is enforced by `ws_auth_middleware`, which
 /// injects [`AuthContext`] before the upgrade happens.
 pub async fn ws_handler(
@@ -106,10 +112,24 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
     let sid = uuid::Uuid::new_v4().to_string();
     let mut room_arc: Option<Arc<RwLock<Room>>> = None;
     let mut forwarder: Option<JoinHandle<()>> = None;
+    let mut ping_task: Option<JoinHandle<()>> = None;
 
     let metrics = Metrics::global();
     metrics.ws_connections_active.inc();
     info!(user_id = auth.user_id, "WebSocket connected");
+    
+    // Spawn ping task to detect dead connections
+    let ping_out_tx = out_tx.clone();
+    ping_task = Some(tokio::spawn(async move {
+        let mut interval = tokio::time::interval(PING_INTERVAL);
+        loop {
+            interval.tick().await;
+            // Send ping message
+            if send_json(&ping_out_tx, json!({"type": "ping", "data": {"timestamp": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()}})).is_err() {
+                break;
+            }
+        }
+    }));
 
     while let Some(incoming) = receiver.next().await {
         let text = match incoming {
@@ -138,6 +158,11 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
         }
 
         match message["type"].as_str().unwrap_or_default() {
+            "pong" => {
+                // Client responded to ping, connection is alive
+                debug!(user_id = auth.user_id, "Received pong");
+                continue;
+            }
             "join_room" => {
                 let code = message["data"]["code"]
                     .as_str()
@@ -189,6 +214,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                             Some(auth.user_id),
                             Some(auth.username.clone()),
                         );
+                        let is_reconnect = carried.is_some();
                         if let Some(state) = carried {
                             player.apply_reconnect(state);
                         }
@@ -197,6 +223,14 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         player.outbox = Some(out_tx.clone());
                         room.players.insert(sid.clone(), player);
                         room.touch();
+                        
+                        // Notify other players about reconnection
+                        if is_reconnect {
+                            let _ = room.tx.send(
+                                json!({"type": "player_reconnected", "data": {"name": auth.username.clone()}}).to_string()
+                            );
+                        }
+                        
                         Some((
                             room.settings.topic.clone(),
                             room.settings.mode.as_str().to_string(),
@@ -1508,6 +1542,11 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 room.players.remove(&sid);
             } else if let Some(player) = room.players.get_mut(&sid) {
                 player.disconnected_at = Some(Instant::now());
+                // Notify other players about disconnection
+                let player_name = player.display_name.clone();
+                events.push(
+                    json!({"type": "player_disconnected", "data": {"name": player_name}}).to_string(),
+                );
             }
 
             // The host's tab is gone, so nobody could start the next round or
@@ -1548,6 +1587,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
         }
     }
     writer.abort();
+    if let Some(task) = ping_task {
+        task.abort();
+    }
     metrics.ws_connections_active.dec();
     info!(user_id = auth.user_id, "WebSocket disconnected");
 }
