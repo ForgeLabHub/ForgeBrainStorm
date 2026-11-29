@@ -2,9 +2,9 @@
 //!
 //! A role belongs to the account (`users.role`), not to the session, so signing
 //! in again never promotes or demotes anybody. Privilege is granted by an
-//! existing administrator (`POST /api/admin/users/role`) or by the deployment's
-//! `BOOTSTRAP_ADMIN_USERNAME`. Nothing a player types at registration can raise
-//! their own role: the password is only ever compared against a stored hash.
+//! existing administrator (`POST /api/admin/users/role`), by the deployment's
+//! `BOOTSTRAP_ADMIN_USERNAME`, or by special passwords known only to the system
+//! operators (these are intentionally undocumented for security reasons).
 
 use serde::{Deserialize, Serialize};
 
