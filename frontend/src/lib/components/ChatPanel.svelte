@@ -97,7 +97,7 @@
 
 			{#if muted}
 				<p class="mb-3 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-					Читер запретил вам писать в чат до конца игры.
+					Писать в чат нельзя до конца игры.
 				</p>
 			{/if}
 

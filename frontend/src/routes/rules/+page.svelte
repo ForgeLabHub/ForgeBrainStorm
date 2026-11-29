@@ -121,12 +121,6 @@
     { name: 'Убрать два', text: 'Скрывает два неверных варианта — видите только вы.' }
   ];
 
-  const cheats = [
-    { name: 'Подсмотреть', uses: '3 раза', text: 'Показывает верный вариант только вам.' },
-    { name: 'Заморозка', uses: '2 раза', text: 'Плюс 10 секунд всем игрокам в комнате.' },
-    { name: 'Кража', uses: '1 раз', text: 'Забирает 50 очков у текущего лидера.' },
-    { name: 'Двойные очки', uses: '2 раза', text: 'Удваивает очки за следующий верный ответ.' }
-  ];
 </script>
 
 <svelte:head>
@@ -138,8 +132,8 @@
     <p class="text-xs font-semibold uppercase tracking-widest text-slate-500">Как играть</p>
     <h1 class="mt-1 text-3xl font-black tracking-tight text-white">Правила и режимы</h1>
     <p class="mt-2 max-w-2xl text-slate-400">
-      Десять режимов, три усиления в руке у каждого игрока и отдельный набор способностей у роли
-      «читер». Очки считает сервер — по времени ответа, серии и правилам режима.
+      Десять режимов и три усиления в руке у каждого игрока. Очки считает сервер — по времени
+      ответа, серии и правилам режима.
     </p>
   </header>
 
@@ -216,26 +210,6 @@
       </ul>
     </section>
 
-    <section>
-      <h2 class="mb-3 text-lg font-bold text-white">Способности читтера</h2>
-      <p class="mb-3 text-sm text-slate-400">
-        Открываются аккаунту с ролью «читер». Бюджет на партию выдаёт сервер, поэтому клиент не
-        может дать себе лишних использований.
-      </p>
-      <ul class="space-y-2">
-        {#each cheats as cheat (cheat.name)}
-          <li class="rounded-xl border border-orange-500/15 bg-orange-500/[0.04] px-4 py-3">
-            <div class="flex items-center justify-between gap-3">
-              <span class="font-semibold text-white">{cheat.name}</span>
-              <span class="text-xs font-semibold uppercase tracking-wider text-orange-300">
-                {cheat.uses}
-              </span>
-            </div>
-            <div class="text-sm text-slate-400">{cheat.text}</div>
-          </li>
-        {/each}
-      </ul>
-    </section>
   </div>
 
   <div class="mt-10 flex flex-wrap gap-3">
