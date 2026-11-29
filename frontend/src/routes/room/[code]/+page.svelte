@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { confirmAction } from '$lib/confirm';
+	import AdminDrawer from '$lib/components/AdminDrawer.svelte';
+	import { currentUser } from '$lib/stores/auth';
 	import { modeLabel } from '$lib/ui';
 	import Icon, { type IconName } from '$lib/Icon.svelte';
 	import { page } from '$app/stores';
@@ -63,6 +65,8 @@
 	let gamePhase: 'waiting' | 'preparing' | 'playing' | 'result' | 'finished' = $state('waiting');
 	let questionSource = $state('');
 	let isHost = $state(false);
+	let adminOpen = $state(false);
+	let isAdmin = $derived($currentUser?.role === 'admin');
 	let myName = $state('');
 	let spectating = $state(false);
 	let copied = $state(false);
@@ -442,6 +446,11 @@
 			roomMissing = true;
 			error = data?.message || 'Вас удалили из комнаты';
 		});
+		ws.on('settings_updated', (data: any) => {
+			// An admin can rewrite the room while the game runs.
+			if (typeof data?.topic === 'string' && data.topic) topic = data.topic;
+			if (typeof data?.mode === 'string' && data.mode) mode = data.mode;
+		});
 		ws.on('announcement', (data: any) => {
 			if (data?.message) cheatNotice = data.message;
 		});
@@ -788,6 +797,16 @@
 				>
 					Покинуть
 				</button>
+				{#if isAdmin}
+					<button
+						type="button"
+						onclick={() => (adminOpen = true)}
+						title="Админка комнаты, не выходя из игры"
+						class="min-h-11 rounded-xl border border-violet-500/40 bg-violet-500/15 px-4 text-sm font-semibold text-violet-200 transition hover:bg-violet-500/25 active:scale-[.99]"
+					>
+						Админ
+					</button>
+				{/if}
 				{#if isHost}
 					<button
 						type="button"
@@ -811,9 +830,12 @@
 	{#if roomMissing}
 		<div class="rounded-2xl border border-white/5 bg-white/[0.02] p-10 text-center">
 			<div class="mb-4 flex justify-center text-slate-500"><Icon name="cross" class="h-12 w-12" /></div>
-			<h2 class="mb-2 text-xl font-bold text-white">Комнаты {roomCode} нет</h2>
+			<h2 class="mb-2 text-xl font-bold text-white">
+				{error ? 'Вы больше не в комнате' : `Комнаты ${roomCode} нет`}
+			</h2>
 			<p class="mb-6 text-slate-400">
-				Код мог устареть, а комнату — закрыть хост. Проверьте код или создайте свою.
+				{error ||
+					'Код мог устареть, а комнату — закрыть хост. Проверьте код или создайте свою.'}
 			</p>
 			<div class="flex flex-wrap justify-center gap-3">
 				<a href="/lobby" class="rounded-xl bg-gradient-to-r from-blue-500 to-purple-600 px-5 py-2.5 font-semibold text-white shadow-lg transition hover:shadow-blue-500/20">
@@ -1317,4 +1339,15 @@
 {/if}
 
 <EmojiStorm throws={throws} />
+
+{#if adminOpen && isAdmin}
+	<AdminDrawer
+		code={roomCode}
+		players={players}
+		topic={topic}
+		mode={mode}
+		currentQuestion={question}
+		onclose={() => (adminOpen = false)}
+	/>
+{/if}
 </div>

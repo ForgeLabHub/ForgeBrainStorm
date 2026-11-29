@@ -1,6 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { api } from '$lib/api';
+  import { currentUser } from '$lib/stores/auth';
   import Confirm from '$lib/components/Confirm.svelte';
   import { onMount } from 'svelte';
   import { afterNavigate } from '$app/navigation';
@@ -25,6 +26,7 @@
         userXp = response.user.xp || 0;
         userCoins = response.user.coins || 0;
         userRole = response.user.role || 'player';
+        currentUser.set(response.user);
         return;
       }
     } catch {
@@ -32,6 +34,7 @@
     }
     isLoggedIn = false;
     userRole = 'player';
+    currentUser.set(null);
   }
 
   async function logout() {
@@ -41,6 +44,7 @@
     } finally {
       isLoggedIn = false;
       username = '';
+      currentUser.set(null);
       window.location.href = '/';
     }
   }

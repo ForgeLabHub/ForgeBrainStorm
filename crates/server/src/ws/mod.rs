@@ -65,7 +65,7 @@ use crate::domain::room::{Room, RoomState};
 use crate::metrics::Metrics;
 use crate::middleware::auth::AuthContext;
 use crate::services::ai::{AiCapability, GenerationRequest};
-use crate::services::questions::fallback_questions;
+use crate::services::round::fit_count;
 use sqlx::PgPool;
 
 // Protocol types (from forgebrain-protocol crate)
@@ -379,101 +379,28 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     continue;
                 }
 
-                let generation_started = Instant::now();
                 let requested_provider = room.read().settings.ai_provider.clone();
-
-                // Questions generated for this topic earlier are served first,
-                // so a repeat game starts instantly instead of waiting 7-15s.
-                let mut banked =
-                    question_bank::take(state.db.pool(), &topic, &difficulty, num_options, count)
-                        .await;
-                let shortfall = count.saturating_sub(banked.len());
-
-                let source = if shortfall == 0 {
-                    info!(topic = %topic, questions = banked.len(), "questions served from the bank");
-                    "bank".to_string()
-                } else {
-                    let request = GenerationRequest {
-                        topic: topic.clone(),
-                        count: shortfall,
-                        difficulty: difficulty.clone(),
+                let prepared = {
+                    let tx = room.read().tx.clone();
+                    crate::services::round::prepare(
+                        state.db.pool(),
+                        &state.ai_router,
+                        &topic,
+                        &difficulty,
                         num_options,
-                        capabilities: vec![AiCapability::QuestionGeneration],
-                        exclude_hashes: Vec::new(),
-                        bypass_cache: true,
-                    };
-
-                    // Generation can take several seconds; tell the room so the
-                    // UI shows progress instead of a frozen "waiting" screen.
-                    let _ = room.read().tx.send(
-                        json!({
-                            "type": "game_preparing",
-                            "data": { "topic": topic, "count": shortfall }
-                        })
-                        .to_string(),
-                    );
-
-                    match state
-                        .ai_router
-                        .generate_questions_with_provider(&request, requested_provider.as_deref())
-                        .await
-                    {
-                        Ok(response) => {
-                            let provider = response.provider_used.clone();
-                            let generated = response.questions;
-                            let stored = question_bank::save(
-                                state.db.pool(),
-                                &topic,
-                                &difficulty,
-                                num_options,
-                                &provider,
-                                &generated,
-                            )
-                            .await;
-                            info!(
-                                provider = %provider,
-                                generated = generated.len(),
-                                stored,
-                                "questions added to the bank"
-                            );
-                            let reused = !banked.is_empty();
-                            banked.extend(generated);
-                            if reused {
-                                format!("bank+ai:{provider}")
-                            } else {
-                                format!("ai:{provider}")
-                            }
-                        }
-                        Err(error) => {
-                            warn!(
-                                error = %error,
-                                topic = %topic,
-                                "AI generation failed, using offline fallback bank"
-                            );
-                            if banked.is_empty() {
-                                banked = fallback_questions(&topic, count);
-                            }
-                            "fallback".to_string()
-                        }
-                    }
+                        count,
+                        requested_provider.as_deref(),
+                        Some(&tx),
+                    )
+                    .await
                 };
-
-                let questions: Vec<_> = banked
-                    .into_iter()
-                    .filter_map(|question| serde_json::to_value(question).ok())
-                    .collect();
-
                 metrics.record_ai_generation(
-                    source.trim_start_matches("ai:"),
-                    if source.starts_with("ai:") {
-                        "ok"
-                    } else {
-                        "fallback"
-                    },
-                    generation_started.elapsed().as_secs_f64(),
+                    &prepared.provider,
+                    prepared.status,
+                    prepared.elapsed_secs,
                 );
-
-                let questions = fit_count(questions, count, &topic);
+                let questions = prepared.questions;
+                let source = prepared.source;
 
                 let (first_question, players, token, hands) = {
                     let mut room = room.write();
@@ -1874,7 +1801,7 @@ pub(crate) fn players_event(room: &Room) -> String {
     json!({"type": "players_updated", "data": {"players": players}}).to_string()
 }
 
-fn question_event(room: &Room) -> Option<String> {
+pub(crate) fn question_event(room: &Room) -> Option<String> {
     let question = room.questions.get(room.current_q)?;
     let time_limit = room.settings.timer_secs;
 
@@ -2021,53 +1948,24 @@ async fn reveal_and_advance(room: Arc<RwLock<Room>>, token: u64, pool: Option<Pg
     }
 }
 
+/// Admin "next question": reveal the answer now and move on, exactly as if the
+/// clock had run out. Idempotent through the same question token the timer uses,
+/// so a skip landing at the deadline cannot double-advance.
+pub(crate) async fn skip_question(state: &AppState, code: &str) -> Result<(), &'static str> {
+    let Some(room) = state.rooms.get_arc(code) else {
+        return Err("Комната не найдена");
+    };
+    let token = room.read().question_token;
+    reveal_and_advance(room, token, Some(state.db.pool().clone())).await;
+    Ok(())
+}
+
 fn spawn_timer(room: Arc<RwLock<Room>>, token: u64, pool: Option<PgPool>) {
     tokio::spawn(async move {
         let secs = { room.read().settings.timer_secs };
         tokio::time::sleep(Duration::from_secs(secs)).await;
         reveal_and_advance(room, token, pool).await;
     });
-}
-
-/// A provider answers with as many questions as it likes; the room plays the
-/// number the host asked for. Trimming here keeps the round count and the
-/// "question 3 of 5" label honest even when a provider ignores `count`.
-fn fit_count(mut questions: Vec<Value>, count: usize, topic: &str) -> Vec<Value> {
-    let count = count.max(1);
-    questions.truncate(count);
-
-    // Providers sometimes return fewer questions than asked. Modes like the
-    // marathon promise a fixed length, so top the set up from the offline bank
-    // instead of silently playing a shorter game.
-    if questions.len() < count {
-        let seen: HashSet<String> = questions
-            .iter()
-            .filter_map(|question| question["question"].as_str().map(str::to_owned))
-            .collect();
-        let missing = count - questions.len();
-        let padding: Vec<Value> = fallback_questions(topic, count)
-            .into_iter()
-            .filter_map(|question| serde_json::to_value(question).ok())
-            .filter(|question| {
-                question["question"]
-                    .as_str()
-                    .map(|text| !seen.contains(text))
-                    .unwrap_or(false)
-            })
-            .take(missing)
-            .collect();
-        questions.extend(padding);
-    }
-
-    // Last resort when the bank has no new material left: repeat the set.
-    let base = questions.len();
-    let mut index = 0;
-    while base > 0 && questions.len() < count {
-        let extra = questions[index % base].clone();
-        questions.push(extra);
-        index += 1;
-    }
-    questions
 }
 
 /// Write finished-game stats to Postgres: per-user totals, leaderboard row, coins
@@ -2110,46 +2008,5 @@ async fn persist_results(pool: &PgPool, results: Vec<(i64, String, i64)>, info: 
 
     if let Err(error) = history::save_game(pool, &info, &outcomes).await {
         warn!(room = %info.room_code, %error, "failed to save game history");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::fit_count;
-    use serde_json::{json, Value};
-
-    fn questions(count: usize) -> Vec<Value> {
-        (0..count)
-            .map(|i| json!({"question": format!("q{i}"), "options": ["a", "b"]}))
-            .collect()
-    }
-
-    #[test]
-    fn provider_overdelivery_is_trimmed_to_the_requested_count() {
-        assert_eq!(fit_count(questions(10), 5, "тема").len(), 5);
-    }
-
-    #[test]
-    fn a_short_set_is_padded_up_to_the_requested_count() {
-        let padded = fit_count(questions(3), 5, "тема");
-        assert_eq!(padded.len(), 5);
-        assert_eq!(padded[0]["question"].as_str().unwrap(), "q0");
-        for question in &padded[3..] {
-            assert!(question["correct_index"].is_number(), "{question}");
-        }
-    }
-
-    #[test]
-    fn an_empty_set_is_filled_from_the_offline_bank() {
-        let filled = fit_count(Vec::new(), 4, "тема");
-        assert_eq!(filled.len(), 4);
-        assert!(filled.iter().all(|q| q["question"].is_string()));
-    }
-
-    #[test]
-    fn trimming_keeps_the_first_questions() {
-        let trimmed = fit_count(questions(4), 2, "тема");
-        let first = trimmed[0]["question"].as_str().unwrap();
-        assert_eq!(first, "q0");
     }
 }

@@ -8,3 +8,4 @@ pub mod leaderboard;
 pub mod question_bank;
 pub mod questions;
 pub mod registry;
+pub mod round;

@@ -12,6 +12,7 @@ use axum::{Extension, Json, Router};
 use serde::Deserialize;
 
 use crate::domain::cheat::{CHEAT_FREEZE_SECS, STEAL_POINTS};
+use crate::domain::mode::GameMode;
 use crate::domain::role::Role;
 use crate::error::{AppError, AppResult, ValidationError};
 use crate::middleware::auth::{AuthContext, SessionCache};
@@ -36,6 +37,10 @@ pub fn routes(session_cache: SessionCache) -> Router<AppState> {
         .route("/rooms/chat_lock", post(set_chat_lock))
         .route("/rooms/chat_clear", post(clear_chat))
         .route("/rooms/ability", post(room_ability))
+        .route("/rooms/host", post(take_host))
+        .route("/rooms/settings", post(update_room_settings))
+        .route("/rooms/question", post(edit_question))
+        .route("/rooms/next", post(next_question))
         .route("/sessions", get(list_sessions))
         .route("/sessions/revoke", post(revoke_session))
         .route("/broadcast", post(broadcast))
@@ -159,6 +164,343 @@ async fn room_ability(
     .await?;
 
     Ok(Json(serde_json::json!({"ok": true, "result": outcome})))
+}
+
+// ── Room takeover ───────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct HostInput {
+    code: String,
+    /// Player to hand the room to. Without it the admin keeps the room.
+    username: Option<String>,
+}
+
+/// Hand the room to the admin or to a chosen player, mid-game included. The
+/// host flag is what unlocks start/close/settings on the client, so the room is
+/// told through the same `host_changed` event a departing host triggers.
+async fn take_host(
+    Extension(auth): Extension<AuthContext>,
+    State(state): State<AppState>,
+    Json(input): Json<HostInput>,
+) -> AppResult<impl IntoResponse> {
+    let code = input.code.to_uppercase();
+    let Some(room) = state.rooms.get_arc(&code) else {
+        return Err(AppError::NotFound("Комната не найдена"));
+    };
+
+    let (host_user_id, host_name) = match input
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        Some(needle) => {
+            let needle = needle.to_lowercase();
+            let room = room.read();
+            let player = room
+                .players
+                .values()
+                .find(|player| player.display_name.to_lowercase() == needle)
+                .ok_or(AppError::NotFound("Игрок не в комнате"))?;
+            (
+                player.user_id.unwrap_or(room.host_user_id),
+                player.display_name.clone(),
+            )
+        }
+        None => (auth.user_id, auth.username.clone()),
+    };
+
+    {
+        let mut room = room.write();
+        room.host_user_id = host_user_id;
+        room.host_name = host_name.clone();
+        room.touch();
+        let _ = room.tx.send(
+            serde_json::json!({"type": "host_changed", "data": {"host": host_name}}).to_string(),
+        );
+        let players = crate::ws::players_event(&room);
+        let _ = room.tx.send(players);
+    }
+
+    audit::log(
+        state.db.pool(),
+        auth.user_id,
+        &auth.username,
+        "take_host",
+        &code,
+        &host_name,
+    )
+    .await?;
+    Ok(Json(serde_json::json!({"ok": true, "host": host_name})))
+}
+
+#[derive(Deserialize)]
+struct RoomSettingsInput {
+    code: String,
+    topic: Option<String>,
+    mode: Option<String>,
+    difficulty: Option<String>,
+    question_count: Option<usize>,
+    num_options: Option<usize>,
+    timer_secs: Option<u64>,
+    /// Empty string clears the room's provider, letting the router pick.
+    ai_provider: Option<String>,
+    /// Rebuild the question set even when the topic did not change.
+    regenerate: Option<bool>,
+}
+
+/// Rewrite a live room's settings. A topic, mode or question-count change in a
+/// running game replaces the questions and restarts the round from question 1;
+/// scores survive, so the standings stay meaningful.
+async fn update_room_settings(
+    Extension(auth): Extension<AuthContext>,
+    State(state): State<AppState>,
+    Json(input): Json<RoomSettingsInput>,
+) -> AppResult<impl IntoResponse> {
+    let code = input.code.to_uppercase();
+    let Some(room) = state.rooms.get_arc(&code) else {
+        return Err(AppError::NotFound("Комната не найдена"));
+    };
+
+    let mode = match input.mode.as_deref().filter(|raw| !raw.is_empty()) {
+        Some(raw) => Some(GameMode::parse(raw).ok_or_else(|| {
+            AppError::Validation(ValidationError::new(
+                "mode",
+                format!("Неизвестный режим «{raw}»"),
+            ))
+        })?),
+        None => None,
+    };
+
+    let provider = match input.ai_provider.as_deref().map(str::trim) {
+        Some("") => Some(None),
+        Some(name) => {
+            let available = state.ai_router.available_providers();
+            if !available.iter().any(|known| known == name) {
+                return Err(AppError::Validation(ValidationError::new(
+                    "ai_provider",
+                    format!(
+                        "Провайдер «{name}» недоступен. Доступны: {}",
+                        if available.is_empty() {
+                            "нет (ключи не настроены)".to_string()
+                        } else {
+                            available.join(", ")
+                        }
+                    ),
+                )));
+            }
+            Some(Some(name.to_string()))
+        }
+        None => None,
+    };
+
+    let settings = {
+        let mut room = room.write();
+        let before_topic = room.settings.topic.clone();
+        let before_count = room.settings.question_count;
+
+        if let Some(topic) = input
+            .topic
+            .as_deref()
+            .map(str::trim)
+            .filter(|topic| !topic.is_empty())
+        {
+            room.settings.topic = topic.to_string();
+        }
+        if let Some(mode) = mode {
+            room.settings.mode = mode;
+        }
+        if let Some(difficulty) = input.difficulty.as_deref().filter(|value| !value.is_empty()) {
+            room.settings.difficulty = difficulty.to_string();
+        }
+        if let Some(count) = input.question_count {
+            room.settings.question_count = count;
+        }
+        if let Some(options) = input.num_options {
+            room.settings.num_options = options;
+        }
+        if let Some(secs) = input.timer_secs {
+            room.settings.timer_secs = secs;
+        }
+        if let Some(provider) = provider {
+            room.settings.ai_provider = provider;
+        }
+        room.settings.clamp();
+        room.touch();
+
+        let regenerate = room.settings.topic != before_topic
+            || room.settings.question_count != before_count
+            || input.regenerate.unwrap_or(false);
+        (room.settings.clone(), regenerate)
+    };
+    let (settings, regenerate) = settings;
+
+    // Everyone in the room needs the new banner text even when the question set
+    // is kept, otherwise the header keeps advertising the old topic.
+    {
+        let room = room.read();
+        let _ = room.tx.send(
+            serde_json::json!({
+                "type": "settings_updated",
+                "data": {
+                    "topic": settings.topic,
+                    "mode": settings.mode.as_str(),
+                    "difficulty": settings.difficulty,
+                    "question_count": settings.question_count,
+                    "timer_secs": settings.timer_secs,
+                }
+            })
+            .to_string(),
+        );
+    }
+
+    if regenerate {
+        let prepared = {
+            let tx = room.read().tx.clone();
+            crate::services::round::prepare(
+                state.db.pool(),
+                &state.ai_router,
+                &settings.topic,
+                &settings.difficulty,
+                settings.num_options,
+                settings.question_count,
+                settings.ai_provider.as_deref(),
+                Some(&tx),
+            )
+            .await
+        };
+
+        let (question, players) = {
+            let mut room = room.write();
+            room.set_questions(prepared.questions, &prepared.source);
+            (
+                crate::ws::question_event(&room),
+                crate::ws::players_event(&room),
+            )
+        };
+        let tx = room.read().tx.clone();
+        let _ = tx.send(serde_json::json!({"type": "game_started", "data": {}}).to_string());
+        if let Some(question) = question {
+            let _ = tx.send(question);
+        }
+        let _ = tx.send(players);
+    }
+
+    audit::log(
+        state.db.pool(),
+        auth.user_id,
+        &auth.username,
+        "room_settings",
+        &code,
+        &format!("{}/{}", settings.topic, settings.question_count),
+    )
+    .await?;
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "topic": settings.topic,
+        "question_count": settings.question_count,
+        "regenerated": regenerate,
+    })))
+}
+
+#[derive(Deserialize)]
+struct QuestionEditInput {
+    code: String,
+    /// Index to edit; defaults to the question on screen.
+    index: Option<usize>,
+    question: Option<String>,
+    options: Option<Vec<String>>,
+    correct_index: Option<usize>,
+}
+
+/// Rewrite the question on screen without stopping the round: the clock and
+/// everyone's answers keep running, only the text changes.
+async fn edit_question(
+    Extension(auth): Extension<AuthContext>,
+    State(state): State<AppState>,
+    Json(input): Json<QuestionEditInput>,
+) -> AppResult<impl IntoResponse> {
+    let code = input.code.to_uppercase();
+    let Some(room) = state.rooms.get_arc(&code) else {
+        return Err(AppError::NotFound("Комната не найдена"));
+    };
+
+    let event = {
+        let mut room = room.write();
+        let index = input.index.unwrap_or(room.current_q);
+        let question = room
+            .questions
+            .get_mut(index)
+            .ok_or(AppError::NotFound("Вопрос не найден"))?;
+
+        if let Some(text) = input
+            .question
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            question["question"] = serde_json::Value::String(text.to_string());
+        }
+        if let Some(options) = input.options.as_ref().filter(|options| options.len() >= 2) {
+            let cleaned: Vec<String> = options
+                .iter()
+                .map(|option| option.trim().to_string())
+                .collect();
+            let previous = question["correct_index"].as_u64().unwrap_or(0) as usize;
+            let correct = input
+                .correct_index
+                .unwrap_or(previous)
+                .min(cleaned.len() - 1);
+            question["options"] = serde_json::json!(cleaned);
+            question["correct_index"] = serde_json::json!(correct);
+        }
+        room.touch();
+        crate::ws::question_event(&room)
+    };
+
+    if let Some(event) = event {
+        let _ = room.read().tx.send(event);
+    }
+
+    audit::log(
+        state.db.pool(),
+        auth.user_id,
+        &auth.username,
+        "edit_question",
+        &code,
+        "",
+    )
+    .await?;
+    Ok(Json(serde_json::json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct RoomRefInput {
+    code: String,
+}
+
+/// Jump to the next question now, as if the clock had run out.
+async fn next_question(
+    Extension(auth): Extension<AuthContext>,
+    State(state): State<AppState>,
+    Json(input): Json<RoomRefInput>,
+) -> AppResult<impl IntoResponse> {
+    let code = input.code.to_uppercase();
+    crate::ws::skip_question(&state, &code)
+        .await
+        .map_err(AppError::NotFound)?;
+
+    audit::log(
+        state.db.pool(),
+        auth.user_id,
+        &auth.username,
+        "next_question",
+        &code,
+        "",
+    )
+    .await?;
+    Ok(Json(serde_json::json!({"ok": true})))
 }
 
 // ── Shared helpers ──────────────────────────────────────────

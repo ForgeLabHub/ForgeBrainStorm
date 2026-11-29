@@ -278,6 +278,45 @@ method: 'POST',
 body: JSON.stringify({ code, power, username })
 }),
 
+adminTakeHost: (code: string, username?: string) =>
+request<{ ok: boolean; host: string }>('/api/admin/rooms/host', {
+method: 'POST',
+body: JSON.stringify({ code, username })
+}),
+
+adminRoomSettings: (
+code: string,
+settings: {
+topic?: string;
+mode?: string;
+difficulty?: string;
+question_count?: number;
+num_options?: number;
+timer_secs?: number;
+ai_provider?: string;
+regenerate?: boolean;
+}
+) =>
+request<{ ok: boolean; topic: string; question_count: number; regenerated: boolean }>(
+'/api/admin/rooms/settings',
+{ method: 'POST', body: JSON.stringify({ code, ...settings }) }
+),
+
+adminEditQuestion: (
+code: string,
+question: { question?: string; options?: string[]; correct_index?: number; index?: number }
+) =>
+request<ApiBase>('/api/admin/rooms/question', {
+method: 'POST',
+body: JSON.stringify({ code, ...question })
+}),
+
+adminNextQuestion: (code: string) =>
+request<ApiBase>('/api/admin/rooms/next', {
+method: 'POST',
+body: JSON.stringify({ code })
+}),
+
 adminSessions: (userId?: number) =>
 request<AdminSession[]>(`/api/admin/sessions${userId ? `?user_id=${userId}` : ''}`),
 
