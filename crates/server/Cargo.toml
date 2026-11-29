@@ -48,7 +48,6 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 validator = { version = "0.18", features = ["derive"] }
 hmac = "0.12"
 sha2 = "0.10"
-rand = "0.8"
 dashmap = "6"
 base64 = "0.22"
 async-trait = "0.1"
@@ -57,9 +56,3 @@ async-trait = "0.1"
 tokio = { workspace = true, features = ["full", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 insta = { version = "1", features = ["json"] }
-
-[features]
-# Rate limiting is implemented but not wired: behind Caddy `ConnectInfo` is the
-# proxy address, so keying by it would throttle every player together. Enable
-# once the limiter keys on X-Forwarded-For; see src/middleware/rate_limit.rs.
-rate-limit = []

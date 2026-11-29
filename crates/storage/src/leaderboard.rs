@@ -29,7 +29,7 @@ pub struct LeaderboardEntry {
 }
 
 /// Leaderboard ranking with position.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct LeaderboardRanking {
     /// Position (1-based).
     pub rank: i64,
@@ -84,7 +84,7 @@ impl LeaderboardRepository {
         .bind(duration_secs)
         .execute(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
         Ok(())
     }
 
@@ -99,7 +99,7 @@ impl LeaderboardRepository {
         .bind(limit)
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         let rankings = entries
             .into_iter()
@@ -136,7 +136,7 @@ impl LeaderboardRepository {
         .bind(user_id)
         .fetch_one(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         if rank == 0 {
             Ok(None)
@@ -150,7 +150,7 @@ impl LeaderboardRepository {
         let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM leaderboard")
             .fetch_one(&self.pool)
             .await
-            .map_err(|e| e.into())?;
+            ?;
 
         Ok(count)
     }

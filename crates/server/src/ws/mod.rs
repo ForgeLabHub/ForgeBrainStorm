@@ -9,6 +9,8 @@
 //!   * `use_power_up`  `{ power_up }`       (one of `double_points`,
 //!     `freeze_time`, `remove_two_options`)
 //!   * `play_again`    `{}`                 (host only)
+//!   * `close_room`    `{}`                 (host only: ends the room for everyone)
+//!   * `leave_room`    `{}`                 (leaves the room, keeping the socket up)
 //!   * `chat_send`     `{ text }`
 //!   * `emoji`         `{ emoji, target? }`  (palette is server-side)
 //!   * `cheat_power`   `{ power, target?, payload? }` — `target` is a player
@@ -71,7 +73,7 @@ use sqlx::PgPool;
 // use forgebrain_protocol::{ClientMessage, ServerMessage, RoomCode, UserId, QuestionId};
 // use forgebrain_protocol::{validate_room_code, validate_option_index};
 
-use crate::services::{accounts, history, leaderboard};
+use crate::services::{accounts, history, leaderboard, question_bank};
 use crate::AppState;
 
 /// How long the answer is shown before the next question appears.
@@ -158,7 +160,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     continue;
                 }
 
-                let (topic, mode, is_host, players, subscription) = {
+                let joined = {
                     let mut room = room.write();
                     // A reload opens a new socket for the same account: carry the game
                     // state over instead of leaving a ghost player behind.
@@ -169,26 +171,51 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         .map(Player::reconnect_state);
                     room.players
                         .retain(|_, player| player.user_id != Some(auth.user_id));
-                    let mut player = Player::new(
-                        sid.clone(),
-                        auth.username.clone(),
-                        Some(auth.user_id),
-                        Some(auth.username.clone()),
-                    );
-                    if let Some(state) = carried {
-                        player.apply_reconnect(state);
+                    let connected = room
+                        .players
+                        .values()
+                        .filter(|player| !player.is_disconnected())
+                        .count();
+                    // `max_players` used to be advertised and never enforced. A
+                    // full lobby now turns people away, but a game in progress
+                    // still lets them watch instead of bouncing them.
+                    let spectator = connected >= room.settings.max_players;
+                    if spectator && room.state == RoomState::Waiting {
+                        None
+                    } else {
+                        let mut player = Player::new(
+                            sid.clone(),
+                            auth.username.clone(),
+                            Some(auth.user_id),
+                            Some(auth.username.clone()),
+                        );
+                        if let Some(state) = carried {
+                            player.apply_reconnect(state);
+                        }
+                        player.is_spectator |= spectator;
+                        player.is_cheat = auth.role.is_cheater();
+                        player.outbox = Some(out_tx.clone());
+                        room.players.insert(sid.clone(), player);
+                        room.touch();
+                        Some((
+                            room.settings.topic.clone(),
+                            room.settings.mode.as_str().to_string(),
+                            room.host_user_id == auth.user_id,
+                            spectator,
+                            players_event(&room),
+                            room.tx.subscribe(),
+                        ))
                     }
-                    player.is_cheat = auth.role.is_cheater();
-                    player.outbox = Some(out_tx.clone());
-                    room.players.insert(sid.clone(), player);
-                    room.touch();
-                    (
-                        room.settings.topic.clone(),
-                        room.settings.mode.as_str().to_string(),
-                        room.host_user_id == auth.user_id,
-                        players_event(&room),
-                        room.tx.subscribe(),
-                    )
+                };
+                let Some((topic, mode, is_host, spectator, players, subscription)) = joined else {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {
+                            "message": "Комната заполнена",
+                            "code": "room_full"
+                        }}),
+                    );
+                    continue;
                 };
 
                 room_arc = Some(room.clone());
@@ -207,6 +234,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                             // proposal ownership are both keyed by it.
                             "sid": sid.as_str(),
                             "is_host": is_host,
+                            "is_spectator": spectator,
                             "topic": topic,
                             "mode": mode,
                             "mode_title": GameMode::parse(&mode)
@@ -316,59 +344,89 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     continue;
                 }
 
-                let request = GenerationRequest {
-                    topic: topic.clone(),
-                    count,
-                    difficulty,
-                    num_options,
-                    capabilities: vec![AiCapability::QuestionGeneration],
-                    exclude_hashes: Vec::new(),
-                    bypass_cache: true,
-                };
-
-                // Generation can take several seconds; tell the room so the UI
-                // shows progress instead of a frozen "waiting" screen.
-                let _ = room.read().tx.send(
-                    json!({
-                        "type": "game_preparing",
-                        "data": { "topic": topic, "count": count }
-                    })
-                    .to_string(),
-                );
-
                 let generation_started = Instant::now();
                 let requested_provider = room.read().settings.ai_provider.clone();
-                let (questions, source) = match state
-                    .ai_router
-                    .generate_questions_with_provider(&request, requested_provider.as_deref())
-                    .await
-                {
-                    Ok(response) => {
-                        let provider = response.provider_used.clone();
-                        (
-                            response
-                                .questions
-                                .into_iter()
-                                .filter_map(|question| serde_json::to_value(question).ok())
-                                .collect::<Vec<_>>(),
-                            format!("ai:{provider}"),
-                        )
-                    }
-                    Err(error) => {
-                        warn!(
-                            error = %error,
-                            topic = %topic,
-                            "AI generation failed, using offline fallback bank"
-                        );
-                        (
-                            fallback_questions(&topic, count)
-                                .into_iter()
-                                .filter_map(|question| serde_json::to_value(question).ok())
-                                .collect::<Vec<_>>(),
-                            "fallback".to_string(),
-                        )
+
+                // Questions generated for this topic earlier are served first,
+                // so a repeat game starts instantly instead of waiting 7-15s.
+                let mut banked =
+                    question_bank::take(state.db.pool(), &topic, &difficulty, num_options, count)
+                        .await;
+                let shortfall = count.saturating_sub(banked.len());
+
+                let source = if shortfall == 0 {
+                    info!(topic = %topic, questions = banked.len(), "questions served from the bank");
+                    "bank".to_string()
+                } else {
+                    let request = GenerationRequest {
+                        topic: topic.clone(),
+                        count: shortfall,
+                        difficulty: difficulty.clone(),
+                        num_options,
+                        capabilities: vec![AiCapability::QuestionGeneration],
+                        exclude_hashes: Vec::new(),
+                        bypass_cache: true,
+                    };
+
+                    // Generation can take several seconds; tell the room so the
+                    // UI shows progress instead of a frozen "waiting" screen.
+                    let _ = room.read().tx.send(
+                        json!({
+                            "type": "game_preparing",
+                            "data": { "topic": topic, "count": shortfall }
+                        })
+                        .to_string(),
+                    );
+
+                    match state
+                        .ai_router
+                        .generate_questions_with_provider(&request, requested_provider.as_deref())
+                        .await
+                    {
+                        Ok(response) => {
+                            let provider = response.provider_used.clone();
+                            let generated = response.questions;
+                            let stored = question_bank::save(
+                                state.db.pool(),
+                                &topic,
+                                &difficulty,
+                                num_options,
+                                &provider,
+                                &generated,
+                            )
+                            .await;
+                            info!(
+                                provider = %provider,
+                                generated = generated.len(),
+                                stored,
+                                "questions added to the bank"
+                            );
+                            let reused = !banked.is_empty();
+                            banked.extend(generated);
+                            if reused {
+                                format!("bank+ai:{provider}")
+                            } else {
+                                format!("ai:{provider}")
+                            }
+                        }
+                        Err(error) => {
+                            warn!(
+                                error = %error,
+                                topic = %topic,
+                                "AI generation failed, using offline fallback bank"
+                            );
+                            if banked.is_empty() {
+                                banked = fallback_questions(&topic, count);
+                            }
+                            "fallback".to_string()
+                        }
                     }
                 };
+
+                let questions: Vec<_> = banked
+                    .into_iter()
+                    .filter_map(|question| serde_json::to_value(question).ok())
+                    .collect();
 
                 metrics.record_ai_generation(
                     source.trim_start_matches("ai:"),
@@ -1142,6 +1200,46 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 }
             }
 
+            "leave_room" => {
+                // The player pressed "leave" instead of closing the tab. Dropping out
+                // of the loop runs the same teardown as a disconnect, so the room
+                // notices and the host can carry on.
+                info!(sid = %sid, user_id = auth.user_id, "player left the room");
+                break;
+            }
+
+            "close_room" => {
+                let Some(room) = room_arc.clone() else {
+                    continue;
+                };
+                let (allowed, code) = {
+                    let room = room.read();
+                    (room.host_user_id == auth.user_id, room.code.clone())
+                };
+                if !allowed {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Только хост может закрыть комнату"}}),
+                    );
+                    continue;
+                }
+                {
+                    let mut room = room.write();
+                    room.closed = true;
+                    // Everyone still attached gets the news through the normal
+                    // broadcast; the registry stops listing the room at once.
+                    let _ = room.tx.send(
+                        json!({
+                            "type": "room_closed",
+                            "data": {"message": "Хост закрыл комнату"}
+                        })
+                        .to_string(),
+                    );
+                }
+                state.rooms.remove(&code);
+                info!(room = %code, user_id = auth.user_id, "host closed the room");
+            }
+
             "play_again" => {
                 let Some(room) = room_arc.clone() else {
                     continue;
@@ -1403,17 +1501,51 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
         handle.abort();
     }
     if let Some(room) = room_arc {
-        let event = {
+        let mut events = Vec::new();
+        {
             let mut room = room.write();
             if room.state == RoomState::Waiting {
                 room.players.remove(&sid);
             } else if let Some(player) = room.players.get_mut(&sid) {
                 player.disconnected_at = Some(Instant::now());
             }
+
+            // The host's tab is gone, so nobody could start the next round or
+            // accept a proposal. Hand the room to the longest-seated player
+            // who is still connected; guests have no account to promote.
+            let host_gone = room.host_user_id == auth.user_id
+                && !room.players.values().any(|player| {
+                    player.user_id == Some(auth.user_id) && !player.is_disconnected()
+                });
+            if host_gone {
+                let successor = room
+                    .players
+                    .values()
+                    .filter(|player| !player.is_disconnected() && player.user_id.is_some())
+                    .min_by_key(|player| player.joined_at)
+                    .map(|player| {
+                        (
+                            player.user_id.unwrap_or_default(),
+                            player.display_name.clone(),
+                        )
+                    });
+                if let Some((user_id, display_name)) = successor {
+                    room.host_user_id = user_id;
+                    room.host_name = display_name.clone();
+                    events.push(
+                        json!({"type": "host_changed", "data": {"host": display_name}}).to_string(),
+                    );
+                    info!(room = %room.code, user_id, "host handed over");
+                }
+            }
+
             room.touch();
-            players_event(&room)
-        };
-        let _ = room.read().tx.send(event);
+            events.push(players_event(&room));
+        }
+        let tx = room.read().tx.clone();
+        for event in events {
+            let _ = tx.send(event);
+        }
     }
     writer.abort();
     metrics.ws_connections_active.dec();

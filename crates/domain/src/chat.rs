@@ -16,6 +16,7 @@ pub const CHAT_HISTORY: usize = 50;
 pub const CHAT_MIN_GAP: Duration = Duration::from_millis(400);
 /// Sliding window for flood control: at most `CHAT_BURST` messages per window.
 pub const CHAT_BURST: usize = 6;
+/// Sliding window over which `CHAT_BURST` messages may be sent.
 pub const CHAT_WINDOW: Duration = Duration::from_secs(10);
 
 /// Emojis a player may throw. Anything outside this list is rejected, so the
@@ -30,6 +31,7 @@ const BIDI_CONTROLS: [char; 9] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why a chat message was rejected.
 pub enum ChatError {
     /// Nothing left after sanitising.
     Empty,
@@ -42,6 +44,7 @@ pub enum ChatError {
 }
 
 impl ChatError {
+    /// Stable machine-readable code sent to the client.
     pub fn code(self) -> &'static str {
         match self {
             ChatError::Empty => "chat_empty",
@@ -51,6 +54,7 @@ impl ChatError {
         }
     }
 
+    /// Russian message shown in the UI.
     pub fn message(self) -> &'static str {
         match self {
             ChatError::Empty => "Сообщение пустое или слишком короткое",
@@ -64,8 +68,11 @@ impl ChatError {
 /// One line in the room chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatMessage {
+    /// Monotonic sequence number inside the room.
     pub seq: u64,
+    /// Display name of the author.
     pub from: String,
+    /// Sanitised message text.
     pub text: String,
     /// `text` or `emoji`; the client renders them differently.
     pub kind: &'static str,
@@ -100,10 +107,12 @@ pub struct ChatLog {
 }
 
 impl ChatLog {
+    /// Create an empty log.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Append a text message, enforcing gap, burst and sanitiser rules.
     pub fn push(&mut self, sid: &str, from: &str, raw: &str) -> Result<ChatMessage, ChatError> {
         self.push_at(sid, from, raw, Instant::now())
     }
@@ -121,6 +130,7 @@ impl ChatLog {
         Ok(self.record(from, text, "text"))
     }
 
+    /// Append an emoji reaction (not rate-limited like text).
     pub fn push_emoji(
         &mut self,
         sid: &str,
@@ -130,6 +140,7 @@ impl ChatLog {
         self.push_emoji_at(sid, from, emoji, Instant::now())
     }
 
+    /// [`Self::push_emoji`] with an explicit timestamp, for tests and replays.
     pub fn push_emoji_at(
         &mut self,
         sid: &str,
@@ -149,14 +160,17 @@ impl ChatLog {
         self.messages.iter().cloned().collect()
     }
 
+    /// Messages still inside the retention window, oldest first.
     pub fn len(&self) -> usize {
         self.messages.len()
     }
 
+    /// Number of retained messages.
     pub fn is_empty(&self) -> bool {
         self.messages.is_empty()
     }
 
+    /// Drop every retained message (a new game starts with a clean log).
     pub fn clear(&mut self) {
         self.messages.clear();
     }

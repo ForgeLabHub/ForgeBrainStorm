@@ -16,7 +16,7 @@ use crate::AppState;
 pub fn build_router(state: AppState) -> Router<AppState> {
     Router::new()
         .merge(health::routes())
-        .nest("/api/auth", auth::routes(state.session_cache.clone()))
+        .nest("/api/auth", auth::routes(state.clone()))
         .nest("/api/admin", admin::routes(state.session_cache.clone()))
         .nest("/api/leaderboard", leaderboard::routes())
         .nest("/api/rooms", rooms::routes())

@@ -74,7 +74,7 @@
         aria-labelledby="tab-{tab.id}"
         tabindex="0"
       >
-        <slot name={tab.id} />
+        <slot name="panel" />
       </div>
     {/if}
   {/each}

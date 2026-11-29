@@ -90,6 +90,11 @@ export class WSClient {
 		if (index > -1) handlers.splice(index, 1);
 	}
 
+	/** Drop every subscription at once; pages own their handlers for their lifetime. */
+	clearHandlers(): void {
+		this.handlers.clear();
+	}
+
 	private emit(event: string, data: any): void {
 		this.handlers.get(event)?.forEach((handler) => handler(data));
 	}

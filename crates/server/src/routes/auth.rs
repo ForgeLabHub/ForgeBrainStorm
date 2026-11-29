@@ -16,10 +16,19 @@ use crate::error::{AppError, AppResult, ValidationError};
 use crate::middleware::auth::{SessionCache, SESSION_COOKIE};
 use crate::AppState;
 
-pub fn routes(session_cache: SessionCache) -> Router<AppState> {
-    Router::new()
+pub fn routes(state: AppState) -> Router<AppState> {
+    let session_cache = state.session_cache.clone();
+    // Only the endpoints that hash a password are throttled: `logout` and `me`
+    // must keep working for a player who is already in a game.
+    let credential = Router::new()
         .route("/register", post(register))
         .route("/login", post(login))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth_rate_limit,
+        ));
+
+    credential
         .route("/logout", post(logout))
         .route("/me", get(me))
         .layer(Extension(session_cache))
@@ -31,15 +40,17 @@ pub fn routes(session_cache: SessionCache) -> Router<AppState> {
 struct RegisterInput {
     #[validate(length(min = 2, max = 20, message = "Имя: от 2 до 20 символов"))]
     username: String,
-    /// A role code is shorter than the ordinary password minimum by design.
-    #[validate(length(min = 4, max = 128, message = "Пароль: от 12 до 128 символов"))]
+    #[validate(length(min = 12, max = 128, message = "Пароль: от 12 до 128 символов"))]
     password: String,
 }
 
-/// Ordinary passwords must be long enough to be worth hashing; role codes are
-/// fixed short strings that the operator handed out and are exempt.
-fn password_is_acceptable(password: &str) -> bool {
-    Role::from_registration_password(password).is_some() || password.chars().count() >= 12
+/// The only registration that may create an administrator is the one whose
+/// username the operator listed in `BOOTSTRAP_ADMIN_USERNAME`.
+fn granted_role(settings: &crate::config::Settings, username: &str) -> Role {
+    match settings.bootstrap_admin_username.as_deref() {
+        Some(bootstrap) if bootstrap.trim().eq_ignore_ascii_case(username.trim()) => Role::Admin,
+        _ => Role::Player,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,14 +69,14 @@ async fn register(
     input
         .validate()
         .map_err(|e| AppError::Validation(ValidationError::new("username", e.to_string())))?;
-    if !password_is_acceptable(&input.password) {
+    if input.password.chars().count() < 12 {
         return Err(AppError::Validation(ValidationError::new(
             "password",
             "Пароль: от 12 до 128 символов",
         )));
     }
 
-    let role = Role::from_registration_password(&input.password).unwrap_or_default();
+    let role = granted_role(&state.settings, &input.username);
 
     let salt =
         argon2::password_hash::SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);

@@ -11,7 +11,7 @@ use tracing::warn;
 use crate::error::{StorageError, StorageResult};
 
 /// Room-level context shared by every player of one finished game.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct GameInfo {
     /// Room code.
     pub room_code: String,
@@ -26,7 +26,7 @@ pub struct GameInfo {
 }
 
 /// One player's result inside a finished game.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct GameOutcome {
     /// User ID.
     pub user_id: i64,
@@ -152,7 +152,7 @@ impl HistoryRepository {
         .bind(limit)
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         Ok(games)
     }
@@ -168,7 +168,7 @@ impl HistoryRepository {
         .bind(limit)
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         Ok(history)
     }
@@ -181,7 +181,7 @@ impl HistoryRepository {
         .bind(user_id)
         .fetch_one(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         Ok(count)
     }
@@ -194,7 +194,7 @@ impl HistoryRepository {
         .bind(days)
         .execute(&self.pool)
         .await
-        .map_err(|e| e.into())?;
+        ?;
 
         Ok(result.rows_affected())
     }
