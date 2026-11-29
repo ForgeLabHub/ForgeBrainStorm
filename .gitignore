@@ -51,3 +51,7 @@ frontend/build/
 frontend/node_modules/
 /target/
 deploy/.env.production
+
+# persistent toolchain + runtime state
+.toolchain/
+.run/
