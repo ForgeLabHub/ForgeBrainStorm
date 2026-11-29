@@ -22,4 +22,8 @@ pub fn build_router(state: AppState) -> Router<AppState> {
         .nest("/api/rooms", rooms::routes())
         .nest("/api/ai", ai::routes())
         .nest("/api/profile", profile::routes())
+        .route(
+            "/api/csrf",
+            axum::routing::get(crate::security::csrf::csrf_token_handler),
+        )
 }

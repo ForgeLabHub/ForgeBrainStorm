@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use thiserror::Error;
 
 /// Validation errors.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum ValidationError {
     #[error("Value too short: minimum {min} characters")]
     TooShort { min: usize },

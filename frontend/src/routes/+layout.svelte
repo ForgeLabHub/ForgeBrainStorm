@@ -137,7 +137,7 @@
                   >
                 {/if}
               </span>
-              <span class="text-xs leading-tight text-slate-400">Ур. {userLevel} · 🪙 {userCoins}</span>
+              <span class="text-xs leading-tight text-slate-400">Ур. {userLevel} · {userCoins} монет</span>
             </div>
           </a>
         {:else}
@@ -234,7 +234,7 @@
                 </div>
                 <div>
                   <div class="text-sm font-medium text-white">{username}</div>
-                  <div class="text-xs text-slate-400">Ур. {userLevel} · 🪙 {userCoins} · XP {userXp}</div>
+                  <div class="text-xs text-slate-400">Ур. {userLevel} · {userCoins} монет · {userXp} XP</div>
                 </div>
               </div>
               <a

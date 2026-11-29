@@ -207,7 +207,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Initialize security components
     use crate::security::{CsrfProtection, SecurityHeaders};
-    let security_headers = if settings.env == "development" {
+    let security_headers = if !settings.env.is_production() {
         SecurityHeaders::development()
     } else {
         SecurityHeaders::default()

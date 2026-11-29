@@ -107,15 +107,40 @@ export interface PlayerRankResponse extends ApiBase {
 player: User;
 }
 
+function csrfToken(): string {
+const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+return match ? decodeURIComponent(match[1]) : '';
+}
+
+async function ensureCsrfCookie(): Promise<string> {
+const existing = csrfToken();
+if (existing) return existing;
+await fetch(`${API_BASE}/api/csrf`, { credentials: 'include' });
+return csrfToken();
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-const response = await fetch(`${API_BASE}${path}`, {
+const send = async (token: string) =>
+fetch(`${API_BASE}${path}`, {
 credentials: 'include',
 headers: {
 'Content-Type': 'application/json',
+...(token ? { 'X-CSRF-Token': token } : {}),
 ...options?.headers,
 },
 ...options,
 });
+
+const method = (options?.method || 'GET').toUpperCase();
+let response = await send(method === 'GET' ? '' : await ensureCsrfCookie());
+
+// The token may have expired between page load and this call.
+if (response.status === 403 && method !== 'GET') {
+const body = await response.clone().json().catch(() => null);
+if (body?.error === 'csrf_error') {
+response = await send(await ensureCsrfCookie());
+}
+}
 
 if (!response.ok) {
 const body = await response.json().catch(() => null);
