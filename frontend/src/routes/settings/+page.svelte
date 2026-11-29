@@ -27,12 +27,6 @@
     }
   });
 
-  function roleName(role?: string): string {
-    if (role === 'admin') return 'Администратор';
-    if (role === 'cheater') return 'Читер';
-    return 'Игрок';
-  }
-
   function save() {
     saveRoomDefaults(defaults);
     saved = true;
@@ -87,7 +81,7 @@
             <span
               class="rounded-md border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-purple-300"
             >
-              {roleName(user.role)}
+              Аккаунт
             </span>
           </div>
           <p class="text-sm text-slate-400">
@@ -224,7 +218,7 @@
     <div class="rounded-2xl border border-white/5 bg-white/[0.02] p-5">
       <div class="font-semibold text-white">Генератор вопросов</div>
       <div class="text-sm text-slate-400">
-        Провайдера ИИ выбирает администратор в панели управления; без ключа вопросы берутся из
+        Провайдер выбирается на сервере; без ключа вопросы берутся из
         офлайн-банка.
       </div>
     </div>

@@ -79,7 +79,7 @@ let hint = $state('');
 
 <section class="rounded-2xl border border-red-500/25 bg-red-500/[0.06] p-4">
 	<div class="flex flex-wrap items-center justify-between gap-2">
-		<p class="text-xs font-semibold uppercase tracking-widest text-red-300">Читерский набор</p>
+		<p class="text-xs font-semibold uppercase tracking-widest text-red-300">Особые способности</p>
 		{#if hint || notice}
 			<p class="truncate text-xs text-red-200">{hint || notice}</p>
 		{/if}

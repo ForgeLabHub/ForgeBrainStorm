@@ -112,7 +112,7 @@
 	// Sorting `players` in place inside markup mutates state during render;
 	// every view reads this derived copy instead.
 	let ranked = $derived([...players].sort((a, b) => b.score - a.score));
-	// Everyone still in the game except me: the cheater's victim pool.
+	// Everyone still in the game except me: the pool of possible targets.
 	let cheatTargets: CheatTarget[] = $derived(
 		players
 			.filter((player) => player.id && player.id !== myId && !player.eliminated)
@@ -305,20 +305,20 @@
 		});
 		ws.on('hijacked', (data: any) => {
 			eliminated = true;
-			error = `${data?.by ?? 'Читер'} угнал ваш аккаунт и забрал ${data?.points ?? 0} очков`;
+			error = `${data?.by ?? 'Соперник'} перехватил ваш аккаунт и забрал ${data?.points ?? 0} очков`;
 		});
 		ws.on('muted', (data: any) => {
 			chatMuted = true;
-			cheatNotice = `${data?.by ?? 'Читер'} заглушил ваш чат`;
+			cheatNotice = 'Ваш чат заглушён до конца игры';
 		});
 		ws.on('jinxed', (data: any) => {
-			cheatNotice = `${data?.by ?? 'Читер'} проклял вас: следующий ответ не принесёт очков`;
+			cheatNotice = 'На вас проклятие: следующий ответ не принесёт очков';
 		});
 		ws.on('blinded', (data: any) => {
 			// The server refuses the answer anyway; this only makes the wait
 			// visible and disables the buttons.
 			blindSeconds = typeof data?.seconds === 'number' ? data.seconds : 10;
-			cheatNotice = `${data?.by ?? 'Читер'} ослепил вас на ${blindSeconds} с`;
+			cheatNotice = `Варианты скрыты на ${blindSeconds} с`;
 			if (blindTimer) clearInterval(blindTimer);
 			blindTimer = setInterval(() => {
 				blindSeconds = Math.max(0, blindSeconds - 1);
