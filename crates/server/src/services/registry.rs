@@ -55,19 +55,35 @@ impl RoomRegistry {
             return Err(AppError::Conflict("Достигнут лимит комнат".into()));
         }
 
-        let mut code = gen_code();
-        if self.rooms.contains_key(&code) {
-            code = gen_code();
-            if self.rooms.contains_key(&code) {
-                return Err(AppError::Internal(anyhow::anyhow!("code collision")));
+        // Generate a unique code using atomic insert to prevent race conditions
+        let mut attempts = 0;
+        let max_attempts = 100;
+        
+        loop {
+            let code = gen_code();
+            let room = Room::new(code.clone(), host_user_id, host_name.to_string(), settings.clone());
+            
+            // Use entry API for atomic check-and-insert
+            use dashmap::mapref::entry::Entry;
+            match self.rooms.entry(code.clone()) {
+                Entry::Vacant(entry) => {
+                    let snapshot = RoomSnapshot::from_room(&room);
+                    entry.insert(Arc::new(RwLock::new(room)));
+                    self.publish_active_rooms();
+                    return Ok(snapshot);
+                }
+                Entry::Occupied(_) => {
+                    attempts += 1;
+                    if attempts >= max_attempts {
+                        return Err(AppError::Internal(anyhow::anyhow!(
+                            "Failed to generate unique room code after {} attempts",
+                            max_attempts
+                        )));
+                    }
+                    continue;
+                }
             }
         }
-
-        let room = Room::new(code.clone(), host_user_id, host_name.to_string(), settings);
-        let snapshot = RoomSnapshot::from_room(&room);
-        self.rooms.insert(code, Arc::new(RwLock::new(room)));
-        self.publish_active_rooms();
-        Ok(snapshot)
     }
 
     /// Number of rooms currently held in memory.
