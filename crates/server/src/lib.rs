@@ -9,4 +9,5 @@ pub mod domain;
 pub mod error;
 pub mod metrics;
 pub mod middleware;
+pub mod sandbox;
 pub mod services;
