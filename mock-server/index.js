@@ -5,6 +5,8 @@
  * - REST API: auth, rooms, leaderboard, profile, AI
  * - WebSocket: мультиплеер в реальном времени
  * - In-memory storage
+ * - Admin endpoints для полного контроля
+ * - Интеграция с OpenRouter AI
  */
 
 import express from 'express';
@@ -13,6 +15,11 @@ import { WebSocketServer } from 'ws';
 import cookieParser from 'cookie-parser';
 import { v4 as uuidv4 } from 'uuid';
 import cors from 'cors';
+import dotenv from 'dotenv';
+import adminRoutes from './admin.js';
+
+// Load environment variables
+dotenv.config();
 
 const app = express();
 const server = createServer(app);
@@ -32,6 +39,7 @@ const db = {
     sessions: new Map(), // token -> userId
     rooms: new Map(), // code -> room
     leaderboard: new Map(), // userId -> stats
+    auditLog: [], // admin actions log
 };
 
 // Seed demo data
@@ -363,8 +371,11 @@ app.put('/api/profile', authMiddleware, (req, res) => {
 
 // AI Providers
 app.get('/api/ai/providers', (req, res) => {
-    res.json({ ok: true, providers: ['openai', 'anthropic', 'ollama'] });
+    res.json({ ok: true, providers: ['openrouter', 'openai', 'anthropic', 'ollama'] });
 });
+
+// Admin Routes
+app.use('/api/admin', adminRoutes);
 
 // Catch-all для SPA
 app.get('*', (req, res) => {
@@ -464,10 +475,15 @@ function broadcast(roomCode, message, excludeWs = null) {
     });
 }
 
+// ============ EXPORT FOR ADMIN MODULE ============
+export { db, rooms };
+
 // ============ START SERVER ============
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 Mock backend running on port ${PORT}`);
     console.log(`📡 REST API: http://localhost:${PORT}/api`);
     console.log(`🔌 WebSocket: ws://localhost:${PORT}/ws`);
+    console.log(`🤖 AI Provider: ${process.env.AI_PROVIDER || 'openrouter'}`);
+    console.log(`🗄️ Database: ${process.env.DATABASE_URL ? 'Supabase PostgreSQL' : 'In-memory'}`);
 });
