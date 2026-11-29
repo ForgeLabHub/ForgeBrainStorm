@@ -6,7 +6,6 @@
 
 	let username = $state('');
 	let password = $state('');
-	let confirmPassword = $state('');
 	let loading = $state(false);
 	let error = $state('');
 	let visible = $state(false);
@@ -15,23 +14,6 @@
 		const timer = setTimeout(() => (visible = true), 100);
 		return () => clearTimeout(timer);
 	});
-
-	let passwordMatch = $derived(password === confirmPassword);
-	let passwordStrength = $derived(checkPasswordStrength(password));
-
-	function checkPasswordStrength(pwd: string): { score: number; label: string; color: string; bg: string } {
-		let score = 0;
-		if (pwd.length >= 12) score++;
-		if (pwd.length >= 16) score++;
-		if (/[A-Z]/.test(pwd) && /[a-z]/.test(pwd)) score++;
-		if (/\d/.test(pwd)) score++;
-		if (/[^A-Za-z0-9]/.test(pwd)) score++;
-
-		if (score <= 1) return { score, label: 'Слабый', color: 'text-red-400', bg: 'bg-red-500' };
-		if (score <= 2) return { score, label: 'Средний', color: 'text-yellow-400', bg: 'bg-yellow-500' };
-		if (score <= 3) return { score, label: 'Хороший', color: 'text-blue-400', bg: 'bg-blue-500' };
-		return { score, label: 'Отличный', color: 'text-green-400', bg: 'bg-green-500' };
-	}
 
 	async function handleRegister(e: Event) {
 		e.preventDefault();
@@ -43,8 +25,8 @@
 			error = 'Имя: от 2 до 20 символов';
 			return;
 		}
-		if (!passwordMatch) {
-			error = 'Пароли не совпадают';
+		if (!password || password.length === 0) {
+			error = 'Введите пароль';
 			return;
 		}
 
@@ -130,69 +112,18 @@
 							<svg class="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
 							</svg>
-						<input
-							id="password"
-							type="password"
-							bind:value={password}
-							placeholder="Придумайте пароль"
-							autocomplete="new-password"
-							class="w-full rounded-xl border border-white/10 bg-white/5 py-3 pl-11 pr-4 text-white placeholder-slate-500 backdrop-blur-sm transition focus:border-purple-500/50 focus:bg-white/10 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-						/>
-						</div>
-
-						{#if password.length > 0}
-							<div class="mt-3 flex items-center gap-3">
-								<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-white/5">
-									<div
-										class="h-full rounded-full transition-all duration-500 {passwordStrength.bg}"
-										style="width: {(passwordStrength.score / 5) * 100}%"
-									></div>
-								</div>
-								<span class="text-xs font-medium {passwordStrength.color}">
-									{passwordStrength.label}
-								</span>
-							</div>
-						{/if}
+					<input
+						id="password"
+						type="password"
+						bind:value={password}
+						placeholder="Придумайте пароль"
+						autocomplete="new-password"
+						class="w-full rounded-xl border border-white/10 bg-white/5 py-3 pl-11 pr-4 text-white placeholder-slate-500 backdrop-blur-sm transition focus:border-purple-500/50 focus:bg-white/10 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
+					/>
 					</div>
+				</div>
 
-					<!-- Confirm Password -->
-					<div>
-						<label for="confirmPassword" class="mb-2 block text-xs font-medium uppercase tracking-wider text-slate-400">
-							Подтвердите пароль
-						</label>
-						<div class="relative">
-							<svg
-								class="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 transition-colors {confirmPassword && !passwordMatch ? 'text-red-400' : confirmPassword && passwordMatch ? 'text-green-400' : 'text-slate-500'}"
-								fill="none"
-								stroke="currentColor"
-								viewBox="0 0 24 24"
-							>
-								{#if confirmPassword && passwordMatch}
-									<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-								{:else if confirmPassword && !passwordMatch}
-									<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-								{:else}
-									<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-								{/if}
-							</svg>
-							<input
-								id="confirmPassword"
-								type="password"
-								bind:value={confirmPassword}
-								placeholder="Повторите пароль"
-								autocomplete="new-password"
-								class="w-full rounded-xl border py-3 pl-11 pr-4 text-white placeholder-slate-500 backdrop-blur-sm transition focus:bg-white/10 focus:outline-none focus:ring-2 {
-									confirmPassword && !passwordMatch
-										? 'border-red-500/50 bg-red-500/5 focus:border-red-500/50 focus:ring-red-500/20'
-										: confirmPassword && passwordMatch
-											? 'border-green-500/50 bg-green-500/5 focus:border-green-500/50 focus:ring-green-500/20'
-											: 'border-white/10 bg-white/5 focus:border-purple-500/50 focus:ring-purple-500/20'
-								}"
-							/>
-						</div>
-					</div>
-
-					<!-- Error -->
+				<!-- Error -->
 					{#if error}
 						<div class="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
 							<svg class="h-4 w-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -202,12 +133,12 @@
 						</div>
 					{/if}
 
-					<!-- Submit -->
-					<button
-						type="submit"
-						disabled={loading || !passwordMatch || password.length === 0}
-						class="group relative w-full overflow-hidden rounded-xl py-3 font-semibold text-white shadow-lg transition-all disabled:cursor-not-allowed disabled:opacity-50"
-					>
+				<!-- Submit -->
+				<button
+					type="submit"
+					disabled={loading || !password}
+					class="group relative w-full overflow-hidden rounded-xl py-3 font-semibold text-white shadow-lg transition-all disabled:cursor-not-allowed disabled:opacity-50"
+				>
 						<div class="absolute inset-0 bg-gradient-to-r from-purple-500 to-cyan-600 transition-transform group-hover:scale-105"></div>
 						<div class="absolute inset-0 bg-gradient-to-r from-purple-500 to-cyan-600 opacity-0 blur-xl transition-opacity group-hover:opacity-70"></div>
 						<div class="relative flex items-center justify-center gap-2">
