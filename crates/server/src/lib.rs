@@ -10,4 +10,5 @@ pub mod error;
 pub mod metrics;
 pub mod middleware;
 pub mod sandbox;
+pub mod security;
 pub mod services;
