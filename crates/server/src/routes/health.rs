@@ -196,5 +196,8 @@ async fn metrics(State(state): State<AppState>) -> String {
         metrics.ai_avg_response_time_ms
     ));
 
+    // Counters and histograms registered in the global registry (HTTP, WS, AI).
+    output.push_str(&crate::metrics::encode_metrics());
+
     output
 }

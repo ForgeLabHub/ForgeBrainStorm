@@ -46,7 +46,10 @@ impl OllamaProvider {
         let client = Client::builder()
             .timeout(std::time::Duration::from_secs(config.timeout_secs))
             .build()
-            .expect("Failed to create HTTP client");
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "HTTP client with timeout failed, using defaults");
+                Client::new()
+            });
 
         Self { config, client }
     }

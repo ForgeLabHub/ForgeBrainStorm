@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tracing::warn;
 
-use crate::error::{StorageError, StorageResult};
+use crate::error::StorageResult;
 
 /// Room-level context shared by every player of one finished game.
 #[derive(Debug, Clone, sqlx::FromRow)]

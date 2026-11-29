@@ -29,6 +29,18 @@ pub struct RoundQuestions {
     pub elapsed_secs: f64,
 }
 
+/// The knobs of one question-set build.
+pub struct RoundRequest<'a> {
+    pub topic: &'a str,
+    pub difficulty: &'a str,
+    pub num_options: usize,
+    pub count: usize,
+    /// Provider the room asked for; `None` lets the router pick.
+    pub provider: Option<&'a str>,
+    /// Where to report `game_preparing` while a slow AI call runs.
+    pub progress: Option<&'a broadcast::Sender<String>>,
+}
+
 /// Build `count` questions for `topic`.
 ///
 /// `progress` receives a `game_preparing` event before a slow AI call so the
@@ -36,13 +48,16 @@ pub struct RoundQuestions {
 pub async fn prepare(
     pool: &sqlx::PgPool,
     ai: &AiRouter,
-    topic: &str,
-    difficulty: &str,
-    num_options: usize,
-    count: usize,
-    requested_provider: Option<&str>,
-    progress: Option<&broadcast::Sender<String>>,
+    request: RoundRequest<'_>,
 ) -> RoundQuestions {
+    let RoundRequest {
+        topic,
+        difficulty,
+        num_options,
+        count,
+        provider: requested_provider,
+        progress,
+    } = request;
     let started = Instant::now();
     let mut banked = question_bank::take(pool, topic, difficulty, num_options, count).await;
     let shortfall = count.saturating_sub(banked.len());

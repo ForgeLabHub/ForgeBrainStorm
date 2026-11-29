@@ -65,7 +65,7 @@ async fn fetch_profile(pool: &sqlx::PgPool, user_id: i64) -> AppResult<serde_jso
     .bind(user_id)
     .fetch_optional(pool)
     .await?
-    .ok_or_else(|| AppError::NotFound("Пользователь не найден".into()))?;
+    .ok_or_else(|| AppError::NotFound("Пользователь не найден"))?;
 
     let level = ((row.xp as f64 / 100.0).sqrt().floor() as i32).max(1);
     let win_rate = if row.games_played > 0 {

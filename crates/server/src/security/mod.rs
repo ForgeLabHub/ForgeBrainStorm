@@ -6,12 +6,14 @@
 //! - Input validation and sanitization
 //! - Role-based access control (RBAC)
 
+// Validators, RBAC helpers and header presets kept as a toolkit; not every
+// helper has a route calling it yet.
+#![allow(dead_code)]
+
 pub mod csrf;
 pub mod headers;
 pub mod rbac;
 pub mod validation;
 
-pub use csrf::{CsrfError, CsrfProtection, CsrfToken};
+pub use csrf::CsrfProtection;
 pub use headers::SecurityHeaders;
-pub use rbac::{Permission, RbacError, Role};
-pub use validation::{ValidationError, Validator};

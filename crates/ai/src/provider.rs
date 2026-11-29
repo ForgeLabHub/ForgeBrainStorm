@@ -6,7 +6,7 @@
 use async_trait::async_trait;
 
 use crate::error::AiError;
-use crate::types::{AiCapability, AiQuestion, GenerationRequest, GenerationResponse};
+use crate::types::{AiCapability, GenerationRequest, GenerationResponse};
 
 /// AI provider trait — all providers must implement this.
 #[async_trait]

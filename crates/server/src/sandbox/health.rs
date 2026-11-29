@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::RwLock;
 
 /// Health status of the sandbox
@@ -179,9 +179,9 @@ impl HealthCheckManager {
 
         if statuses.iter().all(|&s| s == HealthStatus::Healthy) {
             HealthStatus::Healthy
-        } else if statuses.iter().any(|&s| s == HealthStatus::Unhealthy) {
+        } else if statuses.contains(&HealthStatus::Unhealthy) {
             HealthStatus::Unhealthy
-        } else if statuses.iter().any(|&s| s == HealthStatus::Starting) {
+        } else if statuses.contains(&HealthStatus::Starting) {
             HealthStatus::Starting
         } else {
             HealthStatus::Degraded

@@ -7,7 +7,6 @@
 //! - XSS prevention (HTML escaping)
 //! - SQL injection prevention (parameterized queries)
 
-use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use thiserror::Error;
 
@@ -211,15 +210,15 @@ mod tests {
 
     #[test]
     fn test_validator_required() {
-        assert!(Validator::new("").required().is_valid() == false);
+        assert!(!Validator::new("").required().is_valid());
         assert!(Validator::new("value").required().is_valid());
     }
 
     #[test]
     fn test_validator_length() {
-        assert!(Validator::new("ab").min_length(3).is_valid() == false);
+        assert!(!Validator::new("ab").min_length(3).is_valid());
         assert!(Validator::new("abc").min_length(3).is_valid());
-        assert!(Validator::new("abcd").max_length(3).is_valid() == false);
+        assert!(!Validator::new("abcd").max_length(3).is_valid());
         assert!(Validator::new("abc").max_length(3).is_valid());
     }
 

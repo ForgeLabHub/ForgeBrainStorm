@@ -26,6 +26,9 @@
 //! }
 //! ```
 
+// Typed protocol helpers used by tests and by future message routing.
+#![allow(dead_code)]
+
 use forgebrain_protocol::{ClientMessage, ServerMessage, ValidationError};
 use serde_json::Value;
 
@@ -92,7 +95,6 @@ pub fn validate_option_index_u8(index: u8, num_options: u8) -> Result<(), Valida
 #[cfg(test)]
 mod tests {
     use super::*;
-    use forgebrain_protocol::RoomCode;
 
     #[test]
     fn test_parse_join_room() {

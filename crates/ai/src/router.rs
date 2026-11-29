@@ -18,11 +18,11 @@ use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 use crate::cache::AiCache;
-use crate::error::{AiError, AiResult};
+use crate::error::AiError;
 use crate::provider::{AiProvider, ProviderBox};
 use crate::providers::{GigaChatProvider, OllamaProvider, OpenAIProvider};
 use crate::types::{
-    AiCapability, AiQuestion, GenerationRequest, GenerationResponse, ProviderConfig, ProviderType,
+    AiCapability, GenerationRequest, GenerationResponse, ProviderConfig, ProviderType,
 };
 
 /// Circuit breaker state for a provider.

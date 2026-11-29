@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-use crate::error::{StorageError, StorageResult};
+use crate::error::StorageResult;
 
 /// User account model.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

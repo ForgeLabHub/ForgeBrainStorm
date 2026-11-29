@@ -121,7 +121,7 @@ fn test_admin_spectator_cannot_interact_as_player() {
     assert!(!room.players.contains_key("admin-sid"));
 
     // Admin spectator cannot be found as a player
-    assert!(room.players.get("admin-sid").is_none());
+    assert!(!room.players.contains_key("admin-sid"));
 }
 
 /// Test that room state is consistent with admin spectators.

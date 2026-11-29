@@ -12,6 +12,6 @@ pub mod status;
 pub mod watchdog;
 
 pub use health::{ComponentType, HealthCheck, HealthCheckManager, HealthStatus};
-pub use metrics::{MetricsCollector, SandboxMetrics};
+pub use metrics::MetricsCollector;
 pub use status::{SandboxStatus, SandboxStatusReport, StatusManager};
 pub use watchdog::{Watchdog, WatchdogConfig, WatchdogStats};

@@ -7,7 +7,7 @@
 //! - Sends alerts on critical failures
 
 use super::health::{ComponentType, HealthCheckManager, HealthStatus};
-use super::status::{RestartReason, SandboxStatus, StatusManager};
+use super::status::{SandboxStatus, StatusManager};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;

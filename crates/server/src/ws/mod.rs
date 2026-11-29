@@ -41,7 +41,6 @@
 
 pub mod protocol_integration;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -64,8 +63,6 @@ use crate::domain::proposal::{Proposal, ProposalInfo, ProposalType};
 use crate::domain::room::{Room, RoomState};
 use crate::metrics::Metrics;
 use crate::middleware::auth::AuthContext;
-use crate::services::ai::{AiCapability, GenerationRequest};
-use crate::services::round::fit_count;
 use sqlx::PgPool;
 
 // Protocol types (from forgebrain-protocol crate)
@@ -73,14 +70,12 @@ use sqlx::PgPool;
 // use forgebrain_protocol::{ClientMessage, ServerMessage, RoomCode, UserId, QuestionId};
 // use forgebrain_protocol::{validate_room_code, validate_option_index};
 
-use crate::services::{accounts, history, leaderboard, question_bank};
+use crate::services::round::RoundRequest;
+use crate::services::{accounts, history, leaderboard};
 use crate::AppState;
 
 /// How long the answer is shown before the next question appears.
 const RESULT_PAUSE: Duration = Duration::from_secs(5);
-
-/// How long to wait for a disconnected player before removing them from the room.
-const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How often to send ping messages to detect dead connections.
 const PING_INTERVAL: Duration = Duration::from_secs(30);
@@ -112,7 +107,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
     let sid = uuid::Uuid::new_v4().to_string();
     let mut room_arc: Option<Arc<RwLock<Room>>> = None;
     let mut forwarder: Option<JoinHandle<()>> = None;
-    let mut ping_task: Option<JoinHandle<()>> = None;
+    let ping_task: Option<JoinHandle<()>>;
 
     let metrics = Metrics::global();
     metrics.ws_connections_active.inc();
@@ -385,12 +380,14 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     crate::services::round::prepare(
                         state.db.pool(),
                         &state.ai_router,
-                        &topic,
-                        &difficulty,
-                        num_options,
-                        count,
-                        requested_provider.as_deref(),
-                        Some(&tx),
+                        RoundRequest {
+                            topic: &topic,
+                            difficulty: &difficulty,
+                            num_options,
+                            count,
+                            provider: requested_provider.as_deref(),
+                            progress: Some(&tx),
+                        },
                     )
                     .await
                 };
@@ -1497,7 +1494,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     let mut room = room.write();
                     room.add_admin_spectator(sid.clone());
                     room.touch();
-                    
+
                     // Build complete room state snapshot for the admin spectator
                     let players: Vec<Value> = room
                         .players
@@ -1536,18 +1533,18 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                             "admin_spectator_count": room.admin_spectator_count(),
                         }
                     });
-                    
+
                     (room.tx.subscribe(), snapshot)
                 };
 
                 room_arc = Some(room.clone());
-                
+
                 // Subscribe to room broadcasts
                 let mut rx = subscription;
                 let out_tx_fwd = out_tx.clone();
                 let admin_sid = sid.clone();
                 let admin_room = room.clone();
-                
+
                 forwarder = Some(tokio::spawn(async move {
                     while let Ok(msg) = rx.recv().await {
                         // Forward all room events to admin spectator
@@ -1555,10 +1552,10 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         if let Ok(parsed) = serde_json::from_str::<Value>(&msg) {
                             let msg_type = parsed["type"].as_str().unwrap_or_default();
                             // Skip messages that are only relevant to players
-                            if !matches!(msg_type, "power_ups" | "cheat_result" | "cheat_no_effect") {
-                                if out_tx_fwd.send(msg).is_err() {
-                                    break;
-                                }
+                            if !matches!(msg_type, "power_ups" | "cheat_result" | "cheat_no_effect")
+                                && out_tx_fwd.send(msg).is_err()
+                            {
+                                break;
                             }
                         }
                     }
@@ -1601,7 +1598,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
             let mut room = room.write();
             // Remove admin spectator if they were spectating
             room.remove_admin_spectator(&sid);
-            
+
             if room.state == RoomState::Waiting {
                 room.players.remove(&sid);
             } else if let Some(player) = room.players.get_mut(&sid) {

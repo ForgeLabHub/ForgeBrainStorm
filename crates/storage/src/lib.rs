@@ -37,6 +37,7 @@
 
 #![deny(missing_docs)]
 #![deny(clippy::unwrap_used)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 #![deny(clippy::expect_used)]
 
 pub mod accounts;

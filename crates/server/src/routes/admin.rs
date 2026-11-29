@@ -364,12 +364,14 @@ async fn update_room_settings(
             crate::services::round::prepare(
                 state.db.pool(),
                 &state.ai_router,
-                &settings.topic,
-                &settings.difficulty,
-                settings.num_options,
-                settings.question_count,
-                settings.ai_provider.as_deref(),
-                Some(&tx),
+                crate::services::round::RoundRequest {
+                    topic: &settings.topic,
+                    difficulty: &settings.difficulty,
+                    num_options: settings.num_options,
+                    count: settings.question_count,
+                    provider: settings.ai_provider.as_deref(),
+                    progress: Some(&tx),
+                },
             )
             .await
         };

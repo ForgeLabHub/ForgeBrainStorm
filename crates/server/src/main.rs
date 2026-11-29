@@ -258,7 +258,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(settings.listen).await?;
 
     // Spawn background cleanup task and keep its handle.
-    let cleanup_handle = {
+    let room_cleanup = {
         let rooms = rooms.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -273,20 +273,19 @@ async fn main() -> anyhow::Result<()> {
     };
 
     // Spawn watchdog process for sandbox lifecycle management
-    let watchdog_handle = {
+    let watchdog_task = {
         let watchdog = watchdog.clone();
         tokio::spawn(async move { Watchdog::run_loop(watchdog).await })
     };
     info!("watchdog process started");
 
     // Spawn disconnected player cleanup task
-    let cleanup_handle = {
+    let player_cleanup = {
         let rooms = state.rooms.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
             loop {
                 interval.tick().await;
-                let now = std::time::Instant::now();
                 let timeout = std::time::Duration::from_secs(60);
 
                 // Clean up disconnected players in all rooms
@@ -347,7 +346,9 @@ async fn main() -> anyhow::Result<()> {
     .await?;
 
     // Cleanup background tasks.
-    cleanup_handle.abort();
+    room_cleanup.abort();
+    player_cleanup.abort();
+    watchdog_task.abort();
 
     info!("server shutdown complete");
 

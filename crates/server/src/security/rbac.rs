@@ -146,6 +146,7 @@ impl Role {
     }
 
     /// Parse role from string.
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Result<Self, RbacError> {
         match s.to_lowercase().as_str() {
             "user" => Ok(Role::User),
