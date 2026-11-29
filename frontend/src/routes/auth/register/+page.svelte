@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api';
 	import { goto } from '$app/navigation';
+	import SparklesIcon from '$lib/design-system/icons/SparklesIcon.svelte';
 
 	let username = $state('');
 	let password = $state('');
@@ -85,12 +86,12 @@
 			<div class="relative z-10">
 				<!-- Header -->
 				<div class="mb-8 text-center">
-					<div class="relative mx-auto mb-5 inline-flex">
-						<div class="absolute inset-0 animate-pulse rounded-2xl bg-gradient-to-r from-purple-500 to-cyan-500 blur-lg opacity-50"></div>
-						<div class="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-purple-500 to-cyan-600 text-3xl shadow-lg">
-							✨
-						</div>
+				<div class="relative mx-auto mb-5 inline-flex">
+					<div class="absolute inset-0 animate-pulse rounded-2xl bg-gradient-to-r from-purple-500 to-cyan-500 blur-lg opacity-50"></div>
+					<div class="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-purple-500 to-cyan-600 text-3xl shadow-lg">
+						<SparklesIcon size={32} />
 					</div>
+				</div>
 					<h1 class="text-3xl font-bold text-white">Создать аккаунт</h1>
 					<p class="mt-2 text-sm text-slate-400">Присоединяйтесь к BrainStorm</p>
 				</div>
