@@ -11,6 +11,7 @@ mod error;
 mod metrics;
 mod middleware;
 mod routes;
+mod sandbox;
 mod services;
 mod ws;
 
@@ -31,6 +32,9 @@ use crate::error::AppError;
 use crate::middleware::auth::{SessionCache, SESSION_COOKIE};
 #[cfg(feature = "rate-limit")]
 use crate::middleware::rate_limit::RateLimiter;
+use crate::sandbox::{
+    HealthCheckManager, MetricsCollector, StatusManager, Watchdog, WatchdogConfig,
+};
 use crate::services::ai::router::AiRouter;
 use crate::services::ai::{AiCapability, ProviderConfig, ProviderType};
 
@@ -42,6 +46,10 @@ pub struct AppState {
     pub rooms: RoomRegistry,
     pub ai_router: Arc<AiRouter>,
     pub session_cache: SessionCache,
+    pub health_manager: Arc<HealthCheckManager>,
+    pub status_manager: Arc<StatusManager>,
+    pub metrics_collector: Arc<MetricsCollector>,
+    pub watchdog: Arc<tokio::sync::RwLock<Watchdog>>,
 }
 
 /// Database handle wrapper.
@@ -137,12 +145,45 @@ async fn main() -> anyhow::Result<()> {
     let session_cache = SessionCache::new(Duration::from_secs(300), pool.clone());
     let rooms = RoomRegistry::new(settings.max_rooms);
 
+    // Initialize sandbox lifecycle managers
+    info!("initializing sandbox lifecycle managers");
+    let version = env!("CARGO_PKG_VERSION").to_string();
+    let health_manager = Arc::new(HealthCheckManager::new(version));
+    let status_manager = Arc::new(StatusManager::new(100));
+    let metrics_collector = Arc::new(MetricsCollector::new());
+
+    let watchdog_config = WatchdogConfig::default();
+    let watchdog = Arc::new(tokio::sync::RwLock::new(Watchdog::new(
+        watchdog_config,
+        health_manager.clone(),
+        status_manager.clone(),
+    )));
+
+    // Mark all components as healthy initially
+    use crate::sandbox::{ComponentType, HealthStatus, SandboxStatus};
+    health_manager
+        .update_component(ComponentType::Database, HealthStatus::Healthy)
+        .await;
+    health_manager
+        .update_component(ComponentType::WebSocket, HealthStatus::Healthy)
+        .await;
+    health_manager
+        .update_component(ComponentType::AiProvider, HealthStatus::Healthy)
+        .await;
+    status_manager
+        .set_status(SandboxStatus::Running, Some("Server started".to_string()))
+        .await;
+
     let state = AppState {
         settings: Arc::new(settings.clone()),
         db: DbHandle::new(pool),
         rooms: rooms.clone(),
         ai_router,
         session_cache: session_cache.clone(),
+        health_manager: health_manager.clone(),
+        status_manager: status_manager.clone(),
+        metrics_collector: metrics_collector.clone(),
+        watchdog: watchdog.clone(),
     };
 
     // Build router.
@@ -190,6 +231,16 @@ async fn main() -> anyhow::Result<()> {
             }
         })
     };
+
+    // Spawn watchdog process for sandbox lifecycle management
+    let watchdog_handle = {
+        let watchdog = watchdog.clone();
+        tokio::spawn(async move {
+            let mut watchdog = watchdog.write().await;
+            watchdog.start().await;
+        })
+    };
+    info!("watchdog process started");
 
     // Graceful shutdown on SIGTERM or SIGINT.
     let shutdown_signal = async {
