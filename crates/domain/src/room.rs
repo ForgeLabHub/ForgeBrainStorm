@@ -3,7 +3,7 @@
 //! Pure data plus deterministic transitions. The in-memory registry, the
 //! broadcast channel plumbing and the HTTP snapshots live in the server crate.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -150,6 +150,9 @@ pub struct Room {
     pub closed: bool,
     /// Settings changes proposed by players while the room is in the lobby.
     pub proposals: Vec<Proposal>,
+    /// Admin spectators: session IDs of admins spectating this room.
+    /// They receive all room broadcasts but cannot interact as players.
+    pub admin_spectators: HashSet<String>,
     proposal_counter: u64,
 }
 
@@ -177,6 +180,7 @@ impl Room {
             chat_locked: false,
             closed: false,
             proposals: Vec::new(),
+            admin_spectators: HashSet::new(),
             proposal_counter: 0,
         }
     }
@@ -495,6 +499,27 @@ impl Room {
         self.touch();
         true
     }
+
+    /// Add an admin spectator to this room. They receive all broadcasts but
+    /// cannot interact as players.
+    pub fn add_admin_spectator(&mut self, session_id: String) {
+        self.admin_spectators.insert(session_id);
+    }
+
+    /// Remove an admin spectator from this room.
+    pub fn remove_admin_spectator(&mut self, session_id: &str) {
+        self.admin_spectators.remove(session_id);
+    }
+
+    /// Check if a session ID is an admin spectator.
+    pub fn is_admin_spectator(&self, session_id: &str) -> bool {
+        self.admin_spectators.contains(session_id)
+    }
+
+    /// Get the count of admin spectators.
+    pub fn admin_spectator_count(&self) -> usize {
+        self.admin_spectators.len()
+    }
 }
 
 /// In-memory room registry.
@@ -673,5 +698,39 @@ mod tests {
         room.state = RoomState::Starting;
 
         assert!(!room.begin());
+    }
+
+    #[test]
+    fn admin_spectators_can_join_and_leave() {
+        let mut room = room_with_player(100);
+        assert_eq!(room.admin_spectator_count(), 0);
+
+        room.add_admin_spectator("admin-sid-1".into());
+        assert_eq!(room.admin_spectator_count(), 1);
+        assert!(room.is_admin_spectator("admin-sid-1"));
+        assert!(!room.is_admin_spectator("admin-sid-2"));
+
+        room.add_admin_spectator("admin-sid-2".into());
+        assert_eq!(room.admin_spectator_count(), 2);
+
+        room.remove_admin_spectator("admin-sid-1");
+        assert_eq!(room.admin_spectator_count(), 1);
+        assert!(!room.is_admin_spectator("admin-sid-1"));
+        assert!(room.is_admin_spectator("admin-sid-2"));
+    }
+
+    #[test]
+    fn removing_nonexistent_spectator_is_safe() {
+        let mut room = room_with_player(100);
+        room.remove_admin_spectator("nobody");
+        assert_eq!(room.admin_spectator_count(), 0);
+    }
+
+    #[test]
+    fn adding_same_spectator_twice_does_not_duplicate() {
+        let mut room = room_with_player(100);
+        room.add_admin_spectator("admin-sid-1".into());
+        room.add_admin_spectator("admin-sid-1".into());
+        assert_eq!(room.admin_spectator_count(), 1);
     }
 }
