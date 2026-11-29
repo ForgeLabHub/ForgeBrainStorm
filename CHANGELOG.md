@@ -4,6 +4,19 @@ All notable changes to BrainStorm are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2026-11-29 — main собрана из всех веток
+
+- `main` теперь содержит всё: hardening (rate limiting, передача хоста, закрытие комнат,
+  предупреждение о провайдерах), банк вопросов, дизайн-систему, крейты `domain`/`protocol`/
+  `storage`/`ai` и sandbox lifecycle manager.
+- Сборка `main` починина: `FromRow` в storage-моделях, дубликат `base64` в манифесте сервера,
+  `uuid` и документация в `forgebrain-ai`, ре-экспорт типов `sandbox`, `Clone` у `ValidationError`,
+  сравнение `Environment` вместо строки, четыре ошибки `svelte-check` в дизайн-системе.
+- Watchdog больше не держит write-блокировку на весь цикл — `/sandbox/watchdog` не зависает.
+- CSRF переписан на рабочий double-submit: `GET /api/csrf` выдаёт cookie, SPA шлёт `X-CSRF-Token`,
+  неаутентифицированные вызовы не блокируются. Раньше middleware отклонял все POST (403).
+- `scripts/up.sh` поднимает окружение с нуля, `scripts/smoke.py` проверяет HTTP+WS сквозь весь флоу.
+
 ## [Unreleased]
 
 ### Added

@@ -114,11 +114,14 @@ impl CsrfProtection {
         Self::default()
     }
 
-    /// Generate a new CSRF token and set it as a cookie.
+    /// Generate a new CSRF token and the cookie that carries it.
+    ///
+    /// The cookie is deliberately not `HttpOnly`: the double-submit pattern
+    /// requires the SPA to echo the value back in a header.
     pub fn generate_token(&self) -> (CsrfToken, String) {
         let token = CsrfToken::generate(self.validity_hours);
         let cookie = format!(
-            "{}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
+            "{}={}; Path=/; SameSite=Lax; Max-Age={}",
             self.cookie_name,
             token.token,
             self.validity_hours * 3600
@@ -127,7 +130,11 @@ impl CsrfProtection {
     }
 
     /// Validate CSRF token from request.
-    pub fn validate(&self, cookie_token: Option<&str>, header_token: Option<&str>) -> Result<(), CsrfError> {
+    pub fn validate(
+        &self,
+        cookie_token: Option<&str>,
+        header_token: Option<&str>,
+    ) -> Result<(), CsrfError> {
         if !self.enabled {
             return Ok(());
         }
@@ -135,17 +142,10 @@ impl CsrfProtection {
         let cookie_token = cookie_token.ok_or(CsrfError::MissingToken)?;
         let header_token = header_token.ok_or(CsrfError::MissingToken)?;
 
-        // Parse the cookie token
-        let cookie_csrf: CsrfToken = serde_json::from_str(cookie_token)
-            .map_err(|_| CsrfError::InvalidToken)?;
-
-        // Check expiration
-        if cookie_csrf.is_expired() {
-            return Err(CsrfError::TokenExpired);
+        if cookie_token.len() != 44 {
+            return Err(CsrfError::InvalidToken);
         }
-
-        // Compare tokens
-        if cookie_csrf.token != header_token {
+        if cookie_token.as_bytes() != header_token.as_bytes() {
             return Err(CsrfError::TokenMismatch);
         }
 
@@ -153,42 +153,62 @@ impl CsrfProtection {
     }
 }
 
+/// Issue a CSRF cookie when the caller has none, and hand the token back.
+pub async fn csrf_token_handler(
+    config: axum::extract::Extension<CsrfProtection>,
+) -> Response {
+    let (token, cookie) = config.generate_token();
+    let mut response = axum::Json(serde_json::json!({ "token": token.token })).into_response();
+    if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
 /// Middleware to validate CSRF tokens on state-changing requests.
+///
+/// Unauthenticated calls (register, login) carry no ambient authority, so a
+/// forged request cannot do anything a direct call could not. Everything else
+/// must echo the cookie in the header.
 pub async fn csrf_middleware(
     config: axum::extract::Extension<CsrfProtection>,
     request: axum::extract::Request,
     next: Next,
 ) -> Result<Response, CsrfError> {
-    // Only validate state-changing methods
     let method = request.method().clone();
+    let cookie_header = request
+        .headers()
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+
+    let authenticated = cookie_header.contains(&format!("{}=", crate::middleware::auth::SESSION_COOKIE));
+
     if method == axum::http::Method::GET
         || method == axum::http::Method::HEAD
         || method == axum::http::Method::OPTIONS
     {
-        return Ok(next.run(request).await);
+        let mut response = next.run(request).await;
+        if !cookie_header.contains(&format!("{}=", config.cookie_name)) {
+            let (_, cookie) = config.generate_token();
+            if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+                response.headers_mut().append(header::SET_COOKIE, value);
+            }
+        }
+        return Ok(response);
     }
 
-    // Extract CSRF token from cookie
-    let cookie_header = request
-        .headers()
-        .get(header::COOKIE)
-        .and_then(|v| v.to_str().ok());
-
-    let cookie_token = cookie_header.and_then(|cookies| {
-        cookies
+    if authenticated {
+        let cookie_token = cookie_header
             .split(';')
-            .find(|c| c.trim().starts_with(&format!("{}=", config.cookie_name)))
-            .map(|c| c.trim().split('=').nth(1).unwrap_or(""))
-    });
-
-    // Extract CSRF token from header
-    let header_token = request
-        .headers()
-        .get(&config.header_name)
-        .and_then(|v| v.to_str().ok());
-
-    // Validate
-    config.validate(cookie_token, header_token)?;
+            .find_map(|c| c.trim().strip_prefix(&format!("{}=", config.cookie_name)));
+        let header_token = request
+            .headers()
+            .get(&config.header_name)
+            .and_then(|v| v.to_str().ok());
+        config.validate(cookie_token, header_token)?;
+    }
 
     Ok(next.run(request).await)
 }

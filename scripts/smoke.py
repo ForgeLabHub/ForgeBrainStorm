@@ -21,13 +21,21 @@ import urllib.request
 
 import websockets
 
-def call(base: str, path: str, payload: dict | None = None, cookie: str | None = None):
+def call(
+    base: str,
+    path: str,
+    payload: dict | None = None,
+    cookie: str | None = None,
+    csrf: str = "",
+):
     data = json.dumps(payload).encode() if payload is not None else None
+    headers = {"Content-Type": "application/json"}
+    if cookie:
+        headers["Cookie"] = cookie
+    if csrf:
+        headers["X-CSRF-Token"] = csrf
     request = urllib.request.Request(
-        base + path,
-        data=data,
-        method="POST" if data else "GET",
-        headers={"Content-Type": "application/json", **({"Cookie": cookie} if cookie else {})},
+        base + path, data=data, method="POST" if data else "GET", headers=headers
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
@@ -54,12 +62,27 @@ def login(base: str) -> str:
     return cookies[0].split(";")[0]
 
 
-async def play(base: str, cookie: str, topic: str) -> tuple[str, float, str]:
+def csrf_handshake(base: str, cookie: str) -> tuple[str, str]:
+    """Double-submit: take the token, keep the cookie, echo the token in a header."""
+    request = urllib.request.Request(
+        base + "/api/csrf", headers={"Cookie": cookie}
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        token = json.loads(response.read())["token"]
+        cookies = response.headers.get_all("Set-Cookie") or []
+    pair = next((c.split(";")[0] for c in cookies if c.startswith("csrf_token=")), "")
+    if not pair:
+        sys.exit("csrf endpoint did not set its cookie")
+    return token, pair
+
+
+async def play(base: str, cookie: str, csrf: str, topic: str) -> tuple[str, float, str]:
     status, room = call(
         base,
         "/api/rooms",
         {"topic": topic, "mode": "classic", "question_count": 5, "timer_secs": 20, "num_options": 4},
         cookie,
+        csrf,
     )
     if status not in (200, 201):
         sys.exit(f"room creation failed: {status} {room}")
@@ -104,11 +127,12 @@ def main() -> None:
     print(f"backend ready: {ready}")
 
     cookie = login(args.base)
+    csrf, csrf_cookie = csrf_handshake(args.base, cookie)
 
-    code, latency, source = asyncio.run(play(args.base, cookie, "Космос"))
+    code, latency, source = asyncio.run(play(args.base, f"{cookie}; {csrf_cookie}", csrf, "Космос"))
     print(f"game 1  room={code}  first question in {latency:.2f}s  source={source}")
 
-    code, latency, source = asyncio.run(play(args.base, cookie, "Космос"))
+    code, latency, source = asyncio.run(play(args.base, f"{cookie}; {csrf_cookie}", csrf, "Космос"))
     print(f"game 2  room={code}  first question in {latency:.2f}s  source={source}")
     if latency > 3:
         sys.exit("repeat topic was not served from the question bank")

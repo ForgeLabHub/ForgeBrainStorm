@@ -98,11 +98,30 @@ npm run dev                    # http://localhost:5173, /api и /ws прокси
 Проверка, что всё живо:
 
 ```bash
-curl -s localhost:5000/health                 # {"status":"ok",...}
+curl -s localhost:5000/readyz                 # {"status":"ready"}
 (cd frontend && npx svelte-check --tsconfig ./tsconfig.json)
 cargo test --workspace
+python scripts/smoke.py                       # регистрация → комната → партия → рейтинг
 python scripts/e2e-modes.py                   # партии по WS: режимы, команды, блиц, тренировка
 ```
+
+### Поднять всё одной командой / One-command restore
+
+`scripts/up.sh` возвращает окружение из любого состояния — свежий контейнер,
+убитый процесс, устаревшая сборка:
+
+```bash
+./scripts/up.sh
+```
+
+Скрипт ставит пиннутый тулчейн в `.toolchain/` (если его нет), создаёт `.env` из
+`.env.example`, пересобирает бэкенд только когда исходники новее бинарника,
+запускает API и dev-сервер отдельно от терминала (`setsid`) и ждёт `/readyz`.
+Повторный запуск безопасен — он сначала останавливает предыдущие процессы.
+
+Что переживает перезапуск: код и `.env` в рабочей копии, данные — в PostgreSQL
+(Supabase), схема применяется миграциями при старте. В `.run/logs/` лежат
+`server.log` и `frontend.log`.
 
 ### Docker
 
