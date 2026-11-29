@@ -89,6 +89,8 @@
 	let eliminated = $state(false);
 	let modeTitle = $state('');
 	let persisted = $state(true);
+	let reconnecting = $state(false);
+	let connectionLost = $state(false);
 
 	type Proposal = {
 		id: string;
@@ -166,9 +168,25 @@
 	);
 
 	onMount(() => {
+		// Save room code to sessionStorage for reconnection after page reload
+		if (typeof sessionStorage !== 'undefined') {
+			sessionStorage.setItem('currentRoom', roomCode);
+			sessionStorage.setItem('currentRoomTimestamp', Date.now().toString());
+		}
+
 		ws.connect();
 		ws.on('connected', () => {
+			connectionLost = false;
+			reconnecting = false;
 			ws.send('join_room', { code: roomCode });
+		});
+		ws.on('disconnected', () => {
+			connectionLost = true;
+			reconnecting = true;
+		});
+		ws.on('reconnect_failed', () => {
+			reconnecting = false;
+			error = 'Не удалось переподключиться. Обновите страницу.';
 		});
 		ws.on('room_joined', (data: any) => {
 			isHost = data.is_host;
@@ -477,9 +495,23 @@
 		// The socket is a singleton: without this, the destroyed page keeps reacting
 		// to `connected` and silently rejoins the room the player just left.
 		ws.clearHandlers();
-		ws.disconnect();
 		stopTimer();
 		if (blindTimer) clearInterval(blindTimer);
+		
+		// Only disconnect if user explicitly left the room (not a page reload)
+		// Check if we're navigating away from the room page (not reloading)
+		if (typeof window !== 'undefined') {
+			const nav = window.performance.getEntriesByType?.('navigation') as PerformanceNavigationTiming[];
+			const isReload = nav && nav.length > 0 && nav[0].type === 'reload';
+			
+			if (!isReload) {
+				// User navigated away, clean up
+				sessionStorage.removeItem('currentRoom');
+				sessionStorage.removeItem('currentRoomTimestamp');
+				ws.disconnect();
+			}
+			// If it's a reload, keep the connection alive for reconnection
+		}
 	});
 
 	function startTimer() {
@@ -536,12 +568,24 @@
 
 	function leaveRoom() {
 		ws.send('leave_room', {});
+		// Clean up session storage
+		if (typeof sessionStorage !== 'undefined') {
+			sessionStorage.removeItem('currentRoom');
+			sessionStorage.removeItem('currentRoomTimestamp');
+		}
+		ws.disconnect();
 		void goto('/lobby');
 	}
 
 	function closeRoom() {
 		if (!confirm('Закрыть комнату для всех игроков?')) return;
 		ws.send('close_room', {});
+		// Clean up session storage
+		if (typeof sessionStorage !== 'undefined') {
+			sessionStorage.removeItem('currentRoom');
+			sessionStorage.removeItem('currentRoomTimestamp');
+		}
+		ws.disconnect();
 		void goto('/lobby');
 	}
 
@@ -674,6 +718,17 @@
 			</div>
 		</div>
 	{:else}
+	{#if connectionLost}
+		<div class="fixed top-4 left-1/2 z-50 -translate-x-1/2 animate-pulse rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-6 py-3 text-sm font-medium text-yellow-300 backdrop-blur-sm">
+			<div class="flex items-center gap-3">
+				<svg class="h-5 w-5 animate-spin" fill="none" viewBox="0 0 24 24">
+					<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+					<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+				</svg>
+				<span>Переподключение...</span>
+			</div>
+		</div>
+	{/if}
 	{#if spectating}
 		<div class="mb-4 flex items-center gap-3 rounded-xl border border-blue-500/20 bg-blue-500/10 p-4 text-blue-300">
 			<Icon name="eye" class="h-5 w-5 flex-shrink-0" />
