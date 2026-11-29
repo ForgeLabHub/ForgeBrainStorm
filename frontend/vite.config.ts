@@ -8,7 +8,7 @@ export default defineConfig({
 		host: true,
 		// Dev server sits behind the runtime's HTTPS proxy, so the proxied
 		// hostname must be allowed explicitly (Vite 5.4+ blocks unknown hosts).
-		allowedHosts: ['.prod-runtime.all-hands.dev', 'localhost', '127.0.0.1'],
+		allowedHosts: ['.prod-runtime.all-hands.dev', '.e2b.app', 'localhost', '127.0.0.1'],
 		proxy: {
 			'/api': {
 				target: 'http://localhost:5000',
