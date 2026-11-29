@@ -13,9 +13,19 @@ export class WSClient {
 	private reconnectDelay = 1000;
 	/** Set by `disconnect()` so leaving a page does not start a reconnect loop. */
 	private closedByUser = false;
+	/** Track if this is a page reload (for reconnection logic) */
+	private isPageReload = false;
 
 	constructor(url?: string) {
 		this.url = url ?? null;
+		
+		// Detect page reload
+		if (typeof window !== 'undefined') {
+			const nav = window.performance.getEntriesByType?.('navigation') as PerformanceNavigationTiming[];
+			if (nav && nav.length > 0) {
+				this.isPageReload = nav[0].type === 'reload';
+			}
+		}
 	}
 
 	/** Resolve lazily so SSR never touches `window`. */
@@ -32,6 +42,11 @@ export class WSClient {
 		return this.ws?.readyState === WebSocket.OPEN;
 	}
 
+	/** Check if we should auto-reconnect (page reload or unexpected disconnect) */
+	shouldAutoReconnect(): boolean {
+		return this.isPageReload || !this.closedByUser;
+	}
+
 	connect(): void {
 		if (this.ws?.readyState === WebSocket.OPEN) {
 			return;
@@ -45,6 +60,7 @@ export class WSClient {
 
 		this.ws.onopen = () => {
 			this.reconnectAttempts = 0;
+			this.isPageReload = false; // Reset after successful connection
 			this.emit('connected', {});
 		};
 
@@ -59,7 +75,10 @@ export class WSClient {
 
 		this.ws.onclose = () => {
 			this.emit('disconnected', {});
-			if (!this.closedByUser) this.attemptReconnect();
+			// Only attempt reconnect if not closed by user or if it's a page reload
+			if (this.shouldAutoReconnect()) {
+				this.attemptReconnect();
+			}
 		};
 
 		this.ws.onerror = () => {
