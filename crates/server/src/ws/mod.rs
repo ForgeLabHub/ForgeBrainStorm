@@ -51,7 +51,7 @@ use crate::services::ai::{AiCapability, GenerationRequest};
 use crate::services::questions::fallback_questions;
 use sqlx::PgPool;
 
-use crate::services::{accounts, history, leaderboard};
+use crate::services::{accounts, history, leaderboard, question_bank};
 use crate::AppState;
 
 /// How long the answer is shown before the next question appears.
@@ -322,59 +322,89 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     continue;
                 }
 
-                let request = GenerationRequest {
-                    topic: topic.clone(),
-                    count,
-                    difficulty,
-                    num_options,
-                    capabilities: vec![AiCapability::QuestionGeneration],
-                    exclude_hashes: Vec::new(),
-                    bypass_cache: true,
-                };
-
-                // Generation can take several seconds; tell the room so the UI
-                // shows progress instead of a frozen "waiting" screen.
-                let _ = room.read().tx.send(
-                    json!({
-                        "type": "game_preparing",
-                        "data": { "topic": topic, "count": count }
-                    })
-                    .to_string(),
-                );
-
                 let generation_started = Instant::now();
                 let requested_provider = room.read().settings.ai_provider.clone();
-                let (questions, source) = match state
-                    .ai_router
-                    .generate_questions_with_provider(&request, requested_provider.as_deref())
-                    .await
-                {
-                    Ok(response) => {
-                        let provider = response.provider_used.clone();
-                        (
-                            response
-                                .questions
-                                .into_iter()
-                                .filter_map(|question| serde_json::to_value(question).ok())
-                                .collect::<Vec<_>>(),
-                            format!("ai:{provider}"),
-                        )
-                    }
-                    Err(error) => {
-                        warn!(
-                            error = %error,
-                            topic = %topic,
-                            "AI generation failed, using offline fallback bank"
-                        );
-                        (
-                            fallback_questions(&topic, count)
-                                .into_iter()
-                                .filter_map(|question| serde_json::to_value(question).ok())
-                                .collect::<Vec<_>>(),
-                            "fallback".to_string(),
-                        )
+
+                // Questions generated for this topic earlier are served first,
+                // so a repeat game starts instantly instead of waiting 7-15s.
+                let mut banked =
+                    question_bank::take(state.db.pool(), &topic, &difficulty, num_options, count)
+                        .await;
+                let shortfall = count.saturating_sub(banked.len());
+
+                let source = if shortfall == 0 {
+                    info!(topic = %topic, questions = banked.len(), "questions served from the bank");
+                    "bank".to_string()
+                } else {
+                    let request = GenerationRequest {
+                        topic: topic.clone(),
+                        count: shortfall,
+                        difficulty: difficulty.clone(),
+                        num_options,
+                        capabilities: vec![AiCapability::QuestionGeneration],
+                        exclude_hashes: Vec::new(),
+                        bypass_cache: true,
+                    };
+
+                    // Generation can take several seconds; tell the room so the
+                    // UI shows progress instead of a frozen "waiting" screen.
+                    let _ = room.read().tx.send(
+                        json!({
+                            "type": "game_preparing",
+                            "data": { "topic": topic, "count": shortfall }
+                        })
+                        .to_string(),
+                    );
+
+                    match state
+                        .ai_router
+                        .generate_questions_with_provider(&request, requested_provider.as_deref())
+                        .await
+                    {
+                        Ok(response) => {
+                            let provider = response.provider_used.clone();
+                            let generated = response.questions;
+                            let stored = question_bank::save(
+                                state.db.pool(),
+                                &topic,
+                                &difficulty,
+                                num_options,
+                                &provider,
+                                &generated,
+                            )
+                            .await;
+                            info!(
+                                provider = %provider,
+                                generated = generated.len(),
+                                stored,
+                                "questions added to the bank"
+                            );
+                            let reused = !banked.is_empty();
+                            banked.extend(generated);
+                            if reused {
+                                format!("bank+ai:{provider}")
+                            } else {
+                                format!("ai:{provider}")
+                            }
+                        }
+                        Err(error) => {
+                            warn!(
+                                error = %error,
+                                topic = %topic,
+                                "AI generation failed, using offline fallback bank"
+                            );
+                            if banked.is_empty() {
+                                banked = fallback_questions(&topic, count);
+                            }
+                            "fallback".to_string()
+                        }
                     }
                 };
+
+                let questions: Vec<_> = banked
+                    .into_iter()
+                    .filter_map(|question| serde_json::to_value(question).ok())
+                    .collect();
 
                 metrics.record_ai_generation(
                     source.trim_start_matches("ai:"),
