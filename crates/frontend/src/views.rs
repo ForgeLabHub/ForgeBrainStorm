@@ -66,21 +66,19 @@ impl Ui {
 
         let brand = Node::div(
             "brand",
-            vec![
-                Node::el(
-                    "a",
-                    vec![
-                        ("href".into(), "/".into()),
-                        ("class".into(), "brand-link".into()),
-                        ("data-action".into(), "nav:/".into()),
-                    ],
-                    vec![
-                        Node::RawHtml(BRAND_MARK),
-                        Node::span("brand-text", vec![Node::text("Forge")]),
-                        Node::span("brand-text brand-text--accent", vec![Node::text("Brain")]),
-                    ],
-                ),
-            ],
+            vec![Node::el(
+                "a",
+                vec![
+                    ("href".into(), "/".into()),
+                    ("class".into(), "brand-link".into()),
+                    ("data-action".into(), "nav:/".into()),
+                ],
+                vec![
+                    Node::RawHtml(BRAND_MARK),
+                    Node::span("brand-text", vec![Node::text("Forge")]),
+                    Node::span("brand-text brand-text--accent", vec![Node::text("Brain")]),
+                ],
+            )],
         );
 
         let footer = Node::div(
@@ -137,10 +135,7 @@ impl Ui {
                 ("type".into(), "button".into()),
                 ("class".into(), "sound-toggle".into()),
                 ("data-action".into(), "sound.toggle".into()),
-                (
-                    "aria-pressed".into(),
-                    self.sound.to_string(),
-                ),
+                ("aria-pressed".into(), self.sound.to_string()),
                 (
                     "aria-label".into(),
                     if self.sound {
@@ -165,10 +160,9 @@ impl Ui {
             Route::Landing => self.render_landing(),
             Route::Lobby => self.render_lobby(),
             Route::Room(code) => self.render_room(code),
-            Route::Leaderboard => self.render_placeholder(
-                "Рейтинг",
-                "Здесь таблица лидеров: очки, игры, победы.",
-            ),
+            Route::Leaderboard => {
+                self.render_placeholder("Рейтинг", "Здесь таблица лидеров: очки, игры, победы.")
+            }
             Route::Profile => self.render_profile(),
             Route::Settings => self.render_settings(),
             Route::Admin(section) => self.render_admin(section),
@@ -247,9 +241,7 @@ impl Ui {
                 if self.last_error.is_some() {
                     Node::div(
                         "alert alert--error",
-                        vec![Node::text(
-                            self.last_error.clone().unwrap_or_default(),
-                        )],
+                        vec![Node::text(self.last_error.clone().unwrap_or_default())],
                     )
                 } else {
                     Node::div("", vec![])
@@ -259,34 +251,37 @@ impl Ui {
 
         Node::div(
             "landing",
-            vec![Node::div(
-                "landing-hero",
-                vec![
-                    Node::h(
-                        "h1",
-                        "hero-title",
-                        vec![
-                            Node::text("Мозговой штурм "),
-                            Node::span("hero-accent", vec![Node::text("в реальном времени")]),
-                        ],
-                    ),
-                    Node::h(
-                        "p",
-                        "hero-sub",
-                        vec![Node::text(
-                            "Десять режимов, живые комнаты, мгновенные ответы.",
-                        )],
-                    ),
-                    Node::div(
-                        "hero-badges",
-                        vec![
-                            Node::span("badge", vec![Node::text("10 режимов")]),
-                            Node::span("badge", vec![Node::text("Реальное время")]),
-                            Node::span("badge", vec![Node::text("Мобильный UI")]),
-                        ],
-                    ),
-                ],
-            ), form],
+            vec![
+                Node::div(
+                    "landing-hero",
+                    vec![
+                        Node::h(
+                            "h1",
+                            "hero-title",
+                            vec![
+                                Node::text("Мозговой штурм "),
+                                Node::span("hero-accent", vec![Node::text("в реальном времени")]),
+                            ],
+                        ),
+                        Node::h(
+                            "p",
+                            "hero-sub",
+                            vec![Node::text(
+                                "Десять режимов, живые комнаты, мгновенные ответы.",
+                            )],
+                        ),
+                        Node::div(
+                            "hero-badges",
+                            vec![
+                                Node::span("badge", vec![Node::text("10 режимов")]),
+                                Node::span("badge", vec![Node::text("Реальное время")]),
+                                Node::span("badge", vec![Node::text("Мобильный UI")]),
+                            ],
+                        ),
+                    ],
+                ),
+                form,
+            ],
         )
     }
 
@@ -412,7 +407,11 @@ impl Ui {
 
         let mut body = vec![Node::div("room-head", head_items)];
         if !self.topic.is_empty() {
-            body.push(Node::h("p", "room-topic", vec![Node::text(self.topic.clone())]));
+            body.push(Node::h(
+                "p",
+                "room-topic",
+                vec![Node::text(self.topic.clone())],
+            ));
         }
         body.push(self.render_game());
         body.push(Node::div(
@@ -428,9 +427,12 @@ impl Ui {
             .first()
             .map(|_| ())
             .and_then(|_| {
-                ["classic", "lives", "blitz", "teams", "solo", "marathon", "survival", "duel", "coop", "chaos"]
-                    .contains(&self.mode.as_str())
-                    .then_some(())
+                [
+                    "classic", "lives", "blitz", "teams", "solo", "marathon", "survival", "duel",
+                    "coop", "chaos",
+                ]
+                .contains(&self.mode.as_str())
+                .then_some(())
             })
             .map(|_| self.mode.clone())
             .unwrap_or_else(|| self.mode.clone())
@@ -498,17 +500,20 @@ impl Ui {
         } else {
             ((question.remaining.min(question.limit) * 100) / question.limit) as u8
         };
-        let danger = if question.remaining <= 5 { " timer--danger" } else { "" };
+        let danger = if question.remaining <= 5 {
+            " timer--danger"
+        } else {
+            ""
+        };
         Node::div(
             &format!("timer{danger}"),
             vec![
-                Node::el(
-                    "div",
-                    vec![("class".into(), "timer-fill".into())],
-                    vec![],
-                )
-                .attr("style", format!("width:{percent}%")),
-                Node::span("timer-value", vec![Node::text(format!("{} с", question.remaining))]),
+                Node::el("div", vec![("class".into(), "timer-fill".into())], vec![])
+                    .attr("style", format!("width:{percent}%")),
+                Node::span(
+                    "timer-value",
+                    vec![Node::text(format!("{} с", question.remaining))],
+                ),
             ],
         )
     }
@@ -580,8 +585,8 @@ impl Ui {
         let slots: Vec<Node> = quick_slots(&self.favourites)
             .into_iter()
             .map(|power| {
-                let (uses, cooldown, available) = meter_entry(&meter, power)
-                    .unwrap_or((power.max_uses() as u64, 0, true));
+                let (uses, cooldown, available) =
+                    meter_entry(&meter, power).unwrap_or((power.max_uses() as u64, 0, true));
                 let class = if !available || uses == 0 {
                     "quick-slot quick-slot--off"
                 } else {
@@ -593,7 +598,10 @@ impl Ui {
                         ("type".into(), "button".into()),
                         ("class".into(), class.into()),
                         ("data-action".into(), format!("power:{}", power.as_str())),
-                        ("title".into(), format!("{} — {} очков", power.title(), power.cost())),
+                        (
+                            "title".into(),
+                            format!("{} — {} очков", power.title(), power.cost()),
+                        ),
                         ("aria-label".into(), power.title().into()),
                     ],
                     vec![
@@ -682,10 +690,7 @@ impl Ui {
                     vec![
                         Node::span("player-name", vec![Node::text(player.name.clone())]),
                         Node::div("player-marks", marks),
-                        Node::span(
-                            "player-score",
-                            vec![Node::text(player.score.to_string())],
-                        ),
+                        Node::span("player-score", vec![Node::text(player.score.to_string())]),
                     ],
                 )
             })
@@ -845,10 +850,7 @@ impl Ui {
                                                 "В избранное".to_string()
                                             },
                                         ),
-                                        (
-                                            "aria-pressed".into(),
-                                            favourite.to_string(),
-                                        ),
+                                        ("aria-pressed".into(), favourite.to_string()),
                                     ],
                                     vec![Node::text(if favourite { "★" } else { "☆" })],
                                 ),
@@ -968,10 +970,7 @@ impl Ui {
                     vec![Node::text(format!("{}: выберите цель", power.title()))],
                 ),
                 if targets.is_empty() {
-                    Node::p(
-                        "muted",
-                        vec![Node::text("Сейчас некого выбрать")],
-                    )
+                    Node::p("muted", vec![Node::text("Сейчас некого выбрать")])
                 } else {
                     Node::div("target-list", targets)
                 },
@@ -1036,7 +1035,11 @@ impl Ui {
                                         ("data-action".into(), "sound.toggle".into()),
                                         ("aria-pressed".into(), self.sound.to_string()),
                                     ],
-                                    vec![Node::text(if self.sound { "вкл" } else { "выкл" })],
+                                    vec![Node::text(if self.sound {
+                                        "вкл"
+                                    } else {
+                                        "выкл"
+                                    })],
                                 ),
                             ],
                         ),
@@ -1068,11 +1071,7 @@ impl Ui {
                 Node::div(
                     "settings-group",
                     vec![
-                        Node::h(
-                            "h3",
-                            "panel-subtitle",
-                            vec![Node::text("Доступность")],
-                        ),
+                        Node::h("h3", "panel-subtitle", vec![Node::text("Доступность")]),
                         Node::div(
                             "switch-row",
                             vec![
@@ -1089,18 +1088,14 @@ impl Ui {
                                                 "switch".into()
                                             },
                                         ),
-                                        (
-                                            "data-action".into(),
-                                            "motion.toggle".into(),
-                                        ),
-                                        (
-                                            "aria-pressed".into(),
-                                            self.reduced_motion.to_string(),
-                                        ),
+                                        ("data-action".into(), "motion.toggle".into()),
+                                        ("aria-pressed".into(), self.reduced_motion.to_string()),
                                     ],
-                                    vec![Node::text(
-                                        if self.reduced_motion { "вкл" } else { "выкл" },
-                                    )],
+                                    vec![Node::text(if self.reduced_motion {
+                                        "вкл"
+                                    } else {
+                                        "выкл"
+                                    })],
                                 ),
                             ],
                         ),
@@ -1363,7 +1358,11 @@ impl Ui {
                 Node::div(
                     "panel-head",
                     vec![
-                        Node::h("h1", "panel-title", vec![Node::text("Owner Control Center")]),
+                        Node::h(
+                            "h1",
+                            "panel-title",
+                            vec![Node::text("Owner Control Center")],
+                        ),
                         Node::button(
                             "ghost.toggle",
                             if self.ghost {
@@ -1398,10 +1397,7 @@ impl Ui {
             .iter()
             .map(|(role, text)| {
                 Node::div(
-                    &format!(
-                        "msg msg--{}",
-                        if role == "owner" { "me" } else { "bot" }
-                    ),
+                    &format!("msg msg--{}", if role == "owner" { "me" } else { "bot" }),
                     vec![Node::text(text.clone())],
                 )
             })
@@ -1483,7 +1479,8 @@ impl Ui {
                                 ("rows".into(), "3".into()),
                                 (
                                     "placeholder".into(),
-                                    "Опишите задачу: «покажи активные комнаты» или «добавь тест»".into(),
+                                    "Опишите задачу: «покажи активные комнаты» или «добавь тест»"
+                                        .into(),
                                 ),
                                 ("aria-label".into(), "Запрос к AI-оператору".into()),
                             ],
@@ -1550,7 +1547,11 @@ impl Ui {
                                     "code-actions",
                                     vec![
                                         Node::button("code.patch", "btn btn--small", "Diff"),
-                                        Node::button("code.apply", "btn btn--small btn--primary", "Применить"),
+                                        Node::button(
+                                            "code.apply",
+                                            "btn btn--small btn--primary",
+                                            "Применить",
+                                        ),
                                         Node::button("code.verify", "btn btn--small", "Проверить"),
                                     ],
                                 ),
@@ -1585,7 +1586,11 @@ impl Ui {
             .applications
             .iter()
             .map(|application| {
-                let id = application.get("id").as_i64().unwrap_or_default().to_string();
+                let id = application
+                    .get("id")
+                    .as_i64()
+                    .unwrap_or_default()
+                    .to_string();
                 Node::div(
                     "application-card",
                     vec![
@@ -1595,10 +1600,7 @@ impl Ui {
                                 Node::span(
                                     "application-user",
                                     vec![Node::text(
-                                        application
-                                            .get("username")
-                                            .as_str()
-                                            .unwrap_or_default(),
+                                        application.get("username").as_str().unwrap_or_default(),
                                     )],
                                 ),
                                 Node::span(
@@ -1657,7 +1659,11 @@ impl Ui {
         Node::div(
             "owner-card",
             vec![
-                Node::h("h2", "panel-subtitle", vec![Node::text("Управление комнатами")]),
+                Node::h(
+                    "h2",
+                    "panel-subtitle",
+                    vec![Node::text("Управление комнатами")],
+                ),
                 Node::div(
                     "room-actions",
                     vec![

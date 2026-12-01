@@ -259,13 +259,7 @@ mod wasm_exports {
     #[no_mangle]
     pub extern "C" fn fb_len(handle: *const u8) -> usize {
         let key = handle as usize;
-        REPLIES.with(|replies| {
-            replies
-                .borrow()
-                .get(&key)
-                .map(Vec::len)
-                .unwrap_or_default()
-        })
+        REPLIES.with(|replies| replies.borrow().get(&key).map(Vec::len).unwrap_or_default())
     }
 
     /// # Safety
@@ -284,7 +278,9 @@ impl Node {
     /// The `data-focus-key` of the focused control, when the tree has one.
     pub fn focus_key(&self) -> Option<&str> {
         match self {
-            Node::Element { attrs, children, .. } => {
+            Node::Element {
+                attrs, children, ..
+            } => {
                 for (name, value) in attrs {
                     if name == "data-focus-key" {
                         return Some(value);
@@ -314,7 +310,10 @@ mod tests {
             } }
             .to_string(),
         ));
-        assert!(reply.get("html").as_str().is_some_and(|html| html.contains("Лобби")));
+        assert!(reply
+            .get("html")
+            .as_str()
+            .is_some_and(|html| html.contains("Лобби")));
         assert_eq!(reply.get("effects").as_array().map(Vec::len), Some(0));
     }
 
@@ -345,8 +344,13 @@ mod tests {
             } }
             .to_string(),
         ));
-        assert!(reply.get("html").as_str().is_some_and(|html| html.contains("ABC123")));
-        handle_json(&obj! { "kind" => "input", "field" => "chat.draft", "value" => "привет" }.to_string());
+        assert!(reply
+            .get("html")
+            .as_str()
+            .is_some_and(|html| html.contains("ABC123")));
+        handle_json(
+            &obj! { "kind" => "input", "field" => "chat.draft", "value" => "привет" }.to_string(),
+        );
         let reply = parse_reply(&handle_json(
             &obj! { "kind" => "submit", "form" => "chat" }.to_string(),
         ));

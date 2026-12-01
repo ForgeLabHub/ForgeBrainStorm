@@ -332,7 +332,12 @@ impl From<Vec<Value>> for Value {
 
 impl From<&[&str]> for Value {
     fn from(items: &[&str]) -> Self {
-        Value::Array(items.iter().map(|item| Value::String((*item).to_string())).collect())
+        Value::Array(
+            items
+                .iter()
+                .map(|item| Value::String((*item).to_string()))
+                .collect(),
+        )
     }
 }
 
@@ -660,8 +665,7 @@ impl Parser<'_> {
                                 if !(0xDC00..0xE000).contains(&low) {
                                     return Err(JsonError::new(self.pos, "lone surrogate"));
                                 }
-                                let combined =
-                                    0x1_0000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                                let combined = 0x1_0000 + ((code - 0xD800) << 10) + (low - 0xDC00);
                                 out.push(
                                     char::from_u32(combined)
                                         .ok_or(JsonError::new(self.pos, "bad code point"))?,
@@ -826,7 +830,10 @@ mod tests {
 
     #[test]
     fn numbers_keep_type_and_precision() {
-        assert_eq!(Value::parse("9007199254740993").expect("json").as_i64(), Some(9007199254740993));
+        assert_eq!(
+            Value::parse("9007199254740993").expect("json").as_i64(),
+            Some(9007199254740993)
+        );
         let float = Value::parse("0.5").expect("json");
         assert_eq!(float.as_f64(), Some(0.5));
         assert_eq!(float.as_i64(), None);

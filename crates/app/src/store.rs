@@ -378,13 +378,21 @@ impl Store {
 
     /// Initial content for a fresh install: the owner account and the flags.
     fn seed_defaults(&mut self) {
-        self.config.insert("registration_open".into(), Value::Bool(true));
-        self.config.insert("owner_ghost_default".into(), Value::Bool(false));
-        self.config.insert("ai_provider".into(), Value::from("local-heuristic"));
-        self.config.insert("rate_limit_per_minute".into(), Value::from(240));
+        self.config
+            .insert("registration_open".into(), Value::Bool(true));
+        self.config
+            .insert("owner_ghost_default".into(), Value::Bool(false));
+        self.config
+            .insert("ai_provider".into(), Value::from("local-heuristic"));
+        self.config
+            .insert("rate_limit_per_minute".into(), Value::from(240));
         self.config.insert("chat_enabled".into(), Value::Bool(true));
         self.config.insert("maintenance".into(), Value::Bool(false));
-        self.system_event("system", "store.created", obj! { "schema" => SCHEMA_VERSION });
+        self.system_event(
+            "system",
+            "store.created",
+            obj! { "schema" => SCHEMA_VERSION },
+        );
     }
 
     /// Bring an older document forward. Migrations are additive: nothing is
@@ -559,7 +567,12 @@ impl Store {
     }
 
     /// Newest-first page of the audit log, optionally filtered.
-    pub fn audit_page(&self, action: Option<&str>, actor: Option<i64>, limit: usize) -> Vec<&AuditRow> {
+    pub fn audit_page(
+        &self,
+        action: Option<&str>,
+        actor: Option<i64>,
+        limit: usize,
+    ) -> Vec<&AuditRow> {
         self.audit
             .iter()
             .rev()
@@ -645,7 +658,12 @@ impl Store {
         );
         root.set(
             "config",
-            Value::Object(self.config.iter().map(|(key, value)| (key.clone(), value.clone())).collect()),
+            Value::Object(
+                self.config
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            ),
         );
         root.set(
             "next_ids",
@@ -664,7 +682,12 @@ impl Store {
     pub fn from_value(value: &Value) -> Self {
         let mut store = Store::new();
         store.version = value.get("version").as_i64().unwrap_or(1);
-        for row in value.get("users").as_array().map(Vec::as_slice).unwrap_or_default() {
+        for row in value
+            .get("users")
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
             store.users.push(UserRow {
                 id: row.get("id").as_i64().unwrap_or_default(),
                 username: row.get("username").as_str().unwrap_or_default().to_string(),
@@ -675,24 +698,62 @@ impl Store {
                     .and_then(Tier::parse)
                     .unwrap_or(Tier::Player),
                 xp: row.get("xp").as_i64().unwrap_or_default(),
-                created_at: row.get("created_at").as_str().unwrap_or_default().to_string(),
+                created_at: row
+                    .get("created_at")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
                 banned: row.get("banned").as_bool().unwrap_or(false),
-                muted_until: row.get("muted_until").as_str().unwrap_or_default().to_string(),
-                last_seen: row.get("last_seen").as_str().unwrap_or_default().to_string(),
+                muted_until: row
+                    .get("muted_until")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                last_seen: row
+                    .get("last_seen")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
                 room: row.get("room").as_str().unwrap_or_default().to_string(),
             });
         }
-        for row in value.get("sessions").as_array().map(Vec::as_slice).unwrap_or_default() {
+        for row in value
+            .get("sessions")
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
             store.sessions.push(SessionRow {
-                token_hash: row.get("token_hash").as_str().unwrap_or_default().to_string(),
+                token_hash: row
+                    .get("token_hash")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
                 user_id: row.get("user_id").as_i64().unwrap_or_default(),
-                created_at: row.get("created_at").as_str().unwrap_or_default().to_string(),
-                last_seen: row.get("last_seen").as_str().unwrap_or_default().to_string(),
-                user_agent: row.get("user_agent").as_str().unwrap_or_default().to_string(),
+                created_at: row
+                    .get("created_at")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                last_seen: row
+                    .get("last_seen")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                user_agent: row
+                    .get("user_agent")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
                 revoked: row.get("revoked").as_bool().unwrap_or(false),
             });
         }
-        for row in value.get("applications").as_array().map(Vec::as_slice).unwrap_or_default() {
+        for row in value
+            .get("applications")
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
             store.applications.push(ApplicationRow {
                 id: row.get("id").as_i64().unwrap_or_default(),
                 user_id: row.get("user_id").as_i64().unwrap_or_default(),
@@ -701,25 +762,51 @@ impl Store {
                 status: row.get("status").as_str().unwrap_or_default().to_string(),
                 note: row.get("note").as_str().unwrap_or_default().to_string(),
                 reviewed_by: row.get("reviewed_by").as_i64().unwrap_or_default(),
-                created_at: row.get("created_at").as_str().unwrap_or_default().to_string(),
-                decided_at: row.get("decided_at").as_str().unwrap_or_default().to_string(),
+                created_at: row
+                    .get("created_at")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                decided_at: row
+                    .get("decided_at")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
             });
         }
-        for row in value.get("audit").as_array().map(Vec::as_slice).unwrap_or_default() {
+        for row in value
+            .get("audit")
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
             store.audit.push(AuditRow {
                 id: row.get("id").as_i64().unwrap_or_default(),
                 at: row.get("at").as_str().unwrap_or_default().to_string(),
                 actor: row.get("actor").as_i64().unwrap_or_default(),
-                actor_name: row.get("actor_name").as_str().unwrap_or_default().to_string(),
+                actor_name: row
+                    .get("actor_name")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
                 action: row.get("action").as_str().unwrap_or_default().to_string(),
-                target_kind: row.get("target_kind").as_str().unwrap_or_default().to_string(),
+                target_kind: row
+                    .get("target_kind")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
                 target: row.get("target").as_str().unwrap_or_default().to_string(),
                 result: row.get("result").as_str().unwrap_or_default().to_string(),
                 reason: row.get("reason").as_str().unwrap_or_default().to_string(),
                 diff: row.get("diff").clone(),
             });
         }
-        for row in value.get("approvals").as_array().map(Vec::as_slice).unwrap_or_default() {
+        for row in value
+            .get("approvals")
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
             store.approvals.push(ApprovalRow {
                 id: row.get("id").as_str().unwrap_or_default().to_string(),
                 tool: row.get("tool").as_str().unwrap_or_default().to_string(),
@@ -729,12 +816,27 @@ impl Store {
                 status: row.get("status").as_str().unwrap_or_default().to_string(),
                 created_at: row.get("created_at").as_i64().unwrap_or_default(),
                 expires_at: row.get("expires_at").as_i64().unwrap_or_default(),
-                ai_session: row.get("ai_session").as_str().unwrap_or_default().to_string(),
+                ai_session: row
+                    .get("ai_session")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
             });
         }
-        for row in value.get("checkpoints").as_array().map(Vec::as_slice).unwrap_or_default() {
+        for row in value
+            .get("checkpoints")
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
             let mut files = BTreeMap::new();
-            for (path, content) in row.get("files").as_object().map(|map| map.iter()).into_iter().flatten() {
+            for (path, content) in row
+                .get("files")
+                .as_object()
+                .map(|map| map.iter())
+                .into_iter()
+                .flatten()
+            {
                 if let Some(content) = content.as_str() {
                     files.insert(path.clone(), content.to_string());
                 }
@@ -744,15 +846,28 @@ impl Store {
                 user_id: row.get("user_id").as_i64().unwrap_or_default(),
                 label: row.get("label").as_str().unwrap_or_default().to_string(),
                 files,
-                created_at: row.get("created_at").as_str().unwrap_or_default().to_string(),
+                created_at: row
+                    .get("created_at")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
             });
         }
-        for row in value.get("ai_sessions").as_array().map(Vec::as_slice).unwrap_or_default() {
+        for row in value
+            .get("ai_sessions")
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
             store.ai_sessions.push(AiSessionRow {
                 id: row.get("id").as_str().unwrap_or_default().to_string(),
                 user_id: row.get("user_id").as_i64().unwrap_or_default(),
                 goal: row.get("goal").as_str().unwrap_or_default().to_string(),
-                created_at: row.get("created_at").as_str().unwrap_or_default().to_string(),
+                created_at: row
+                    .get("created_at")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
                 calls: row
                     .get("calls")
                     .as_array()
@@ -764,7 +879,11 @@ impl Store {
                                 arguments: call.get("arguments").clone(),
                                 status: call.get("status").as_str().unwrap_or_default().to_string(),
                                 result: call.get("result").as_str().unwrap_or_default().to_string(),
-                                approval_id: call.get("approval_id").as_str().unwrap_or_default().to_string(),
+                                approval_id: call
+                                    .get("approval_id")
+                                    .as_str()
+                                    .unwrap_or_default()
+                                    .to_string(),
                                 at: call.get("at").as_str().unwrap_or_default().to_string(),
                             })
                             .collect()
@@ -791,8 +910,20 @@ impl Store {
         // Make sure ids never collide after a hand-edited file.
         let user_max = store.users.iter().map(|row| row.id).max().unwrap_or(0) + 1;
         let audit_max = store.audit.iter().map(|row| row.id).max().unwrap_or(0) + 1;
-        let application_max = store.applications.iter().map(|row| row.id).max().unwrap_or(0) + 1;
-        let checkpoint_max = store.checkpoints.iter().map(|row| row.id).max().unwrap_or(0) + 1;
+        let application_max = store
+            .applications
+            .iter()
+            .map(|row| row.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let checkpoint_max = store
+            .checkpoints
+            .iter()
+            .map(|row| row.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
         for (table, floor) in [
             ("users", user_max),
             ("audit", audit_max),
@@ -930,7 +1061,10 @@ mod tests {
         assert!(store.user_by_name("ann").is_some());
         assert!(store.user_by_name("ANN").is_some());
         assert!(store.user_by_name("bob").is_none());
-        assert_eq!(store.user(id).map(|user| user.username.as_str()), Some("Ann"));
+        assert_eq!(
+            store.user(id).map(|user| user.username.as_str()),
+            Some("Ann")
+        );
     }
 
     #[test]
@@ -963,7 +1097,10 @@ mod tests {
         let public = store.user(id).expect("user").to_public_value();
         let encoded = public.to_string();
         for forbidden in ["cheater", "tier", "capabilities", "\"owner\"", "\"admin\""] {
-            assert!(!encoded.to_lowercase().contains(forbidden), "{forbidden} in {encoded}");
+            assert!(
+                !encoded.to_lowercase().contains(forbidden),
+                "{forbidden} in {encoded}"
+            );
         }
         // The admin view does, and is only reachable behind a capability.
         let admin = store.user(id).expect("user").to_admin_value();
@@ -977,7 +1114,11 @@ mod tests {
             store.audit(
                 1,
                 "root",
-                if index % 2 == 0 { "room.pause" } else { "user.ban" },
+                if index % 2 == 0 {
+                    "room.pause"
+                } else {
+                    "user.ban"
+                },
                 "room",
                 "ABC123",
                 "ok",
@@ -1003,7 +1144,16 @@ mod tests {
         let mut store = Store::open(&unique).expect("open");
         assert_eq!(store.version, SCHEMA_VERSION);
         let id = store.create_user("owner", "hash", Tier::Owner).id;
-        store.audit(id, "owner", "system.boot", "system", "-", "ok", "", Value::Null);
+        store.audit(
+            id,
+            "owner",
+            "system.boot",
+            "system",
+            "-",
+            "ok",
+            "",
+            Value::Null,
+        );
         store.save().expect("save");
 
         let reloaded = Store::open(&unique).expect("reload");

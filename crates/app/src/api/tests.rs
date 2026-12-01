@@ -110,7 +110,12 @@ impl Client {
         let saved = if self.token.is_empty() {
             None
         } else {
-            Some((self.token.clone(), self.csrf.clone(), self.user_id, self.tier))
+            Some((
+                self.token.clone(),
+                self.csrf.clone(),
+                self.user_id,
+                self.tier,
+            ))
         };
         let status = self
             .request(
@@ -152,7 +157,12 @@ impl Client {
     }
 
     fn promote(&mut self, name: &str, role: &str) -> u16 {
-        let id = self.app.store.user_by_name(name).map(|user| user.id).unwrap_or(0);
+        let id = self
+            .app
+            .store
+            .user_by_name(name)
+            .map(|user| user.id)
+            .unwrap_or(0);
         self.status(
             "POST",
             "/api/owner/roles/grant",
@@ -250,9 +260,17 @@ fn a_banned_account_loses_every_endpoint_at_once() {
     assert_eq!(owner.register("ann", "longenough1"), 200);
     assert_eq!(owner.promote("ann", "admin"), 200);
     assert_eq!(owner.register("bob", "longenough1"), 200);
-    let bob_id = owner.app.store.user_by_name("bob").map(|user| user.id).unwrap();
+    let bob_id = owner
+        .app
+        .store
+        .user_by_name("bob")
+        .map(|user| user.id)
+        .unwrap();
     // An Admin may act on a Player; the ban is recorded and audited.
-    let mut admin = Client::guest(std::mem::replace(&mut owner.app, App::in_memory(std::env::temp_dir())));
+    let mut admin = Client::guest(std::mem::replace(
+        &mut owner.app,
+        App::in_memory(std::env::temp_dir()),
+    ));
     assert_eq!(admin.login("ann", "longenough1"), 200);
     let (status, _) = admin.json(
         "POST",
@@ -273,7 +291,10 @@ fn a_banned_account_loses_every_endpoint_at_once() {
         .all(|session| session.revoked);
     assert!(revoked, "every session must be revoked");
     // And the account cannot get a new one.
-    let mut bob = Client::guest(std::mem::replace(&mut owner.app, App::in_memory(std::env::temp_dir())));
+    let mut bob = Client::guest(std::mem::replace(
+        &mut owner.app,
+        App::in_memory(std::env::temp_dir()),
+    ));
     assert_eq!(bob.login("bob", "longenough1"), 403);
     assert_eq!(bob.status("GET", "/api/me", Value::Null), 401);
 }
@@ -284,7 +305,12 @@ fn a_banned_account_loses_every_endpoint_at_once() {
 fn the_client_view_never_contains_a_tier_name() {
     let mut owner = owner();
     owner.register("vic", "longenough1");
-    let id = owner.app.store.user_by_name("vic").map(|user| user.id).unwrap();
+    let id = owner
+        .app
+        .store
+        .user_by_name("vic")
+        .map(|user| user.id)
+        .unwrap();
     assert_eq!(owner.promote("vic", "cheater"), 200);
     let (status, body) = owner.json("GET", "/api/me", Value::Null);
     assert_eq!(status, 200);
@@ -293,7 +319,12 @@ fn the_client_view_never_contains_a_tier_name() {
     assert_eq!(body.get("role").as_str(), Some("player"));
 
     // A player's view of another account carries no tier at all.
-    let public = owner.app.store.user(id).map(|user| user.to_public_value()).unwrap();
+    let public = owner
+        .app
+        .store
+        .user(id)
+        .map(|user| user.to_public_value())
+        .unwrap();
     let text = public.to_string().to_lowercase();
     assert!(!text.contains("tier"));
     assert!(!text.contains("capabilities"));
@@ -323,11 +354,19 @@ fn the_public_room_list_hides_ghosts_and_staff() {
 fn an_admin_cannot_see_or_touch_an_owner_and_cannot_grant_admin() {
     let mut owner = owner();
     assert_eq!(owner.register("rita", "longenough1"), 200);
-    let rita_id = owner.app.store.user_by_name("rita").map(|user| user.id).unwrap();
+    let rita_id = owner
+        .app
+        .store
+        .user_by_name("rita")
+        .map(|user| user.id)
+        .unwrap();
     assert_eq!(owner.promote("rita", "admin"), 200);
 
     // The admin's own session, on the same store.
-    let mut admin = Client::guest(std::mem::replace(&mut owner.app, App::in_memory(std::env::temp_dir())));
+    let mut admin = Client::guest(std::mem::replace(
+        &mut owner.app,
+        App::in_memory(std::env::temp_dir()),
+    ));
     assert_eq!(admin.login("rita", "longenough1"), 200);
     assert_eq!(admin.tier, Tier::Admin);
 
@@ -341,10 +380,27 @@ fn an_admin_cannot_see_or_touch_an_owner_and_cannot_grant_admin() {
         403
     );
     // So is the applications queue.
-    assert_eq!(admin.status("GET", "/api/owner/applications", Value::Null), 403);
+    assert_eq!(
+        admin.status("GET", "/api/owner/applications", Value::Null),
+        403
+    );
     // And deleting accounts.
-    let owner_id = admin.app.store.users.iter().find(|u| u.tier == Tier::Owner).map(|u| u.id).unwrap();
-    assert_eq!(admin.status("DELETE", &format!("/api/admin/users/{owner_id}"), Value::Null), 403);
+    let owner_id = admin
+        .app
+        .store
+        .users
+        .iter()
+        .find(|u| u.tier == Tier::Owner)
+        .map(|u| u.id)
+        .unwrap();
+    assert_eq!(
+        admin.status(
+            "DELETE",
+            &format!("/api/admin/users/{owner_id}"),
+            Value::Null
+        ),
+        403
+    );
     // Moderating a peer is refused, and the refusal does not say why.
     let (status, body) = admin.json(
         "POST",
@@ -362,7 +418,12 @@ fn an_admin_cannot_see_or_touch_an_owner_and_cannot_grant_admin() {
 fn the_owner_grant_is_not_reachable_through_the_api() {
     let mut owner = owner();
     assert_eq!(owner.register("bob", "longenough1"), 200);
-    let id = owner.app.store.user_by_name("bob").map(|user| user.id).unwrap();
+    let id = owner
+        .app
+        .store
+        .user_by_name("bob")
+        .map(|user| user.id)
+        .unwrap();
     for role in ["owner", "Owner", "OWNER"] {
         assert_eq!(owner.promote("bob", role), 403, "{role}");
         assert_eq!(owner.app.store.user(id).map(|u| u.tier), Some(Tier::Player));
@@ -428,8 +489,16 @@ fn an_application_is_submitted_reviewed_and_audited() {
         obj! { "id" => id, "decision" => "approve", "note" => "ок" },
     );
     assert_eq!(status, 200);
-    let bob_id = owner.app.store.user_by_name("bob").map(|user| user.id).unwrap();
-    assert_eq!(owner.app.store.user(bob_id).map(|user| user.tier), Some(Tier::Cheater));
+    let bob_id = owner
+        .app
+        .store
+        .user_by_name("bob")
+        .map(|user| user.id)
+        .unwrap();
+    assert_eq!(
+        owner.app.store.user(bob_id).map(|user| user.tier),
+        Some(Tier::Cheater)
+    );
     // Revoking puts them back.
     let (status, _) = owner.json(
         "POST",
@@ -437,7 +506,10 @@ fn an_application_is_submitted_reviewed_and_audited() {
         obj! { "id" => id, "decision" => "revoke", "note" => "нарушал правила" },
     );
     assert_eq!(status, 200);
-    assert_eq!(owner.app.store.user(bob_id).map(|user| user.tier), Some(Tier::Player));
+    assert_eq!(
+        owner.app.store.user(bob_id).map(|user| user.tier),
+        Some(Tier::Player)
+    );
 }
 
 #[test]
@@ -466,7 +538,10 @@ fn an_admin_can_control_a_room_and_the_change_is_broadcast() {
         room.attach("p1", Some(7), "ann", false).unwrap();
         room.session.start(crate::rooms::starter_bank("")).unwrap();
     }
-    let mut admin = Client::guest(std::mem::replace(&mut owner.app, App::in_memory(std::env::temp_dir())));
+    let mut admin = Client::guest(std::mem::replace(
+        &mut owner.app,
+        App::in_memory(std::env::temp_dir()),
+    ));
     assert_eq!(admin.login("rita", "longenough1"), 200);
     let (status, _) = admin.json(
         "POST",
@@ -549,7 +624,12 @@ fn ghost_mode_keeps_the_observer_out_of_the_public_state() {
     }
     // The observer must be attached to the room for delivery to mean anything.
     let observer = owner.user_id;
-    let observer_name = owner.app.store.user(observer).map(|user| user.username.clone()).unwrap();
+    let observer_name = owner
+        .app
+        .store
+        .user(observer)
+        .map(|user| user.username.clone())
+        .unwrap();
     owner
         .app
         .rooms
@@ -578,13 +658,25 @@ fn ghost_mode_keeps_the_observer_out_of_the_public_state() {
     );
     // Staff is told — the observer is staff, so it hears about itself too.
     let staff_frames = room.outboxes.get("ghost-sid").cloned().unwrap_or_default();
-    assert!(staff_frames.iter().any(|frame| frame.contains("staff_notice")));
+    assert!(staff_frames
+        .iter()
+        .any(|frame| frame.contains("staff_notice")));
     // Leaving clears it.
     assert_eq!(
-        owner.status("POST", "/api/owner/ghost/leave", obj! { "room" => "ROOM04" }),
+        owner.status(
+            "POST",
+            "/api/owner/ghost/leave",
+            obj! { "room" => "ROOM04" }
+        ),
         200
     );
-    assert!(!owner.app.rooms.get("ROOM04").unwrap().session.is_ghost(observer));
+    assert!(!owner
+        .app
+        .rooms
+        .get("ROOM04")
+        .unwrap()
+        .session
+        .is_ghost(observer));
 }
 
 #[test]
@@ -596,7 +688,11 @@ fn world_pause_stops_every_room_and_resume_starts_them_again() {
         room.attach("p1", Some(7), "ann", false).unwrap();
         room.session.start(crate::rooms::starter_bank("")).unwrap();
     }
-    let (status, body) = owner.json("POST", "/api/owner/world/pause", obj! { "reason" => "тест" });
+    let (status, body) = owner.json(
+        "POST",
+        "/api/owner/world/pause",
+        obj! { "reason" => "тест" },
+    );
     assert_eq!(status, 200);
     assert_eq!(body.get("rooms").as_u64(), Some(2));
     assert!(owner.app.world_paused);
@@ -630,12 +726,20 @@ fn the_plan_lists_real_tools_and_never_runs_anything() {
         .collect();
     assert!(tools.contains(&"run_tests"));
     assert!(tools.contains(&"inspect_room"));
-    let known: Vec<&str> = forgebrain_operator::TOOLS.iter().map(|spec| spec.name).collect();
+    let known: Vec<&str> = forgebrain_operator::TOOLS
+        .iter()
+        .map(|spec| spec.name)
+        .collect();
     for tool in tools {
         assert!(known.contains(&tool), "{tool} is not a registered tool");
     }
     // Planning mutated nothing.
-    assert!(owner.app.store.audit.iter().all(|row| row.action != "owner.ai.call"));
+    assert!(owner
+        .app
+        .store
+        .audit
+        .iter()
+        .all(|row| row.action != "owner.ai.call"));
 }
 
 #[test]
@@ -657,7 +761,11 @@ fn a_read_only_tool_runs_and_a_mutating_tool_waits_for_approval() {
     assert_eq!(status, 200);
     assert_eq!(body.get("status").as_str(), Some("awaiting_approval"));
     let approval = body.get("approval").clone();
-    assert!(!approval.get("digest").as_str().unwrap_or_default().is_empty());
+    assert!(!approval
+        .get("digest")
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
     // Nothing was written.
     assert!(!owner.app.content_root.join("var/ai-test.txt").exists());
 }
@@ -693,7 +801,10 @@ fn an_approval_is_bound_to_its_arguments_and_single_use() {
         "/api/owner/ai/approve",
         obj! { "approval_id" => id.clone(), "approve" => true },
     );
-    assert!(status == 403 || status == 404 || status == 409, "got {status}");
+    assert!(
+        status == 403 || status == 404 || status == 409,
+        "got {status}"
+    );
     std::fs::remove_file(&target).ok();
 }
 
@@ -726,7 +837,10 @@ fn an_approved_mutation_runs_once_and_the_result_is_recorded() {
         "/api/owner/ai/approve",
         obj! { "approval_id" => id.clone(), "approve" => true },
     );
-    assert!(status == 403 || status == 404 || status == 409, "got {status}");
+    assert!(
+        status == 403 || status == 404 || status == 409,
+        "got {status}"
+    );
     std::fs::remove_file(&target).ok();
 }
 
@@ -741,7 +855,10 @@ fn an_admin_cannot_approve_anything() {
         obj! { "tool" => "create_file", "arguments" => obj! { "path" => "var/admin.txt", "content" => "x" } },
     );
     let id = body.get("approval").get("id").as_str().unwrap().to_string();
-    let mut admin = Client::guest(std::mem::replace(&mut owner.app, App::in_memory(std::env::temp_dir())));
+    let mut admin = Client::guest(std::mem::replace(
+        &mut owner.app,
+        App::in_memory(std::env::temp_dir()),
+    ));
     assert_eq!(admin.login("rita", "longenough1"), 200);
     // The approval route itself is Owner-only.
     let (status, _) = admin.json(
@@ -767,7 +884,11 @@ fn the_editor_cannot_escape_the_repository() {
         "target/debug/x",
         "node_modules/x.js",
     ] {
-        let (status, _) = owner.json("GET", &format!("/api/owner/code/file?path={path}"), Value::Null);
+        let (status, _) = owner.json(
+            "GET",
+            &format!("/api/owner/code/file?path={path}"),
+            Value::Null,
+        );
         assert!(
             matches!(status, 400 | 403 | 404 | 422),
             "{path} -> {status}"
@@ -845,7 +966,12 @@ fn mcp_lists_tools_and_never_executes_a_mutation() {
         obj! { "jsonrpc" => "2.0", "id" => 1, "method" => "tools/list", "params" => obj! {} },
     );
     assert_eq!(status, 200);
-    let tools = body.get("result").get("tools").as_array().cloned().unwrap_or_default();
+    let tools = body
+        .get("result")
+        .get("tools")
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     assert_eq!(tools.len(), forgebrain_operator::TOOLS.len());
 
     let (status, body) = owner.json(
@@ -862,7 +988,10 @@ fn mcp_lists_tools_and_never_executes_a_mutation() {
     let result = body.get("result").clone();
     assert_eq!(result.get("approvalRequired").as_bool(), Some(true));
     let untouched = owner.app.store.checkpoints.is_empty();
-    assert!(untouched, "an unapproved mutation must not checkpoint anything");
+    assert!(
+        untouched,
+        "an unapproved mutation must not checkpoint anything"
+    );
 
     // An unknown method is a JSON-RPC error, not a 500.
     let (status, body) = owner.json(
@@ -900,11 +1029,27 @@ fn every_mutation_validates_its_body() {
     let mut owner = owner();
     owner.create_room("VAL001");
     let cases = [
-        ("POST", "/api/admin/rooms/control", obj! { "action" => "pause" }),
-        ("POST", "/api/admin/rooms/control", obj! { "room" => 5i64, "action" => "pause" }),
-        ("POST", "/api/owner/roles/grant", obj! { "user_id" => "x", "role" => "admin" }),
+        (
+            "POST",
+            "/api/admin/rooms/control",
+            obj! { "action" => "pause" },
+        ),
+        (
+            "POST",
+            "/api/admin/rooms/control",
+            obj! { "room" => 5i64, "action" => "pause" },
+        ),
+        (
+            "POST",
+            "/api/owner/roles/grant",
+            obj! { "user_id" => "x", "role" => "admin" },
+        ),
         ("POST", "/api/owner/config", obj! { "key" => "nope" }),
-        ("POST", "/api/owner/rewrite", obj! { "room" => "VAL001", "text" => "q", "options" => Value::Array(vec![]) }),
+        (
+            "POST",
+            "/api/owner/rewrite",
+            obj! { "room" => "VAL001", "text" => "q", "options" => Value::Array(vec![]) },
+        ),
     ];
     for (method, path, body) in cases {
         let status = owner.status(method, path, body);

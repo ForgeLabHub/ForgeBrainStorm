@@ -32,7 +32,9 @@ fn session() -> Session {
         .join(Some(1), "s-alice", "alice")
         .expect("join alice");
     session.join(Some(2), "s-bob", "bob").expect("join bob");
-    session.join(Some(3), "s-carol", "carol").expect("join carol");
+    session
+        .join(Some(3), "s-carol", "carol")
+        .expect("join carol");
     let questions = vec![
         question("Первый вопрос?", 1),
         question("Второй вопрос?", 2),
@@ -144,9 +146,7 @@ fn a_full_lobby_turns_people_away_but_a_running_game_lets_them_watch() {
     session.join(Some(1), "s-1", "one").expect("first seat");
     assert_eq!(session.join(Some(2), "s-2", "two"), Err(SessionError::Full));
 
-    session
-        .start(vec![question("Вопрос?", 0)])
-        .expect("start");
+    session.start(vec![question("Вопрос?", 0)]).expect("start");
     let events = session.join(Some(3), "s-3", "three").expect("watch");
     assert!(events.contains(&Event::Players));
     assert!(session.player("s-3").expect("seat").spectator);
@@ -157,14 +157,10 @@ fn a_full_lobby_turns_people_away_but_a_running_game_lets_them_watch() {
 #[test]
 fn a_correct_answer_scores_and_a_wrong_one_does_not() {
     let mut session = session();
-    session
-        .answer("s-alice", 1, 12)
-        .expect("correct answer");
+    session.answer("s-alice", 1, 12).expect("correct answer");
     assert!(score(&session, "s-alice") >= Mode::Classic.base_points());
 
-    session
-        .answer("s-bob", 0, 12)
-        .expect("wrong answer");
+    session.answer("s-bob", 0, 12).expect("wrong answer");
     assert_eq!(score(&session, "s-bob"), 0);
     assert_eq!(session.player("s-bob").expect("bob").streak, 0);
 }
@@ -185,8 +181,12 @@ fn the_last_answer_advances_the_round() {
     session.answer("s-alice", 1, 12).expect("alice");
     session.answer("s-bob", 1, 12).expect("bob");
     let events = session.answer("s-carol", 1, 12).expect("carol");
-    assert!(events.iter().any(|event| matches!(event, Event::RevealRound { .. })));
-    assert!(events.iter().any(|event| matches!(event, Event::Question { index, .. } if *index == 1)));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::RevealRound { .. })));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::Question { index, .. } if *index == 1)));
     assert_eq!(session.current, 1);
 }
 
@@ -289,7 +289,9 @@ fn steal_moves_points_from_the_leader_without_going_negative() {
         .expect("steal");
     assert_eq!(score(&session, "s-bob"), 250);
     assert_eq!(score(&session, "s-alice"), 50);
-    assert!(events.iter().any(|event| matches!(event, Event::PowerUsed { power: "steal", .. })));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::PowerUsed { power: "steal", .. })));
 
     // A leader with almost nothing left can only give what they have.
     let mut poor = new_session();
@@ -334,9 +336,13 @@ fn hijack_moves_the_victims_points_and_eliminates_them() {
     assert_eq!(score(&session, "s-alice"), 400);
     assert_eq!(score(&session, "s-bob"), 0);
     assert!(session.player("s-bob").expect("bob").spectator);
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, Event::Eliminated { reason: "hijack", .. })));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::Eliminated {
+            reason: "hijack",
+            ..
+        }
+    )));
 }
 
 #[test]
@@ -449,7 +455,11 @@ fn hint_hides_two_wrong_options_for_the_caster_only() {
     let hidden = hidden.expect("options changed");
     assert_eq!(hidden.len(), 2);
     assert!(!hidden.contains(&1), "the correct option is never hidden");
-    assert!(session.player("s-bob").expect("bob").hidden_options.is_empty());
+    assert!(session
+        .player("s-bob")
+        .expect("bob")
+        .hidden_options
+        .is_empty());
 }
 
 #[test]
@@ -491,7 +501,10 @@ fn shield_absorbs_exactly_one_hostile_power() {
         .iter()
         .any(|event| matches!(event, Event::ShieldBlocked { .. })));
     assert_eq!(score(&session, "s-bob"), 300, "points protected");
-    assert!(!session.player("s-bob").expect("bob").shield, "shield consumed");
+    assert!(
+        !session.player("s-bob").expect("bob").shield,
+        "shield consumed"
+    );
 
     // The next hostile action lands normally (Mute has two uses, unlike Steal).
     session
@@ -510,7 +523,10 @@ fn shield_does_not_block_a_friendly_or_self_power() {
     session
         .activate_power("s-bob", Power::Double, None, None, 11)
         .expect("double on self");
-    assert!(session.player("s-bob").expect("bob").shield, "still shielded");
+    assert!(
+        session.player("s-bob").expect("bob").shield,
+        "still shielded"
+    );
 }
 
 #[test]
@@ -589,7 +605,9 @@ fn phantom_hides_the_public_notice_but_keeps_the_effect() {
     let (events, _) = session
         .activate_power("s-alice", Power::Steal, None, None, 12)
         .expect("steal");
-    assert!(events.iter().any(|event| matches!(event, Event::PowerHidden { .. })));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::PowerHidden { .. })));
     assert!(!events
         .iter()
         .any(|event| matches!(event, Event::PowerUsed { .. })));
@@ -619,10 +637,9 @@ fn crown_pays_a_bonus_for_taking_the_lead() {
         .activate_power("s-alice", Power::Crown, None, None, 11)
         .expect("crown");
     let events = session.answer("s-alice", 1, 12).expect("answer");
-    assert!(events.iter().any(|event| matches!(
-        event,
-        Event::PowerUsed { power: "crown", .. }
-    )));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::PowerUsed { power: "crown", .. })));
     assert!(score(&session, "s-alice") > Mode::Classic.base_points());
 }
 
@@ -641,8 +658,14 @@ fn reroll_reshuffles_the_casters_own_board() {
     let mut sorted = order.clone();
     sorted.sort_unstable();
     assert_eq!(sorted, vec![0, 1, 2, 3], "a permutation, not a mutation");
-    assert!(session.player("s-bob").expect("bob").option_order.is_empty()
-        || session.player("s-bob").expect("bob").option_order == vec![0, 1, 2, 3]);
+    assert!(
+        session
+            .player("s-bob")
+            .expect("bob")
+            .option_order
+            .is_empty()
+            || session.player("s-bob").expect("bob").option_order == vec![0, 1, 2, 3]
+    );
 }
 
 #[test]
@@ -652,9 +675,13 @@ fn decoy_is_cosmetic_only_and_changes_no_score() {
     let (events, _) = session
         .activate_power("s-alice", Power::Decoy, None, None, 20)
         .expect("decoy");
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, Event::Cosmetic { animation: "decoy-phantom", .. })));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::Cosmetic {
+            animation: "decoy-phantom",
+            ..
+        }
+    )));
     assert_eq!(score(&session, "s-alice"), 0);
     assert_eq!(score(&session, "s-bob"), 100);
 }
@@ -665,9 +692,13 @@ fn nova_arms_a_triple_and_flares() {
     let (events, _) = session
         .activate_power("s-alice", Power::Nova, None, None, 11)
         .expect("nova");
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, Event::Cosmetic { animation: "nova-flare", .. })));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::Cosmetic {
+            animation: "nova-flare",
+            ..
+        }
+    )));
     assert_eq!(session.player("s-alice").expect("alice").multiplier, 3);
     session.answer("s-alice", 1, 12).expect("answer");
     assert!(score(&session, "s-alice") >= Mode::Classic.base_points() * 3);
@@ -760,10 +791,7 @@ fn a_ghost_is_invisible_to_players_and_never_becomes_a_participant() {
     assert!(events
         .iter()
         .all(|event| matches!(event, Event::StaffNotice { .. })));
-    assert!(!session
-        .to_public_value()
-        .to_string()
-        .contains("owner"));
+    assert!(!session.to_public_value().to_string().contains("owner"));
 }
 
 #[test]
@@ -818,7 +846,9 @@ fn checkpoints_restore_scores_exactly() {
 fn staff_can_rewrite_the_question_and_the_score() {
     let mut session = session();
     let events = session.rewrite(question("Новый вопрос от владельца?", 3));
-    assert!(events.iter().any(|event| matches!(event, Event::Question { .. })));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::Question { .. })));
     assert_eq!(
         session.questions[session.current].text,
         "Новый вопрос от владельца?"
@@ -847,7 +877,10 @@ fn closing_a_room_ends_it_and_refuses_new_joins() {
     assert!(events
         .iter()
         .any(|event| matches!(event, Event::StaffNotice { .. })));
-    assert_eq!(session.join(Some(9), "s-9", "nine"), Err(SessionError::Phase));
+    assert_eq!(
+        session.join(Some(9), "s-9", "nine"),
+        Err(SessionError::Phase)
+    );
 }
 
 // ── Privacy ────────────────────────────────────────────────

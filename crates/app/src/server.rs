@@ -15,9 +15,7 @@ use std::time::Duration;
 
 use forgebrain_json::{obj, Value};
 
-use crate::http::{
-    self, parse_cookies, security_headers, Cookie, Request, Response,
-};
+use crate::http::{self, parse_cookies, security_headers, Cookie, Request, Response};
 use crate::pump;
 use crate::state::{App, Auth, CSRF_COOKIE, SESSION_COOKIE, SESSION_TTL_SECS};
 use crate::ws::{self, Conn};
@@ -139,7 +137,8 @@ fn handle_connection(
         }
         received.extend_from_slice(&buffer[..read]);
         if received.len() > http::MAX_HEADER_BYTES && find_head_end(&received).is_none() {
-            let mut response = Response::error(&http::HttpError::bad_request("заголовки слишком длинные"));
+            let mut response =
+                Response::error(&http::HttpError::bad_request("заголовки слишком длинные"));
             write_response(&mut stream, &mut response, false);
             return Ok(());
         }
@@ -203,15 +202,18 @@ fn handle_connection(
             .cloned()
             .unwrap_or_default();
         if key.is_empty() {
-            let mut response = Response::error(&http::HttpError::bad_request("нужен Sec-WebSocket-Key"));
+            let mut response =
+                Response::error(&http::HttpError::bad_request("нужен Sec-WebSocket-Key"));
             write_response(&mut stream, &mut response, false);
             return Ok(());
         }
         // Origin check: a browser may only upgrade from our own origin.
         let origin_ok = match head.headers.get("origin") {
-            Some(origin) => {
-                same_origin(origin, &config.base_url, head.headers.get("host").map(String::as_str))
-            }
+            Some(origin) => same_origin(
+                origin,
+                &config.base_url,
+                head.headers.get("host").map(String::as_str),
+            ),
             None => true, // non-browser client
         };
         if !origin_ok {
@@ -247,7 +249,11 @@ fn handle_connection(
         let mut app = lock(&app);
         dispatch(&mut app, &mut request, &config)
     };
-    write_response(&mut stream, &mut response, config.base_url.starts_with("https"));
+    write_response(
+        &mut stream,
+        &mut response,
+        config.base_url.starts_with("https"),
+    );
     Ok(())
 }
 
@@ -259,7 +265,10 @@ fn lock(app: &Arc<Mutex<App>>) -> std::sync::MutexGuard<'_, App> {
 }
 
 fn find_head_end(bytes: &[u8]) -> Option<usize> {
-    bytes.windows(4).position(|window| window == b"\r\n\r\n").map(|index| index + 4)
+    bytes
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|index| index + 4)
 }
 
 /// Is a WebSocket `Origin` the same site as this server?
@@ -389,7 +398,8 @@ fn dispatch(app: &mut App, request: &mut Request, config: &Config) -> Response {
         }
         Page::Redirect(to) => Response::redirect(&to),
         Page::NotFound => {
-            let body = crate::render::render_shell(app, auth.as_ref(), "/404", "player", &csrf_value);
+            let body =
+                crate::render::render_shell(app, auth.as_ref(), "/404", "player", &csrf_value);
             let mut response = Response::html(body);
             response.status = 404;
             response
@@ -544,7 +554,10 @@ fn websocket_loop(
             }
         }
         for frame in pending.drain(..) {
-            if stream.write_all(&ws::encode_text(&frame.to_string())).is_err() {
+            if stream
+                .write_all(&ws::encode_text(&frame.to_string()))
+                .is_err()
+            {
                 break;
             }
             let app = lock(&app);
@@ -620,7 +633,8 @@ fn websocket_loop(
                 }
             }
         }
-        app.store.system_event("ws", "socket.close", obj! { "sid" => conn.sid.clone() });
+        app.store
+            .system_event("ws", "socket.close", obj! { "sid" => conn.sid.clone() });
     }
     Ok(())
 }
@@ -659,9 +673,21 @@ mod tests {
 
     #[test]
     fn origins_are_compared_by_host() {
-        assert!(same_origin("http://localhost:8787", "http://localhost:8787", None));
-        assert!(same_origin("https://example.com", "https://example.com/app", None));
-        assert!(!same_origin("https://evil.example", "https://example.com", None));
+        assert!(same_origin(
+            "http://localhost:8787",
+            "http://localhost:8787",
+            None
+        ));
+        assert!(same_origin(
+            "https://example.com",
+            "https://example.com/app",
+            None
+        ));
+        assert!(!same_origin(
+            "https://evil.example",
+            "https://example.com",
+            None
+        ));
         assert!(!same_origin("", "https://example.com", None));
     }
 

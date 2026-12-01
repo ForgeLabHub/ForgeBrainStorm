@@ -16,7 +16,6 @@ use crate::crypto::{self, Rng};
 use crate::rooms::Room;
 use crate::store::{now_iso, now_secs, Store, UserRow};
 
-
 /// Name of the session cookie.
 pub const SESSION_COOKIE: &str = "fb_session";
 /// Name of the CSRF cookie (readable by JS; the double-submit token).
@@ -92,9 +91,7 @@ impl RateLimiter {
         let now = now_secs();
         self.buckets
             .get(key)
-            .map(|hits| {
-                hits.iter().filter(|at| now - **at < window_secs).count()
-            })
+            .map(|hits| hits.iter().filter(|at| now - **at < window_secs).count())
             .map(|used| limit.saturating_sub(used))
             .unwrap_or(limit)
     }
@@ -122,7 +119,10 @@ impl Auth {
     }
 
     /// Capability check that also records a denial.
-    pub fn require(&self, capability: Capability) -> Result<(), forgebrain_permissions::PermissionError> {
+    pub fn require(
+        &self,
+        capability: Capability,
+    ) -> Result<(), forgebrain_permissions::PermissionError> {
         self.principal().require(capability)
     }
 
@@ -251,7 +251,8 @@ impl App {
                 );
                 generated
             });
-        let username = std::env::var("FORGEBRAIN_OWNER_USERNAME").unwrap_or_else(|_| "owner".into());
+        let username =
+            std::env::var("FORGEBRAIN_OWNER_USERNAME").unwrap_or_else(|_| "owner".into());
         let hash = crypto::hash_password(&password);
         let user = self.store.create_user(&username, &hash, Tier::Owner);
         let id = user.id;
@@ -323,8 +324,18 @@ impl App {
         // system account are refused. The list is checked case-insensitively
         // and applies to every registration path.
         const RESERVED: [&str; 12] = [
-            "owner", "admin", "cheater", "moderator", "mod", "staff", "root", "system", "support",
-            "forgebrain", "gm", "op",
+            "owner",
+            "admin",
+            "cheater",
+            "moderator",
+            "mod",
+            "staff",
+            "root",
+            "system",
+            "support",
+            "forgebrain",
+            "gm",
+            "op",
         ];
         if RESERVED
             .iter()
@@ -348,16 +359,32 @@ impl App {
         let user = self.store.create_user(&name, &hash, Tier::Player);
         let id = user.id;
         let public = user.to_public_value();
-        self.store
-            .audit(id, &name, "auth.register", "user", &id.to_string(), "ok", "", Value::Null);
+        self.store.audit(
+            id,
+            &name,
+            "auth.register",
+            "user",
+            &id.to_string(),
+            "ok",
+            "",
+            Value::Null,
+        );
         let _ = self.store.save();
         Ok(UserRow {
             id,
-            username: public.get("username").as_str().unwrap_or_default().to_string(),
+            username: public
+                .get("username")
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
             password: String::new(),
             tier: Tier::Player,
             xp: 0,
-            created_at: public.get("created_at").as_str().unwrap_or_default().to_string(),
+            created_at: public
+                .get("created_at")
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
             banned: false,
             muted_until: String::new(),
             last_seen: now_iso(),
@@ -410,8 +437,16 @@ impl App {
             user.last_seen = now_iso();
         }
         self.counters.logins.fetch_add(1, Ordering::Relaxed);
-        self.store
-            .audit(user_id, &name, "auth.login", "user", &user_id.to_string(), "ok", "", Value::Null);
+        self.store.audit(
+            user_id,
+            &name,
+            "auth.login",
+            "user",
+            &user_id.to_string(),
+            "ok",
+            "",
+            Value::Null,
+        );
         let _ = self.store.save();
         Ok((
             Auth {
@@ -438,7 +473,12 @@ impl App {
                 .sessions
                 .iter()
                 .find(|row| row.token_hash == token_hash)?;
-            (user.id, user.username.clone(), user.tier, row.created_at.clone())
+            (
+                user.id,
+                user.username.clone(),
+                user.tier,
+                row.created_at.clone(),
+            )
         };
         // Expiry.
         if let Some(created) = crate::store::parse_iso(&created_at) {
@@ -491,7 +531,13 @@ impl App {
     // ── Audit ───────────────────────────────────────────────
 
     /// Record a denied capability check.
-    pub fn audit_denied(&mut self, auth: &Auth, action: &str, target: &str, capability: Capability) {
+    pub fn audit_denied(
+        &mut self,
+        auth: &Auth,
+        action: &str,
+        target: &str,
+        capability: Capability,
+    ) {
         self.counters.denied.fetch_add(1, Ordering::Relaxed);
         self.store.audit(
             auth.user_id,
@@ -537,7 +583,12 @@ impl App {
         let online: usize = self
             .rooms
             .values()
-            .map(|room| room.members.values().filter(|member| member.is_live()).count())
+            .map(|room| {
+                room.members
+                    .values()
+                    .filter(|member| member.is_live())
+                    .count()
+            })
             .sum();
         let playing = self
             .rooms
@@ -550,7 +601,12 @@ impl App {
             .iter()
             .filter(|row| row.status == "pending")
             .count();
-        let open_approvals = self.store.approvals.iter().filter(|row| row.status == "pending").count();
+        let open_approvals = self
+            .store
+            .approvals
+            .iter()
+            .filter(|row| row.status == "pending")
+            .count();
         obj! {
             "online" => online,
             "rooms" => self.rooms.len(),
@@ -639,8 +695,16 @@ fn load_average() -> (f64, f64, f64) {
     // rather than invented numbers.
     let text = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
     let mut parts = text.split_whitespace();
-    let parse = |value: Option<&str>| value.and_then(|text| text.parse::<f64>().ok()).unwrap_or(0.0);
-    (parse(parts.next()), parse(parts.next()), parse(parts.next()))
+    let parse = |value: Option<&str>| {
+        value
+            .and_then(|text| text.parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    (
+        parse(parts.next()),
+        parse(parts.next()),
+        parse(parts.next()),
+    )
 }
 
 fn memory_usage() -> Value {
@@ -789,7 +853,10 @@ mod tests {
             .iter()
             .find(|user| user.tier == Tier::Owner)
             .expect("owner");
-        assert_eq!(owner.username, std::env::var("FORGEBRAIN_OWNER_USERNAME").unwrap_or_else(|_| "owner".into()));
+        assert_eq!(
+            owner.username,
+            std::env::var("FORGEBRAIN_OWNER_USERNAME").unwrap_or_else(|_| "owner".into())
+        );
     }
 
     #[test]
@@ -818,16 +885,25 @@ mod tests {
             ip += 1;
             format!("10.1.0.{ip}")
         };
-        for bad in ["", "a", "a".repeat(40).as_str(), "bad name!", "two words", "<x>"] {
-            assert!(app.register(bad, "longenough", &next_ip()).is_err(), "{bad}");
+        for bad in [
+            "",
+            "a",
+            "a".repeat(40).as_str(),
+            "bad name!",
+            "two words",
+            "<x>",
+        ] {
+            assert!(
+                app.register(bad, "longenough", &next_ip()).is_err(),
+                "{bad}"
+            );
         }
         assert!(app.register("ann", "short", &next_ip()).is_err());
         assert!(app.register("owner", "longenough", &next_ip()).is_err());
         assert!(app.register("player", "longenough", &next_ip()).is_ok());
         assert!(matches!(
             app.register("player", "longenough", &next_ip()),
-            Err(ApiError { status: 400, .. })
-                | Err(ApiError { status: 409, .. })
+            Err(ApiError { status: 400, .. }) | Err(ApiError { status: 409, .. })
         ));
     }
 
@@ -846,15 +922,22 @@ mod tests {
     #[test]
     fn login_opens_a_session_that_resolves_and_expires_on_revocation() {
         let mut app = app();
-        app.register("ann", "longenough", "3.3.3.3").expect("register");
-        let (auth, token) = app.login("ann", "longenough", "3.3.3.3", "test").expect("login");
+        app.register("ann", "longenough", "3.3.3.3")
+            .expect("register");
+        let (auth, token) = app
+            .login("ann", "longenough", "3.3.3.3", "test")
+            .expect("login");
         assert_eq!(auth.tier, Tier::Player);
         assert!(app.authenticate(&token).is_some());
         app.logout(&auth);
         assert!(app.authenticate(&token).is_none());
         // Wrong password is a 401, not a leak of whether the account exists.
-        let missing = app.login("nobody", "longenough", "3.3.3.3", "test").unwrap_err();
-        let wrong = app.login("ann", "wrongpassword", "3.3.3.3", "test").unwrap_err();
+        let missing = app
+            .login("nobody", "longenough", "3.3.3.3", "test")
+            .unwrap_err();
+        let wrong = app
+            .login("ann", "wrongpassword", "3.3.3.3", "test")
+            .unwrap_err();
         assert_eq!(missing.status, 401);
         assert_eq!(wrong.status, 401);
         assert_eq!(missing.message, wrong.message);
@@ -863,7 +946,8 @@ mod tests {
     #[test]
     fn login_is_rate_limited_per_account() {
         let mut app = app();
-        app.register("ann", "longenough", "4.4.4.4").expect("register");
+        app.register("ann", "longenough", "4.4.4.4")
+            .expect("register");
         let mut limited = false;
         for attempt in 0..25 {
             if app
@@ -909,7 +993,8 @@ mod tests {
     #[test]
     fn metrics_report_real_counts_and_never_invent_load() {
         let mut app = app();
-        app.register("ann", "longenough", "5.5.5.5").expect("register");
+        app.register("ann", "longenough", "5.5.5.5")
+            .expect("register");
         let metrics = app.metrics();
         assert_eq!(metrics.get("users").as_u64(), Some(2));
         assert_eq!(metrics.get("rooms").as_u64(), Some(0));
@@ -922,15 +1007,21 @@ mod tests {
         );
         assert!(app.health().get("uptime_secs").as_i64().unwrap_or(-1) >= 0);
         let system = app.system_status();
-        assert_eq!(system.get("pid").as_u64(), Some(u64::from(std::process::id())));
+        assert_eq!(
+            system.get("pid").as_u64(),
+            Some(u64::from(std::process::id()))
+        );
         assert!(system.get("build").get("target").as_str().is_some());
     }
 
     #[test]
     fn a_denied_capability_is_counted_and_audited() {
         let mut app = app();
-        app.register("ann", "longenough", "6.6.6.6").expect("register");
-        let (auth, _) = app.login("ann", "longenough", "6.6.6.6", "test").expect("login");
+        app.register("ann", "longenough", "6.6.6.6")
+            .expect("register");
+        let (auth, _) = app
+            .login("ann", "longenough", "6.6.6.6", "test")
+            .expect("login");
         app.audit_denied(&auth, "admin.users.read", "users", Capability::UsersRead);
         assert_eq!(app.counters.denied.load(Ordering::Relaxed), 1);
         let row = app.store.audit.last().expect("row");
@@ -944,7 +1035,10 @@ mod tests {
         let previous = app.set_config("chat_enabled", Value::Bool(false));
         assert_eq!(previous, Some(Value::Bool(true)));
         assert_eq!(app.set_config("new_flag", Value::Bool(false)), None);
-        assert_eq!(app.store.config.get("chat_enabled"), Some(&Value::Bool(false)));
+        assert_eq!(
+            app.store.config.get("chat_enabled"),
+            Some(&Value::Bool(false))
+        );
     }
 }
 

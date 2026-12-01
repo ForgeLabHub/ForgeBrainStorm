@@ -31,7 +31,9 @@ pub fn room_control(
     owner: bool,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let code = text(&body, "room")?.to_uppercase();
     let action = text(&body, "action")?;
     if !ROOM_ACTIONS.contains(&action.as_str()) {
@@ -43,82 +45,86 @@ pub fn room_control(
     let mut events: Vec<Event> = Vec::new();
     let mut diff = obj! { "action" => action.clone() };
     {
-    let Some(room) = app.rooms.get_mut(&code) else {
-        return Err(ApiError::not_found("комната не найдена"));
-    };
-    match action.as_str() {
-        "pause" => events.extend(room.session.pause()),
-        "resume" => events.extend(room.session.resume()),
-        "close" => {
-            let mut closed = room.session.close();
-            room.closed = true;
-            closed.push(Event::StaffNotice {
-                message: "комната закрыта администратором".into(),
-            });
-            events.extend(closed);
-        }
-        "restart" => {
-            let host = room.session.host_user_id;
-            let settings = room.session.settings.clone();
-            let seed = app.rng.u64();
-            let fresh = forgebrain_game::Session::new(&code, host, settings, seed);
-            room.session = fresh;
-            room.closed = false;
-            if let Some(question) = number(&body, "question").ok() {
-                diff.set("question", Value::from(question));
+        let Some(room) = app.rooms.get_mut(&code) else {
+            return Err(ApiError::not_found("комната не найдена"));
+        };
+        match action.as_str() {
+            "pause" => events.extend(room.session.pause()),
+            "resume" => events.extend(room.session.resume()),
+            "close" => {
+                let mut closed = room.session.close();
+                room.closed = true;
+                closed.push(Event::StaffNotice {
+                    message: "комната закрыта администратором".into(),
+                });
+                events.extend(closed);
             }
-            events.push(Event::StaffNotice {
-                message: "комната перезапущена".into(),
-            });
-        }
-        "kick" => {
-            let sid = opt_text(&body, "sid").unwrap_or_default();
-            if room.session.kick(&sid) {
-                events.push(Event::Players);
-            } else {
-                return Err(ApiError::not_found("игрок не найден"));
+            "restart" => {
+                let host = room.session.host_user_id;
+                let settings = room.session.settings.clone();
+                let seed = app.rng.u64();
+                let fresh = forgebrain_game::Session::new(&code, host, settings, seed);
+                room.session = fresh;
+                room.closed = false;
+                if let Some(question) = number(&body, "question").ok() {
+                    diff.set("question", Value::from(question));
+                }
+                events.push(Event::StaffNotice {
+                    message: "комната перезапущена".into(),
+                });
             }
-        }
-        "host" => {
-            let sid = opt_text(&body, "sid").unwrap_or_default();
-            if room.session.set_host(&sid) {
-                diff.set("sid", Value::from(sid));
-                events.push(Event::Players);
-            } else {
-                return Err(ApiError::not_found("игрок не найден"));
+            "kick" => {
+                let sid = opt_text(&body, "sid").unwrap_or_default();
+                if room.session.kick(&sid) {
+                    events.push(Event::Players);
+                } else {
+                    return Err(ApiError::not_found("игрок не найден"));
+                }
             }
-        }
-        "lock" => room.locked = true,
-        "unlock" => room.locked = false,
-        "start" => {
-            let bank = if room.question_bank.is_empty() {
-                crate::rooms::starter_bank(&room.session.settings.topic)
-            } else {
-                room.question_bank.clone()
-            };
-            room.reset_meters();
-            match room.session.start(bank) {
-                Ok(started) => events.extend(started),
-                Err(error) => return Err(ApiError::conflict(error.code())),
+            "host" => {
+                let sid = opt_text(&body, "sid").unwrap_or_default();
+                if room.session.set_host(&sid) {
+                    diff.set("sid", Value::from(sid));
+                    events.push(Event::Players);
+                } else {
+                    return Err(ApiError::not_found("игрок не найден"));
+                }
             }
+            "lock" => room.locked = true,
+            "unlock" => room.locked = false,
+            "start" => {
+                let bank = if room.question_bank.is_empty() {
+                    crate::rooms::starter_bank(&room.session.settings.topic)
+                } else {
+                    room.question_bank.clone()
+                };
+                room.reset_meters();
+                match room.session.start(bank) {
+                    Ok(started) => events.extend(started),
+                    Err(error) => return Err(ApiError::conflict(error.code())),
+                }
+            }
+            "reveal" => events.extend(room.session.reveal()),
+            "next" => events.extend(room.session.reveal()),
+            "mode" => {
+                let mode = crate::rooms::mode_from(&text(&body, "mode")?);
+                room.session.settings = forgebrain_game::SessionSettings::for_mode(mode);
+                diff.set("mode", Value::from(mode.as_str()));
+                events.push(Event::StaffNotice {
+                    message: "режим изменён".into(),
+                });
+            }
+            _ => unreachable!("action list and match are kept in sync"),
         }
-        "reveal" => events.extend(room.session.reveal()),
-        "next" => events.extend(room.session.reveal()),
-        "mode" => {
-            let mode = crate::rooms::mode_from(&text(&body, "mode")?);
-            room.session.settings = forgebrain_game::SessionSettings::for_mode(mode);
-            diff.set("mode", Value::from(mode.as_str()));
-            events.push(Event::StaffNotice {
-                message: "режим изменён".into(),
-            });
-        }
-        _ => unreachable!("action list and match are kept in sync"),
-    }
     }
     crate::transport::deliver(app, &code, &events, Some(auth.user_id));
     app.audit_ok(
         auth,
-        if owner { "owner.room.control" } else { "admin.room.control" },
+        if owner {
+            "owner.room.control"
+        } else {
+            "admin.room.control"
+        },
         "room",
         &code,
         {
@@ -141,7 +147,9 @@ pub fn edit_question(
     owner: bool,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let code = text(&body, "room")?.to_uppercase();
     let text_value = opt_text(&body, "text");
     let options: Option<Vec<String>> = body.get("options").as_array().map(|list| {
@@ -149,11 +157,17 @@ pub fn edit_question(
             .filter_map(|item| item.as_str().map(str::to_string))
             .collect()
     });
-    let correct = body.get("correct_index").as_u64().map(|value| value as usize);
+    let correct = body
+        .get("correct_index")
+        .as_u64()
+        .map(|value| value as usize);
     let mut before = Value::Null;
     let mut changed = Vec::new();
     let mut session_guard = {
-        let room = app.rooms.get_mut(&code).ok_or_else(|| ApiError::not_found("комната не найдена"))?;
+        let room = app
+            .rooms
+            .get_mut(&code)
+            .ok_or_else(|| ApiError::not_found("комната не найдена"))?;
         room
     };
     let room: &mut crate::rooms::Room = &mut session_guard;
@@ -164,7 +178,9 @@ pub fn edit_question(
         if correct.map(|index| index >= options.len()).unwrap_or(false) {
             return Err(ApiError::bad_request("неверный индекс ответа"));
         }
-        let Some(question) = Question::new(text_value.clone(), options.clone(), correct.unwrap_or(0)) else {
+        let Some(question) =
+            Question::new(text_value.clone(), options.clone(), correct.unwrap_or(0))
+        else {
             return Err(ApiError::bad_request("некорректный вопрос"));
         };
         before = room
@@ -220,7 +236,9 @@ pub fn edit_state(
     owner: bool,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let code = text(&body, "room")?.to_uppercase();
     let Some(room) = app.rooms.get_mut(&code) else {
         return Err(ApiError::not_found("комната не найдена"));
@@ -276,7 +294,9 @@ pub fn apply_power(
     owner: bool,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let code = text(&body, "room")?.to_uppercase();
     let power_id = text(&body, "power")?;
     let Some(power) = Power::parse(&power_id) else {
@@ -324,7 +344,11 @@ pub fn apply_power(
     if let Some(rejection) = rejection {
         app.audit_ok(
             auth,
-            if owner { "owner.power.apply" } else { "admin.power.apply" },
+            if owner {
+                "owner.power.apply"
+            } else {
+                "admin.power.apply"
+            },
             "room",
             &code,
             obj! { "power" => power.as_str(), "rejected" => rejection.code() },
@@ -334,7 +358,11 @@ pub fn apply_power(
     crate::transport::deliver(app, &code, &events, Some(auth.user_id));
     app.audit_ok(
         auth,
-        if owner { "owner.power.apply" } else { "admin.power.apply" },
+        if owner {
+            "owner.power.apply"
+        } else {
+            "admin.power.apply"
+        },
         "room",
         &code,
         obj! { "power" => power.as_str(), "target" => target.unwrap_or_default() },
@@ -356,7 +384,9 @@ pub fn ghost_toggle(
     enter: bool,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let code = opt_text(&body, "room").unwrap_or_default().to_uppercase();
     let events;
     if !code.is_empty() {
@@ -371,7 +401,11 @@ pub fn ghost_toggle(
     }
     app.audit_ok(
         auth,
-        if enter { "owner.ghost.enter" } else { "owner.ghost.leave" },
+        if enter {
+            "owner.ghost.enter"
+        } else {
+            "owner.ghost.leave"
+        },
         "room",
         &code,
         obj! { "account" => auth.user_id },
@@ -419,13 +453,19 @@ pub fn world_pause(
     let reason = opt_text(&body, "reason").unwrap_or_default();
     app.audit_ok(
         auth,
-        if pause { "owner.world.pause" } else { "owner.world.resume" },
+        if pause {
+            "owner.world.pause"
+        } else {
+            "owner.world.resume"
+        },
         "world",
         "all",
         obj! { "rooms" => affected, "reason" => reason },
     );
     let _ = app.store.save();
-    Ok(Response::json(&obj! { "ok" => true, "rooms" => affected, "paused" => pause }))
+    Ok(Response::json(
+        &obj! { "ok" => true, "rooms" => affected, "paused" => pause },
+    ))
 }
 
 /// `POST /api/owner/rewrite` — replace the live question in a room.
@@ -435,7 +475,9 @@ pub fn rewrite(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let code = text(&body, "room")?.to_uppercase();
     let text_value = text(&body, "text")?;
     let options: Vec<String> = body
@@ -459,14 +501,24 @@ pub fn rewrite(
     };
     let events = room.session.rewrite(question);
     crate::transport::deliver(app, &code, &events, Some(auth.user_id));
-    app.audit_ok(auth, "owner.rewrite", "room", &code, obj! { "correct_index" => correct });
+    app.audit_ok(
+        auth,
+        "owner.rewrite",
+        "room",
+        &code,
+        obj! { "correct_index" => correct },
+    );
     let _ = app.store.save();
     Ok(Response::json(&obj! { "ok" => true }))
 }
 
 /// `GET /api/owner/chronicle/:code` — the room's immutable history.
 pub fn chronicle(app: &App, request: &Request) -> Result<Response, ApiError> {
-    let code = request.params.get("code").map(|code| code.to_uppercase()).unwrap_or_default();
+    let code = request
+        .params
+        .get("code")
+        .map(|code| code.to_uppercase())
+        .unwrap_or_default();
     let Some(room) = app.rooms.get(&code) else {
         return Err(ApiError::not_found("комната не найдена"));
     };
@@ -494,7 +546,9 @@ pub fn rollback(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let code = text(&body, "room")?.to_uppercase();
     let checkpoint = number(&body, "checkpoint")?.abs() as u64;
     let Some(room) = app.rooms.get_mut(&code) else {
@@ -504,9 +558,12 @@ pub fn rollback(
         .session
         .rollback(checkpoint)
         .map_err(|error| ApiError::unprocessable(error.code()))?;
-    let events = vec![Event::Players, Event::StaffNotice {
-        message: format!("мир откатан к контрольной точке #{checkpoint}"),
-    }];
+    let events = vec![
+        Event::Players,
+        Event::StaffNotice {
+            message: format!("мир откатан к контрольной точке #{checkpoint}"),
+        },
+    ];
     crate::transport::deliver(app, &code, &events, Some(auth.user_id));
     app.audit_ok(
         auth,
@@ -516,5 +573,7 @@ pub fn rollback(
         obj! { "checkpoint" => checkpoint, "players" => restored },
     );
     let _ = app.store.save();
-    Ok(Response::json(&obj! { "ok" => true, "restored" => restored }))
+    Ok(Response::json(
+        &obj! { "ok" => true, "restored" => restored },
+    ))
 }

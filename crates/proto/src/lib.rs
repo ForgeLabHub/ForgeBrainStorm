@@ -94,13 +94,19 @@ impl ClientMessage {
     /// Wire form, exactly what the client sends.
     pub fn to_value(&self) -> Value {
         match self {
-            ClientMessage::JoinRoom { code } => obj! { "type" => "join_room", "data" => obj! { "code" => code.clone() } },
+            ClientMessage::JoinRoom { code } => {
+                obj! { "type" => "join_room", "data" => obj! { "code" => code.clone() } }
+            }
             ClientMessage::LeaveRoom => obj! { "type" => "leave_room", "data" => obj! {} },
             ClientMessage::StartGame => obj! { "type" => "start_game", "data" => obj! {} },
             ClientMessage::SubmitAnswer { slot } => {
                 obj! { "type" => "submit_answer", "data" => obj! { "answer_index" => *slot } }
             }
-            ClientMessage::UsePower { power, target, question } => {
+            ClientMessage::UsePower {
+                power,
+                target,
+                question,
+            } => {
                 let mut data = obj! { "power" => power.as_str() };
                 if let Some(target) = target {
                     data.set("target", Value::from(target.clone()));
@@ -123,7 +129,9 @@ impl ClientMessage {
             ClientMessage::Chat { text } => {
                 obj! { "type" => "chat_send", "data" => obj! { "text" => text.clone() } }
             }
-            ClientMessage::Emoji { emoji } => obj! { "type" => "emoji", "data" => obj! { "emoji" => emoji.clone() } },
+            ClientMessage::Emoji { emoji } => {
+                obj! { "type" => "emoji", "data" => obj! { "emoji" => emoji.clone() } }
+            }
             ClientMessage::Spectate { code, ghost } => obj! {
                 "type" => "admin_spectate_join",
                 "data" => obj! { "code" => code.clone(), "ghost" => *ghost },
@@ -320,15 +328,13 @@ pub fn parse_client_message(text: &str) -> Result<ClientMessage, ProtocolError> 
             Ok(ClientMessage::SubmitAnswer { slot })
         }
         "cheat_power" => {
-            let power = data
-                .get("power")
-                .as_str()
-                .and_then(Power::parse)
-                .ok_or(ProtocolError::Invalid {
+            let power = data.get("power").as_str().and_then(Power::parse).ok_or(
+                ProtocolError::Invalid {
                     field: "power",
                     code: "power_unknown",
                     message: "Неизвестная способность",
-                })?;
+                },
+            )?;
             let target = data
                 .get("target")
                 .as_str()
@@ -604,7 +610,11 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint::new("PATCH", "/api/me", Capability::ProfileUpdateSelf),
     Endpoint::new("GET", "/api/me/history", Capability::ProfileReadSelf),
     Endpoint::new("GET", "/api/powers", Capability::PowerBudgetRead),
-    Endpoint::new("POST", "/api/applications", Capability::RoleApplicationSubmit),
+    Endpoint::new(
+        "POST",
+        "/api/applications",
+        Capability::RoleApplicationSubmit,
+    ),
     Endpoint::new(
         "GET",
         "/api/applications/mine",
@@ -613,7 +623,11 @@ pub const ENDPOINTS: &[Endpoint] = &[
     // Admin
     Endpoint::new("GET", "/api/admin/overview", Capability::AdminOverviewRead),
     Endpoint::new("GET", "/api/admin/users", Capability::UsersRead),
-    Endpoint::new("POST", "/api/admin/users/moderate", Capability::UsersModerate),
+    Endpoint::new(
+        "POST",
+        "/api/admin/users/moderate",
+        Capability::UsersModerate,
+    ),
     Endpoint::new("POST", "/api/admin/users/reset", Capability::UsersReset),
     Endpoint::new("DELETE", "/api/admin/users/:id", Capability::UsersDelete),
     Endpoint::new("GET", "/api/admin/rooms", Capability::RoomsRead),
@@ -652,7 +666,11 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint::new("POST", "/api/owner/world/pause", Capability::WorldControl),
     Endpoint::new("POST", "/api/owner/world/resume", Capability::WorldControl),
     Endpoint::new("POST", "/api/owner/rewrite", Capability::RealityRewrite),
-    Endpoint::new("GET", "/api/owner/chronicle/:code", Capability::ChronicleRead),
+    Endpoint::new(
+        "GET",
+        "/api/owner/chronicle/:code",
+        Capability::ChronicleRead,
+    ),
     Endpoint::new("POST", "/api/owner/rollback", Capability::Rollback),
     Endpoint::new("GET", "/api/owner/system", Capability::SystemRead),
     Endpoint::new("POST", "/api/owner/config", Capability::SystemConfigure),
@@ -675,8 +693,16 @@ pub const ENDPOINTS: &[Endpoint] = &[
         "/api/owner/code/checkpoint",
         Capability::CodeCheckpoint,
     ),
-    Endpoint::new("GET", "/api/owner/code/checkpoints", Capability::CodeCheckpoint),
-    Endpoint::new("POST", "/api/owner/code/rollback", Capability::CodeCheckpoint),
+    Endpoint::new(
+        "GET",
+        "/api/owner/code/checkpoints",
+        Capability::CodeCheckpoint,
+    ),
+    Endpoint::new(
+        "POST",
+        "/api/owner/code/rollback",
+        Capability::CodeCheckpoint,
+    ),
     Endpoint::new("POST", "/api/owner/preview", Capability::DeployPreview),
     // MCP (JSON-RPC over HTTP, same capability as the in-app operator)
     Endpoint::new("POST", "/api/mcp", Capability::AiOperate),
@@ -691,9 +717,10 @@ pub fn match_endpoint(method: &str, path: &str) -> Option<&'static Endpoint> {
         }
         let pattern: Vec<&str> = endpoint.path.trim_matches('/').split('/').collect();
         pattern.len() == path_segments.len()
-            && pattern.iter().zip(&path_segments).all(|(want, got)| {
-                want.starts_with(':') || want.eq_ignore_ascii_case(got)
-            })
+            && pattern
+                .iter()
+                .zip(&path_segments)
+                .all(|(want, got)| want.starts_with(':') || want.eq_ignore_ascii_case(got))
     })
 }
 
@@ -916,7 +943,10 @@ mod tests {
         let rewrite = parse(
             r#"{"type":"cheat_power","data":{"power":"rewrite","payload":{"question":"Новый вопрос?","options":["да","нет"],"correct_index":1}}}"#,
         );
-        let ClientMessage::UsePower { power, question, .. } = rewrite else {
+        let ClientMessage::UsePower {
+            power, question, ..
+        } = rewrite
+        else {
             panic!("expected a power frame");
         };
         assert_eq!(power, Power::Rewrite);
@@ -940,14 +970,20 @@ mod tests {
             Err(ProtocolError::NoType)
         );
         assert_eq!(ProtocolError::UnknownType.code(), "unknown_type");
-        assert_eq!(ProtocolError::UnknownType.message(), "Неизвестный тип сообщения");
+        assert_eq!(
+            ProtocolError::UnknownType.message(),
+            "Неизвестный тип сообщения"
+        );
     }
 
     #[test]
     fn power_frames_reject_unknown_powers_and_bad_payloads() {
         assert!(matches!(
             parse_client_message(r#"{"type":"cheat_power","data":{"power":"sudo"}}"#),
-            Err(ProtocolError::Invalid { code: "power_unknown", .. })
+            Err(ProtocolError::Invalid {
+                code: "power_unknown",
+                ..
+            })
         ));
         assert!(matches!(
             parse_client_message(
@@ -960,7 +996,10 @@ mod tests {
             parse_client_message(
                 r#"{"type":"cheat_power","data":{"power":"rewrite","payload":{"question":"Вопрос?","options":["a","b"],"correct_index":5}}}"#
             ),
-            Err(ProtocolError::Invalid { code: "bad_correct", .. })
+            Err(ProtocolError::Invalid {
+                code: "bad_correct",
+                ..
+            })
         ));
     }
 
@@ -974,7 +1013,10 @@ mod tests {
 
     #[test]
     fn text_is_sanitised_the_same_way_on_both_sides() {
-        assert_eq!(sanitize_text("  hello   world  "), Some("hello world".into()));
+        assert_eq!(
+            sanitize_text("  hello   world  "),
+            Some("hello world".into())
+        );
         assert_eq!(sanitize_text("line\nbreak"), Some("line break".into()));
         assert_eq!(sanitize_text("\u{7}bell\u{7}"), Some("bell".into()));
         assert_eq!(sanitize_text("   "), None);
@@ -1034,7 +1076,7 @@ mod tests {
                 text: "привет".into(),
             },
             ClientMessage::Emoji {
-                emoji: "🔥".into(),
+                emoji: "🔥".into()
             },
             ClientMessage::Spectate {
                 code: "ABC123".into(),
@@ -1084,7 +1126,10 @@ mod tests {
             let key = format!("{} {}", endpoint.method, endpoint.path);
             assert!(seen.insert(key.clone()), "duplicate endpoint {key}");
             assert!(endpoint.path.starts_with("/api/"), "{key}");
-            assert!(matches!(endpoint.method, "GET" | "POST" | "PATCH" | "DELETE"), "{key}");
+            assert!(
+                matches!(endpoint.method, "GET" | "POST" | "PATCH" | "DELETE"),
+                "{key}"
+            );
             match endpoint.capability {
                 Some(capability) => assert!(!endpoint.public, "{key}: capability but public"),
                 None => assert!(endpoint.public, "{key}: no capability but not public"),
@@ -1134,10 +1179,10 @@ mod tests {
 
     #[test]
     fn frames_larger_than_the_limit_are_refused_cheaply() {
-        let huge = format!(r#"{{"type":"chat_send","data":{{"text":"{}"}}}}"#, "x".repeat(MAX_FRAME_BYTES));
-        assert_eq!(
-            parse_client_message(&huge),
-            Err(ProtocolError::TooLarge)
+        let huge = format!(
+            r#"{{"type":"chat_send","data":{{"text":"{}"}}}}"#,
+            "x".repeat(MAX_FRAME_BYTES)
         );
+        assert_eq!(parse_client_message(&huge), Err(ProtocolError::TooLarge));
     }
 }

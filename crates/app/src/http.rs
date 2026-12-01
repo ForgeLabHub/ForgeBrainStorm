@@ -73,8 +73,10 @@ impl Request {
         if self.body.is_empty() {
             return Ok(Value::Null);
         }
-        Value::parse(std::str::from_utf8(&self.body).map_err(|_| HttpError::bad_request("тело не UTF-8"))?)
-            .map_err(|_| HttpError::bad_request("тело не JSON"))
+        Value::parse(
+            std::str::from_utf8(&self.body).map_err(|_| HttpError::bad_request("тело не UTF-8"))?,
+        )
+        .map_err(|_| HttpError::bad_request("тело не JSON"))
     }
 
     /// The client address without the port.
@@ -148,7 +150,8 @@ impl Head {
 
 /// Parse the request line and headers of one request.
 pub fn parse_head(bytes: &[u8]) -> Result<Head, HttpError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| HttpError::bad_request("заголовки не UTF-8"))?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| HttpError::bad_request("заголовки не UTF-8"))?;
     let mut lines = text.split("\r\n");
     let request_line = lines.next().unwrap_or_default();
     if request_line.len() > MAX_REQUEST_LINE {
@@ -182,7 +185,10 @@ pub fn parse_head(bytes: &[u8]) -> Result<Head, HttpError> {
             return Err(HttpError::bad_request("неверное имя заголовка"));
         }
         let value = value.trim().to_string();
-        if value.chars().any(|ch| ch == '\0' || ch == '\r' || ch == '\n') {
+        if value
+            .chars()
+            .any(|ch| ch == '\0' || ch == '\r' || ch == '\n')
+        {
             return Err(HttpError::bad_request("неверное значение заголовка"));
         }
         headers
@@ -272,7 +278,9 @@ pub fn percent_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
             other => out.push_str(&format!("%{other:02X}")),
         }
     }
@@ -307,7 +315,9 @@ impl Response {
             "application/json; charset=utf-8",
             value.to_string().into_bytes(),
         );
-        response.headers.push(("Cache-Control".into(), "no-store".into()));
+        response
+            .headers
+            .push(("Cache-Control".into(), "no-store".into()));
         response
     }
 
@@ -316,9 +326,7 @@ impl Response {
         let mut response = Self::json(&error.to_value());
         response.status = error.status;
         if error.status == 429 {
-            response
-                .headers
-                .push(("Retry-After".into(), "60".into()));
+            response.headers.push(("Retry-After".into(), "60".into()));
         }
         response
     }
@@ -338,7 +346,9 @@ impl Response {
     /// HTML (`no-store`, so a stale privileged page is never served).
     pub fn html(body: String) -> Self {
         let mut response = Self::bytes(200, "text/html; charset=utf-8", body.into_bytes());
-        response.headers.push(("Cache-Control".into(), "no-store".into()));
+        response
+            .headers
+            .push(("Cache-Control".into(), "no-store".into()));
         response
     }
 
@@ -346,7 +356,9 @@ impl Response {
     pub fn redirect(to: &str) -> Self {
         let mut response = Self::status(303);
         response.headers.push(("Location".into(), to.to_string()));
-        response.headers.push(("Cache-Control".into(), "no-store".into()));
+        response
+            .headers
+            .push(("Cache-Control".into(), "no-store".into()));
         response.headers.push(("Content-Length".into(), "0".into()));
         response
     }
@@ -450,7 +462,10 @@ pub fn parse_cookies(header: Option<&str>) -> BTreeMap<String, String> {
         if name.is_empty() || cookies.len() > 32 {
             continue;
         }
-        cookies.insert(name.to_string(), percent_decode(value.trim().trim_matches('"')));
+        cookies.insert(
+            name.to_string(),
+            percent_decode(value.trim().trim_matches('"')),
+        );
     }
     cookies
 }
@@ -580,7 +595,10 @@ mod tests {
         let parsed = head("GET /x?y=1 HTTP/1.1\r\nHost: a\r\nX-Test:  Value  ").expect("parse");
         assert_eq!(parsed.method, "GET");
         assert_eq!(parsed.target, "/x?y=1");
-        assert_eq!(parsed.headers.get("x-test").map(String::as_str), Some("Value"));
+        assert_eq!(
+            parsed.headers.get("x-test").map(String::as_str),
+            Some("Value")
+        );
     }
 
     #[test]
@@ -611,7 +629,10 @@ mod tests {
 
     #[test]
     fn paths_are_normalised_and_traversal_is_refused() {
-        assert_eq!(split_target("/a/b").expect("ok"), ("/a/b".into(), String::new()));
+        assert_eq!(
+            split_target("/a/b").expect("ok"),
+            ("/a/b".into(), String::new())
+        );
         assert_eq!(split_target("/a/./b/").expect("ok").0, "/a/b");
         assert_eq!(split_target("/").expect("ok").0, "/");
         assert_eq!(split_target("/a%2Fb").expect("ok").0, "/a/b");
@@ -664,8 +685,14 @@ mod tests {
     #[test]
     fn security_headers_are_complete_and_strict() {
         let headers: BTreeMap<String, String> = security_headers(true).into_iter().collect();
-        assert_eq!(headers.get("X-Frame-Options").map(String::as_str), Some("DENY"));
-        assert_eq!(headers.get("X-Content-Type-Options").map(String::as_str), Some("nosniff"));
+        assert_eq!(
+            headers.get("X-Frame-Options").map(String::as_str),
+            Some("DENY")
+        );
+        assert_eq!(
+            headers.get("X-Content-Type-Options").map(String::as_str),
+            Some("nosniff")
+        );
         let csp = headers.get("Content-Security-Policy").expect("csp");
         assert!(csp.contains("frame-ancestors 'none'"));
         assert!(csp.contains("object-src 'none'"));
@@ -688,6 +715,9 @@ mod tests {
             code: "rate_limited",
             message: "x".into(),
         });
-        assert!(limited.headers.iter().any(|(name, _)| name == "Retry-After"));
+        assert!(limited
+            .headers
+            .iter()
+            .any(|(name, _)| name == "Retry-After"));
     }
 }

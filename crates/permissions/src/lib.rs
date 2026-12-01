@@ -360,7 +360,9 @@ impl Capability {
             | Capability::RoleApplicationSubmit
             | Capability::RoleApplicationReadSelf => Tier::Player,
 
-            Capability::PowerUse | Capability::PowerBudgetRead | Capability::PowerPeek => Tier::Cheater,
+            Capability::PowerUse | Capability::PowerBudgetRead | Capability::PowerPeek => {
+                Tier::Cheater
+            }
 
             Capability::AdminAccess
             | Capability::AdminOverviewRead
@@ -494,7 +496,8 @@ impl Principal {
 
     /// Require every capability in `list`.
     pub fn require_all(&self, list: &[Capability]) -> Result<(), PermissionError> {
-        list.iter().try_for_each(|capability| self.require(*capability))
+        list.iter()
+            .try_for_each(|capability| self.require(*capability))
     }
 }
 
@@ -549,7 +552,10 @@ impl std::fmt::Display for PermissionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PermissionError::Denied { capability, tier } => {
-                write!(f, "capability {capability:?} requires a higher tier than {tier}")
+                write!(
+                    f,
+                    "capability {capability:?} requires a higher tier than {tier}"
+                )
             }
             PermissionError::UnknownTier(raw) => write!(f, "unknown tier: {raw}"),
         }
@@ -603,7 +609,10 @@ mod tests {
     #[test]
     fn owner_holds_every_capability() {
         for capability in Capability::ALL {
-            assert!(Tier::Owner.grants(capability), "owner misses {capability:?}");
+            assert!(
+                Tier::Owner.grants(capability),
+                "owner misses {capability:?}"
+            );
         }
     }
 
@@ -628,12 +637,15 @@ mod tests {
         assert_eq!(names.len(), total, "duplicate capability wire name");
         for capability in Capability::ALL {
             assert_eq!(Capability::parse(capability.as_str()), Some(capability));
-            assert_eq!(capability.category(), match capability.minimum_tier() {
-                Tier::Player => CapabilityCategory::Player,
-                Tier::Cheater => CapabilityCategory::Cheater,
-                Tier::Admin => CapabilityCategory::Admin,
-                Tier::Owner => CapabilityCategory::Owner,
-            });
+            assert_eq!(
+                capability.category(),
+                match capability.minimum_tier() {
+                    Tier::Player => CapabilityCategory::Player,
+                    Tier::Cheater => CapabilityCategory::Cheater,
+                    Tier::Admin => CapabilityCategory::Admin,
+                    Tier::Owner => CapabilityCategory::Owner,
+                }
+            );
         }
     }
 

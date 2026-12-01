@@ -201,8 +201,20 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: true,
         schema: ArgSchema {
             fields: &[
-                Field { name: "path", kind: FieldType::String, min: None, max: Some(512), choices: None },
-                Field { name: "depth", kind: FieldType::Integer, min: Some(1), max: Some(6), choices: None },
+                Field {
+                    name: "path",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(512),
+                    choices: None,
+                },
+                Field {
+                    name: "depth",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: Some(6),
+                    choices: None,
+                },
             ],
             required: &[],
             allow_extra: false,
@@ -217,9 +229,27 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: true,
         schema: ArgSchema {
             fields: &[
-                Field { name: "path", kind: FieldType::String, min: Some(1), max: Some(512), choices: None },
-                Field { name: "start_line", kind: FieldType::Integer, min: Some(1), max: None, choices: None },
-                Field { name: "max_lines", kind: FieldType::Integer, min: Some(1), max: Some(2000), choices: None },
+                Field {
+                    name: "path",
+                    kind: FieldType::String,
+                    min: Some(1),
+                    max: Some(512),
+                    choices: None,
+                },
+                Field {
+                    name: "start_line",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: None,
+                    choices: None,
+                },
+                Field {
+                    name: "max_lines",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: Some(2000),
+                    choices: None,
+                },
             ],
             required: &["path"],
             allow_extra: false,
@@ -234,8 +264,20 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: true,
         schema: ArgSchema {
             fields: &[
-                Field { name: "query", kind: FieldType::String, min: Some(2), max: Some(200), choices: None },
-                Field { name: "glob", kind: FieldType::String, min: None, max: Some(120), choices: None },
+                Field {
+                    name: "query",
+                    kind: FieldType::String,
+                    min: Some(2),
+                    max: Some(200),
+                    choices: None,
+                },
+                Field {
+                    name: "glob",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(120),
+                    choices: None,
+                },
             ],
             required: &["query"],
             allow_extra: false,
@@ -251,9 +293,27 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: true,
         schema: ArgSchema {
             fields: &[
-                Field { name: "path", kind: FieldType::String, min: Some(1), max: Some(512), choices: None },
-                Field { name: "old_text", kind: FieldType::String, min: Some(1), max: Some(100_000), choices: None },
-                Field { name: "new_text", kind: FieldType::String, min: None, max: Some(100_000), choices: None },
+                Field {
+                    name: "path",
+                    kind: FieldType::String,
+                    min: Some(1),
+                    max: Some(512),
+                    choices: None,
+                },
+                Field {
+                    name: "old_text",
+                    kind: FieldType::String,
+                    min: Some(1),
+                    max: Some(100_000),
+                    choices: None,
+                },
+                Field {
+                    name: "new_text",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(100_000),
+                    choices: None,
+                },
             ],
             required: &["path", "old_text", "new_text"],
             allow_extra: false,
@@ -268,8 +328,20 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: true,
         schema: ArgSchema {
             fields: &[
-                Field { name: "path", kind: FieldType::String, min: Some(1), max: Some(512), choices: None },
-                Field { name: "content", kind: FieldType::String, min: None, max: Some(200_000), choices: None },
+                Field {
+                    name: "path",
+                    kind: FieldType::String,
+                    min: Some(1),
+                    max: Some(512),
+                    choices: None,
+                },
+                Field {
+                    name: "content",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(200_000),
+                    choices: None,
+                },
             ],
             required: &["path", "content"],
             allow_extra: false,
@@ -283,7 +355,13 @@ pub const TOOLS: &[ToolSpec] = &[
         timeout_secs: 30,
         touches_sandbox: true,
         schema: ArgSchema {
-            fields: &[Field { name: "path", kind: FieldType::String, min: Some(1), max: Some(512), choices: None }],
+            fields: &[Field {
+                name: "path",
+                kind: FieldType::String,
+                min: Some(1),
+                max: Some(512),
+                choices: None,
+            }],
             required: &["path"],
             allow_extra: false,
         },
@@ -297,8 +375,20 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: true,
         schema: ArgSchema {
             fields: &[
-                Field { name: "package", kind: FieldType::String, min: None, max: Some(80), choices: None },
-                Field { name: "filter", kind: FieldType::String, min: None, max: Some(120), choices: None },
+                Field {
+                    name: "package",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(80),
+                    choices: None,
+                },
+                Field {
+                    name: "filter",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(120),
+                    choices: None,
+                },
             ],
             required: &[],
             allow_extra: false,
@@ -312,7 +402,13 @@ pub const TOOLS: &[ToolSpec] = &[
         timeout_secs: 300,
         touches_sandbox: true,
         schema: ArgSchema {
-            fields: &[Field { name: "package", kind: FieldType::String, min: None, max: Some(80), choices: None }],
+            fields: &[Field {
+                name: "package",
+                kind: FieldType::String,
+                min: None,
+                max: Some(80),
+                choices: None,
+            }],
             required: &[],
             allow_extra: false,
         },
@@ -325,7 +421,13 @@ pub const TOOLS: &[ToolSpec] = &[
         timeout_secs: 10,
         touches_sandbox: true,
         schema: ArgSchema {
-            fields: &[Field { name: "patch_id", kind: FieldType::String, min: None, max: Some(64), choices: None }],
+            fields: &[Field {
+                name: "patch_id",
+                kind: FieldType::String,
+                min: None,
+                max: Some(64),
+                choices: None,
+            }],
             required: &[],
             allow_extra: false,
         },
@@ -338,7 +440,13 @@ pub const TOOLS: &[ToolSpec] = &[
         timeout_secs: 60,
         touches_sandbox: true,
         schema: ArgSchema {
-            fields: &[Field { name: "patch_id", kind: FieldType::String, min: Some(1), max: Some(64), choices: None }],
+            fields: &[Field {
+                name: "patch_id",
+                kind: FieldType::String,
+                min: Some(1),
+                max: Some(64),
+                choices: None,
+            }],
             required: &["patch_id"],
             allow_extra: false,
         },
@@ -351,7 +459,13 @@ pub const TOOLS: &[ToolSpec] = &[
         timeout_secs: 20,
         touches_sandbox: true,
         schema: ArgSchema {
-            fields: &[Field { name: "label", kind: FieldType::String, min: None, max: Some(80), choices: None }],
+            fields: &[Field {
+                name: "label",
+                kind: FieldType::String,
+                min: None,
+                max: Some(80),
+                choices: None,
+            }],
             required: &[],
             allow_extra: false,
         },
@@ -365,8 +479,20 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "room", kind: FieldType::String, min: Some(4), max: Some(12), choices: None },
-                Field { name: "checkpoint_id", kind: FieldType::Integer, min: Some(1), max: None, choices: None },
+                Field {
+                    name: "room",
+                    kind: FieldType::String,
+                    min: Some(4),
+                    max: Some(12),
+                    choices: None,
+                },
+                Field {
+                    name: "checkpoint_id",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: None,
+                    choices: None,
+                },
             ],
             required: &["room", "checkpoint_id"],
             allow_extra: false,
@@ -380,7 +506,13 @@ pub const TOOLS: &[ToolSpec] = &[
         timeout_secs: 600,
         touches_sandbox: true,
         schema: ArgSchema {
-            fields: &[Field { name: "label", kind: FieldType::String, min: None, max: Some(80), choices: None }],
+            fields: &[Field {
+                name: "label",
+                kind: FieldType::String,
+                min: None,
+                max: Some(80),
+                choices: None,
+            }],
             required: &[],
             allow_extra: false,
         },
@@ -394,7 +526,13 @@ pub const TOOLS: &[ToolSpec] = &[
         timeout_secs: 10,
         touches_sandbox: false,
         schema: ArgSchema {
-            fields: &[Field { name: "room", kind: FieldType::String, min: Some(4), max: Some(12), choices: None }],
+            fields: &[Field {
+                name: "room",
+                kind: FieldType::String,
+                min: Some(4),
+                max: Some(12),
+                choices: None,
+            }],
             required: &["room"],
             allow_extra: false,
         },
@@ -408,8 +546,20 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "room", kind: FieldType::String, min: Some(4), max: Some(12), choices: None },
-                Field { name: "ghost", kind: FieldType::Bool, min: None, max: None, choices: None },
+                Field {
+                    name: "room",
+                    kind: FieldType::String,
+                    min: Some(4),
+                    max: Some(12),
+                    choices: None,
+                },
+                Field {
+                    name: "ghost",
+                    kind: FieldType::Bool,
+                    min: None,
+                    max: None,
+                    choices: None,
+                },
             ],
             required: &["room"],
             allow_extra: false,
@@ -424,9 +574,27 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "room", kind: FieldType::String, min: Some(4), max: Some(12), choices: None },
-                Field { name: "action", kind: FieldType::String, min: None, max: None, choices: Some(&["pause", "resume", "kick", "host", "close", "restart"]) },
-                Field { name: "target", kind: FieldType::String, min: None, max: Some(120), choices: None },
+                Field {
+                    name: "room",
+                    kind: FieldType::String,
+                    min: Some(4),
+                    max: Some(12),
+                    choices: None,
+                },
+                Field {
+                    name: "action",
+                    kind: FieldType::String,
+                    min: None,
+                    max: None,
+                    choices: Some(&["pause", "resume", "kick", "host", "close", "restart"]),
+                },
+                Field {
+                    name: "target",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(120),
+                    choices: None,
+                },
             ],
             required: &["room", "action"],
             allow_extra: false,
@@ -441,10 +609,34 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "room", kind: FieldType::String, min: Some(4), max: Some(12), choices: None },
-                Field { name: "question", kind: FieldType::String, min: Some(3), max: Some(200), choices: None },
-                Field { name: "options", kind: FieldType::StringArray, min: Some(2), max: Some(6), choices: None },
-                Field { name: "correct_index", kind: FieldType::Integer, min: Some(0), max: Some(5), choices: None },
+                Field {
+                    name: "room",
+                    kind: FieldType::String,
+                    min: Some(4),
+                    max: Some(12),
+                    choices: None,
+                },
+                Field {
+                    name: "question",
+                    kind: FieldType::String,
+                    min: Some(3),
+                    max: Some(200),
+                    choices: None,
+                },
+                Field {
+                    name: "options",
+                    kind: FieldType::StringArray,
+                    min: Some(2),
+                    max: Some(6),
+                    choices: None,
+                },
+                Field {
+                    name: "correct_index",
+                    kind: FieldType::Integer,
+                    min: Some(0),
+                    max: Some(5),
+                    choices: None,
+                },
             ],
             required: &["room", "question", "options", "correct_index"],
             allow_extra: false,
@@ -459,10 +651,34 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "room", kind: FieldType::String, min: Some(4), max: Some(12), choices: None },
-                Field { name: "player", kind: FieldType::String, min: Some(1), max: Some(120), choices: None },
-                Field { name: "field", kind: FieldType::String, min: None, max: None, choices: Some(&["score", "lives", "streak", "timer"]) },
-                Field { name: "value", kind: FieldType::Integer, min: Some(-1_000_000), max: Some(1_000_000), choices: None },
+                Field {
+                    name: "room",
+                    kind: FieldType::String,
+                    min: Some(4),
+                    max: Some(12),
+                    choices: None,
+                },
+                Field {
+                    name: "player",
+                    kind: FieldType::String,
+                    min: Some(1),
+                    max: Some(120),
+                    choices: None,
+                },
+                Field {
+                    name: "field",
+                    kind: FieldType::String,
+                    min: None,
+                    max: None,
+                    choices: Some(&["score", "lives", "streak", "timer"]),
+                },
+                Field {
+                    name: "value",
+                    kind: FieldType::Integer,
+                    min: Some(-1_000_000),
+                    max: Some(1_000_000),
+                    choices: None,
+                },
             ],
             required: &["room", "player", "field", "value"],
             allow_extra: false,
@@ -477,13 +693,52 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "room", kind: FieldType::String, min: Some(4), max: Some(12), choices: None },
-                Field { name: "power", kind: FieldType::String, min: None, max: None, choices: Some(&[
-                    "peek", "freeze", "steal", "double", "hijack", "rewrite", "mute", "jinx",
-                    "leech", "blind", "swap", "hint", "chaos", "shield", "rewind", "magnet",
-                    "portal", "overclock", "phantom", "curse", "crown", "reroll", "decoy", "nova",
-                ]) },
-                Field { name: "target", kind: FieldType::String, min: None, max: Some(120), choices: None },
+                Field {
+                    name: "room",
+                    kind: FieldType::String,
+                    min: Some(4),
+                    max: Some(12),
+                    choices: None,
+                },
+                Field {
+                    name: "power",
+                    kind: FieldType::String,
+                    min: None,
+                    max: None,
+                    choices: Some(&[
+                        "peek",
+                        "freeze",
+                        "steal",
+                        "double",
+                        "hijack",
+                        "rewrite",
+                        "mute",
+                        "jinx",
+                        "leech",
+                        "blind",
+                        "swap",
+                        "hint",
+                        "chaos",
+                        "shield",
+                        "rewind",
+                        "magnet",
+                        "portal",
+                        "overclock",
+                        "phantom",
+                        "curse",
+                        "crown",
+                        "reroll",
+                        "decoy",
+                        "nova",
+                    ]),
+                },
+                Field {
+                    name: "target",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(120),
+                    choices: None,
+                },
             ],
             required: &["room", "power"],
             allow_extra: false,
@@ -499,10 +754,34 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "user_id", kind: FieldType::Integer, min: Some(1), max: None, choices: None },
-                Field { name: "action", kind: FieldType::String, min: None, max: None, choices: Some(&["warn", "mute", "ban", "unban"]) },
-                Field { name: "reason", kind: FieldType::String, min: None, max: Some(200), choices: None },
-                Field { name: "minutes", kind: FieldType::Integer, min: Some(1), max: Some(525_600), choices: None },
+                Field {
+                    name: "user_id",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: None,
+                    choices: None,
+                },
+                Field {
+                    name: "action",
+                    kind: FieldType::String,
+                    min: None,
+                    max: None,
+                    choices: Some(&["warn", "mute", "ban", "unban"]),
+                },
+                Field {
+                    name: "reason",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(200),
+                    choices: None,
+                },
+                Field {
+                    name: "minutes",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: Some(525_600),
+                    choices: None,
+                },
             ],
             required: &["user_id", "action"],
             allow_extra: false,
@@ -517,9 +796,27 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "user_id", kind: FieldType::Integer, min: Some(1), max: None, choices: None },
-                Field { name: "role", kind: FieldType::String, min: None, max: None, choices: Some(&["player", "cheater", "admin", "owner"]) },
-                Field { name: "reason", kind: FieldType::String, min: None, max: Some(200), choices: None },
+                Field {
+                    name: "user_id",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: None,
+                    choices: None,
+                },
+                Field {
+                    name: "role",
+                    kind: FieldType::String,
+                    min: None,
+                    max: None,
+                    choices: Some(&["player", "cheater", "admin", "owner"]),
+                },
+                Field {
+                    name: "reason",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(200),
+                    choices: None,
+                },
             ],
             required: &["user_id", "role"],
             allow_extra: false,
@@ -534,8 +831,20 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "user_id", kind: FieldType::Integer, min: Some(1), max: None, choices: None },
-                Field { name: "session_id", kind: FieldType::String, min: None, max: Some(128), choices: None },
+                Field {
+                    name: "user_id",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: None,
+                    choices: None,
+                },
+                Field {
+                    name: "session_id",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(128),
+                    choices: None,
+                },
             ],
             required: &["user_id"],
             allow_extra: false,
@@ -551,8 +860,20 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "limit", kind: FieldType::Integer, min: Some(1), max: Some(500), choices: None },
-                Field { name: "level", kind: FieldType::String, min: None, max: None, choices: Some(&["error", "warn", "info"]) },
+                Field {
+                    name: "limit",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: Some(500),
+                    choices: None,
+                },
+                Field {
+                    name: "level",
+                    kind: FieldType::String,
+                    min: None,
+                    max: None,
+                    choices: Some(&["error", "warn", "info"]),
+                },
             ],
             required: &[],
             allow_extra: false,
@@ -565,7 +886,11 @@ pub const TOOLS: &[ToolSpec] = &[
         risk: Risk::ReadOnly,
         timeout_secs: 10,
         touches_sandbox: false,
-        schema: ArgSchema { fields: &[], required: &[], allow_extra: false },
+        schema: ArgSchema {
+            fields: &[],
+            required: &[],
+            allow_extra: false,
+        },
     },
     ToolSpec {
         name: "manage_config",
@@ -576,8 +901,20 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "key", kind: FieldType::String, min: Some(1), max: Some(60), choices: None },
-                Field { name: "value", kind: FieldType::String, min: None, max: Some(200), choices: None },
+                Field {
+                    name: "key",
+                    kind: FieldType::String,
+                    min: Some(1),
+                    max: Some(60),
+                    choices: None,
+                },
+                Field {
+                    name: "value",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(200),
+                    choices: None,
+                },
             ],
             required: &["key", "value"],
             allow_extra: false,
@@ -592,9 +929,27 @@ pub const TOOLS: &[ToolSpec] = &[
         touches_sandbox: false,
         schema: ArgSchema {
             fields: &[
-                Field { name: "limit", kind: FieldType::Integer, min: Some(1), max: Some(500), choices: None },
-                Field { name: "actor", kind: FieldType::String, min: None, max: Some(80), choices: None },
-                Field { name: "action", kind: FieldType::String, min: None, max: Some(80), choices: None },
+                Field {
+                    name: "limit",
+                    kind: FieldType::Integer,
+                    min: Some(1),
+                    max: Some(500),
+                    choices: None,
+                },
+                Field {
+                    name: "actor",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(80),
+                    choices: None,
+                },
+                Field {
+                    name: "action",
+                    kind: FieldType::String,
+                    min: None,
+                    max: Some(80),
+                    choices: None,
+                },
             ],
             required: &[],
             allow_extra: false,
@@ -642,7 +997,9 @@ impl ToolError {
             ToolError::Forbidden { .. } => "Недостаточно прав для инструмента".to_string(),
             ToolError::InvalidArguments(detail) => format!("Некорректные аргументы: {detail}"),
             ToolError::ApprovalRequired => "Требуется подтверждение владельца".to_string(),
-            ToolError::ApprovalMismatch => "Подтверждение относится к другим аргументам".to_string(),
+            ToolError::ApprovalMismatch => {
+                "Подтверждение относится к другим аргументам".to_string()
+            }
             ToolError::Execution(detail) => format!("Ошибка выполнения: {detail}"),
         }
     }
@@ -687,7 +1044,9 @@ impl ToolRegistry {
     /// faithful mirror of what `tools/list` advertises.
     pub fn validate(&self, spec: &ToolSpec, arguments: &Value) -> Result<(), ToolError> {
         let Some(object) = arguments.as_object() else {
-            return Err(ToolError::InvalidArguments("аргументы должны быть объектом".into()));
+            return Err(ToolError::InvalidArguments(
+                "аргументы должны быть объектом".into(),
+            ));
         };
         let schema = spec.schema;
 
@@ -790,7 +1149,12 @@ pub fn is_safe_relative_path(path: &str) -> bool {
 
 /// Validate one field against its declaration.
 fn check_field(field: &Field, value: &Value) -> Result<(), ToolError> {
-    let bad = |what: &str| Err(ToolError::InvalidArguments(format!("поле {}: {what}", field.name)));
+    let bad = |what: &str| {
+        Err(ToolError::InvalidArguments(format!(
+            "поле {}: {what}",
+            field.name
+        )))
+    };
     match field.kind {
         FieldType::String => {
             let Some(text) = value.as_str() else {
@@ -987,12 +1351,7 @@ impl ApprovalStore {
     }
 
     /// Owner decision.
-    pub fn decide(
-        &mut self,
-        id: &str,
-        approve: bool,
-        now: i64,
-    ) -> Result<&Approval, ToolError> {
+    pub fn decide(&mut self, id: &str, approve: bool, now: i64) -> Result<&Approval, ToolError> {
         let approval = self
             .approvals
             .get_mut(id)
@@ -1023,13 +1382,13 @@ impl ApprovalStore {
             return Err(ToolError::ApprovalRequired);
         }
         if !approval.authorises(digest, now) {
-            return Err(if approval.status == ApprovalStatus::Approved
-                && approval.digest != digest
-            {
-                ToolError::ApprovalMismatch
-            } else {
-                ToolError::ApprovalRequired
-            });
+            return Err(
+                if approval.status == ApprovalStatus::Approved && approval.digest != digest {
+                    ToolError::ApprovalMismatch
+                } else {
+                    ToolError::ApprovalRequired
+                },
+            );
         }
         approval.consumed = true;
         approval.status = ApprovalStatus::Executed;
@@ -1138,7 +1497,11 @@ pub struct Plan {
 
 impl Plan {
     /// Build a plan from already-classified steps.
-    pub fn new(session_id: impl Into<String>, goal: impl Into<String>, steps: Vec<PlanStep>) -> Self {
+    pub fn new(
+        session_id: impl Into<String>,
+        goal: impl Into<String>,
+        steps: Vec<PlanStep>,
+    ) -> Self {
         let needs_approval = steps.iter().any(|step| step.risk == Risk::Mutating);
         Self {
             session_id: session_id.into(),
@@ -1182,9 +1545,9 @@ impl Operator {
                 // A mutating call never executes here. It becomes an approval
                 // card; deciding it is a *separate* capability (see
                 // [`Operator::decide`]) held by the Owner alone.
-                let approval = self
-                    .approvals
-                    .request(&call, principal.user_id.unwrap_or_default(), now, 900);
+                let approval =
+                    self.approvals
+                        .request(&call, principal.user_id.unwrap_or_default(), now, 900);
                 Ok(Decision::AwaitApproval(Box::new(approval)))
             }
         }
@@ -1249,7 +1612,11 @@ mod tests {
     fn registry_names_are_unique_and_validated() {
         let registry = ToolRegistry::new();
         for spec in registry.all() {
-            assert!(registry.lookup(spec.name).is_some(), "{} missing", spec.name);
+            assert!(
+                registry.lookup(spec.name).is_some(),
+                "{} missing",
+                spec.name
+            );
             // Every tool must advertise a schema the operator UI can render,
             // and every required key must be a declared field.
             for key in spec.schema.required {
@@ -1275,7 +1642,10 @@ mod tests {
         // Minimum valid arguments for the tools under test: the point of the
         // test is the approval gate, so the arguments must pass validation.
         let examples = [
-            ("edit_file", r#"{"path": "README.md", "old_text": "a", "new_text": "b"}"#),
+            (
+                "edit_file",
+                r#"{"path": "README.md", "old_text": "a", "new_text": "b"}"#,
+            ),
             ("create_file", r#"{"path": "docs/x.md", "content": "hi"}"#),
             ("delete_file", r#"{"path": "docs/x.md"}"#),
             ("apply_patch", r#"{"patch_id": "patch_1"}"#),
@@ -1284,8 +1654,14 @@ mod tests {
             ("deploy_preview", r#"{"label": "preview"}"#),
             ("join_room", r#"{"room": "ABC123", "ghost": true}"#),
             ("modify_room", r#"{"room": "ABC123", "action": "pause"}"#),
-            ("modify_question", r#"{"room": "ABC123", "question": "Столица Франции?", "options": ["Париж", "Лион"], "correct_index": 0}"#),
-            ("modify_game_state", r#"{"room": "ABC123", "player": "Аня", "field": "score", "value": 10}"#),
+            (
+                "modify_question",
+                r#"{"room": "ABC123", "question": "Столица Франции?", "options": ["Париж", "Лион"], "correct_index": 0}"#,
+            ),
+            (
+                "modify_game_state",
+                r#"{"room": "ABC123", "player": "Аня", "field": "score", "value": 10}"#,
+            ),
             ("apply_power", r#"{"room": "ABC123", "power": "peek"}"#),
             ("manage_user", r#"{"user_id": 5, "action": "warn"}"#),
             ("manage_role", r#"{"user_id": 5, "role": "cheater"}"#),
@@ -1388,7 +1764,9 @@ mod tests {
         else {
             panic!("create_file must be mutating");
         };
-        operator.decide(&owner(), &approval.id, false, 1).expect("reject");
+        operator
+            .decide(&owner(), &approval.id, false, 1)
+            .expect("reject");
         assert_eq!(
             operator.execute_approved(&owner(), &approval.id, "create_file", &args, 2),
             Err(ToolError::ApprovalRequired)
@@ -1405,7 +1783,9 @@ mod tests {
         else {
             panic!("manage_role must be mutating");
         };
-        operator.decide(&owner(), &approval.id, true, 10).expect("approve");
+        operator
+            .decide(&owner(), &approval.id, true, 10)
+            .expect("approve");
         assert_eq!(
             operator.execute_approved(&owner(), &approval.id, "manage_role", &args, 10_000),
             Err(ToolError::ApprovalRequired)
@@ -1486,7 +1866,9 @@ mod tests {
         let registry = ToolRegistry::new();
         let owner_tools = registry.visible_to(&owner()).len();
         let admin_tools = registry.visible_to(&admin()).len();
-        let player_tools = registry.visible_to(&Principal::account(9, Tier::Player)).len();
+        let player_tools = registry
+            .visible_to(&Principal::account(9, Tier::Player))
+            .len();
         assert!(owner_tools > admin_tools);
         assert!(admin_tools > player_tools);
         assert_eq!(player_tools, 0, "a player holds no operator tool at all");
@@ -1544,8 +1926,9 @@ mod tests {
     fn pending_list_shrinks_after_a_decision() {
         let mut operator = Operator::new();
         let args = json(r#"{"path": "docs/new.md", "content": "hi"}"#);
-        let Decision::AwaitApproval(approval) =
-            operator.classify(&owner(), "create_file", &args, 0).unwrap()
+        let Decision::AwaitApproval(approval) = operator
+            .classify(&owner(), "create_file", &args, 0)
+            .unwrap()
         else {
             panic!("mutating");
         };

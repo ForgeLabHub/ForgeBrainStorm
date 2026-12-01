@@ -60,7 +60,13 @@ pub struct Room {
 
 impl Room {
     /// A fresh room in the lobby, owned by `host_user_id`.
-    pub fn new(code: &str, host_user_id: i64, settings: SessionSettings, seed: u64, now: i64) -> Self {
+    pub fn new(
+        code: &str,
+        host_user_id: i64,
+        settings: SessionSettings,
+        seed: u64,
+        now: i64,
+    ) -> Self {
         Self {
             code: code.to_string(),
             session: Session::new(code, host_user_id, settings, seed),
@@ -189,7 +195,12 @@ impl Room {
 
     /// The public lobby entry: no ghosts, no staff, no hidden numbers.
     pub fn to_public_value(&self) -> Value {
-        let seated = self.session.players.iter().filter(|player| !player.spectator && !player.ghost).count();
+        let seated = self
+            .session
+            .players
+            .iter()
+            .filter(|player| !player.spectator && !player.ghost)
+            .count();
         obj! {
             "code" => self.code.clone(),
             "phase" => self.session.phase.as_str(),
@@ -209,7 +220,12 @@ impl Room {
     /// Reset every meter at the start of a game.
     pub fn reset_meters(&mut self) {
         for (sid, meter) in &mut self.session.meters {
-            if self.session.players.iter().any(|player| &player.sid == sid && player.spectator) {
+            if self
+                .session
+                .players
+                .iter()
+                .any(|player| &player.sid == sid && player.spectator)
+            {
                 continue;
             }
             meter.reset();
@@ -233,23 +249,77 @@ impl Room {
 pub fn starter_bank(topic: &str) -> Vec<Question> {
     const EARTH: [(&str, [&str; 4], usize); 6] = [
         ("Столица Франции?", ["Лион", "Париж", "Марсель", "Ницца"], 1),
-        ("Самая длинная река мира?", ["Амазонка", "Нил", "Янцзы", "Миссисипи"], 1),
-        ("Сколько планет в Солнечной системе?", ["7", "8", "9", "10"], 1),
-        ("Кто написал «Войну и мир»?", ["Достоевский", "Толстой", "Тургенев", "Чехов"], 1),
+        (
+            "Самая длинная река мира?",
+            ["Амазонка", "Нил", "Янцзы", "Миссисипи"],
+            1,
+        ),
+        (
+            "Сколько планет в Солнечной системе?",
+            ["7", "8", "9", "10"],
+            1,
+        ),
+        (
+            "Кто написал «Войну и мир»?",
+            ["Достоевский", "Толстой", "Тургенев", "Чехов"],
+            1,
+        ),
         ("Химический символ золота?", ["Ag", "Au", "Fe", "Cu"], 1),
-        ("Год первого полёта человека в космос?", ["1957", "1961", "1969", "1975"], 1),
+        (
+            "Год первого полёта человека в космос?",
+            ["1957", "1961", "1969", "1975"],
+            1,
+        ),
     ];
     const SPACE: [(&str, [&str; 4], usize); 4] = [
-        ("Ближайшая к Солнцу планета?", ["Венера", "Меркурий", "Марс", "Земля"], 1),
-        ("Что такое световой год?", ["Время", "Расстояние", "Яркость", "Масса"], 1),
+        (
+            "Ближайшая к Солнцу планета?",
+            ["Венера", "Меркурий", "Марс", "Земля"],
+            1,
+        ),
+        (
+            "Что такое световой год?",
+            ["Время", "Расстояние", "Яркость", "Масса"],
+            1,
+        ),
         ("Сколько лун у Марса?", ["0", "1", "2", "4"], 2),
-        ("Кто первым вышел в открытый космос?", ["Гагарин", "Леонов", "Армстронг", "Терешкова"], 1),
+        (
+            "Кто первым вышел в открытый космос?",
+            ["Гагарин", "Леонов", "Армстронг", "Терешкова"],
+            1,
+        ),
     ];
     const CODE: [(&str, [&str; 4], usize); 4] = [
-        ("Что делает `cargo test`?", ["Собирает релиз", "Запускает тесты", "Публикует крейт", "Форматирует код"], 1),
-        ("Тип результата операции, которая может не удаться?", ["Option", "Result", "Vec", "Box"], 1),
-        ("Что такое ownership?", ["Сборщик мусора", "Модель владения памятью", "Макрос", "Трейт"], 1),
-        ("Какой файл описывает пакет?", ["Cargo.toml", "package.json", "Makefile", "go.mod"], 0),
+        (
+            "Что делает `cargo test`?",
+            [
+                "Собирает релиз",
+                "Запускает тесты",
+                "Публикует крейт",
+                "Форматирует код",
+            ],
+            1,
+        ),
+        (
+            "Тип результата операции, которая может не удаться?",
+            ["Option", "Result", "Vec", "Box"],
+            1,
+        ),
+        (
+            "Что такое ownership?",
+            [
+                "Сборщик мусора",
+                "Модель владения памятью",
+                "Макрос",
+                "Трейт",
+            ],
+            1,
+        ),
+        (
+            "Какой файл описывает пакет?",
+            ["Cargo.toml", "package.json", "Makefile", "go.mod"],
+            0,
+        ),
     ];
     let mut questions = Vec::new();
     let pool: Vec<(&str, [&str; 4], usize)> = match topic.to_lowercase().as_str() {
@@ -280,13 +350,7 @@ mod tests {
     use forgebrain_game::Phase;
 
     fn room() -> Room {
-        Room::new(
-            "ABC123",
-            1,
-            SessionSettings::for_mode(Mode::Classic),
-            7,
-            0,
-        )
+        Room::new("ABC123", 1, SessionSettings::for_mode(Mode::Classic), 7, 0)
     }
 
     #[test]
@@ -323,7 +387,10 @@ mod tests {
         room.attach("s2", Some(11), "bob", false).expect("join");
         room.broadcast(&obj! { "type" => "players" });
         room.broadcast_except("s2", &obj! { "type" => "private" });
-        assert_eq!(room.drain("s1"), vec![r#"{"type":"players"}"#, r#"{"type":"private"}"#]);
+        assert_eq!(
+            room.drain("s1"),
+            vec![r#"{"type":"players"}"#, r#"{"type":"private"}"#]
+        );
         assert_eq!(room.drain("s2"), vec![r#"{"type":"players"}"#]);
         assert!(room.drain("s1").is_empty(), "drained once");
     }

@@ -25,10 +25,12 @@ pub fn overview(app: &App) -> Response {
                 .iter()
                 .rev()
                 .take(10)
-                .map(|event| obj! {
-                    "at" => event.get("at").clone(),
-                    "name" => event.get("name").clone(),
-                    "kind" => event.get("kind").clone(),
+                .map(|event| {
+                    obj! {
+                        "at" => event.get("at").clone(),
+                        "name" => event.get("name").clone(),
+                        "kind" => event.get("kind").clone(),
+                    }
                 })
                 .collect(),
         ),
@@ -44,9 +46,7 @@ pub fn users(app: &App, request: &Request) -> Result<Response, ApiError> {
         .store
         .users
         .iter()
-        .filter(|user| {
-            page.query.is_empty() || user.username.to_lowercase().contains(&page.query)
-        })
+        .filter(|user| page.query.is_empty() || user.username.to_lowercase().contains(&page.query))
         .filter(|user| match status.as_str() {
             "banned" => user.banned,
             "muted" => !user.muted_until.is_empty(),
@@ -75,7 +75,9 @@ pub fn moderate_user(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let user_id = number(&body, "user_id")?;
     let action = text(&body, "action")?;
     let reason = opt_text(&body, "reason").unwrap_or_default();
@@ -86,7 +88,12 @@ pub fn moderate_user(
     // on the server, and does not reveal which tier the target holds: the
     // answer is the same whatever the reason.
     if target.tier.at_least(auth.tier) {
-        app.audit_denied(auth, "admin.user.moderate", &user_id.to_string(), Capability::UsersModerate);
+        app.audit_denied(
+            auth,
+            "admin.user.moderate",
+            &user_id.to_string(),
+            Capability::UsersModerate,
+        );
         return Err(ApiError::forbidden("недостаточно прав для этого аккаунта"));
     }
     let before = target.to_admin_value();
@@ -140,7 +147,11 @@ pub fn moderate_user(
             }
             fields.push("room");
         }
-        other => return Err(ApiError::bad_request(format!("неизвестное действие: {other}"))),
+        other => {
+            return Err(ApiError::bad_request(format!(
+                "неизвестное действие: {other}"
+            )))
+        }
     }
     let after = app
         .store
@@ -170,13 +181,20 @@ pub fn reset_user(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let user_id = number(&body, "user_id")?;
     let Some(target) = app.store.user(user_id) else {
         return Err(ApiError::not_found("пользователь не найден"));
     };
     if target.tier.at_least(auth.tier) {
-        app.audit_denied(auth, "admin.user.reset", &user_id.to_string(), Capability::UsersReset);
+        app.audit_denied(
+            auth,
+            "admin.user.reset",
+            &user_id.to_string(),
+            Capability::UsersReset,
+        );
         return Err(ApiError::forbidden("недостаточно прав для этого аккаунта"));
     }
     let revoked = app.store.revoke_sessions(user_id, None);
@@ -188,7 +206,9 @@ pub fn reset_user(
         obj! { "sessions_revoked" => revoked },
     );
     let _ = app.store.save();
-    Ok(Response::json(&obj! { "ok" => true, "sessions_revoked" => revoked }))
+    Ok(Response::json(
+        &obj! { "ok" => true, "sessions_revoked" => revoked },
+    ))
 }
 
 /// `DELETE /api/admin/users/:id` — Owner only, and never the last Owner.
@@ -237,7 +257,11 @@ pub fn rooms(app: &App, request: &Request) -> Response {
 
 /// `GET /api/admin/rooms/:code`
 pub fn room_detail(app: &App, request: &Request) -> Result<Response, ApiError> {
-    let code = request.params.get("code").map(|code| code.to_uppercase()).unwrap_or_default();
+    let code = request
+        .params
+        .get("code")
+        .map(|code| code.to_uppercase())
+        .unwrap_or_default();
     let Some(room) = app.rooms.get(&code) else {
         return Err(ApiError::not_found("комната не найдена"));
     };
@@ -252,7 +276,10 @@ pub fn room_detail(app: &App, request: &Request) -> Result<Response, ApiError> {
                 .map(|player| {
                     let mut value = player.to_value(room.session.now);
                     // Staff see the account behind a seat; players never do.
-                    value.set("user_id", player.user_id.map(Value::from).unwrap_or(Value::Null));
+                    value.set(
+                        "user_id",
+                        player.user_id.map(Value::from).unwrap_or(Value::Null),
+                    );
                     value
                 })
                 .collect(),
@@ -260,9 +287,17 @@ pub fn room_detail(app: &App, request: &Request) -> Result<Response, ApiError> {
     );
     payload.set(
         "chronicle",
-        Value::Array(room.session.chronicle.iter().rev().take(50).map(|entry| {
-            obj! { "at" => entry.at, "what" => entry.what.clone() }
-        }).collect()),
+        Value::Array(
+            room.session
+                .chronicle
+                .iter()
+                .rev()
+                .take(50)
+                .map(|entry| {
+                    obj! { "at" => entry.at, "what" => entry.what.clone() }
+                })
+                .collect(),
+        ),
     );
     Ok(Response::json(&payload))
 }
@@ -304,7 +339,9 @@ pub fn revoke_session(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let user_id = number(&body, "user_id")?;
     if let Some(user) = app.store.user(user_id) {
         if user.tier.at_least(auth.tier) {
@@ -312,9 +349,8 @@ pub fn revoke_session(
         }
     }
     // Keep the caller's own session when they revoke themselves.
-    let keep = (user_id == auth.user_id).then(|| {
-        crate::crypto::hex(&crate::crypto::sha256(auth.token.as_bytes()))
-    });
+    let keep = (user_id == auth.user_id)
+        .then(|| crate::crypto::hex(&crate::crypto::sha256(auth.token.as_bytes())));
     let revoked = app.store.revoke_sessions(user_id, keep.as_deref());
     app.audit_ok(
         auth,
@@ -366,13 +402,21 @@ pub fn switch_ai(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let provider = text(&body, "provider")?;
     if !["local-heuristic", "disabled"].contains(&provider.as_str()) {
         return Err(ApiError::bad_request("неизвестный провайдер"));
     }
     app.set_config("ai_provider", Value::from(provider.clone()));
-    app.audit_ok(auth, "admin.ai.switch", "config", "ai_provider", obj! { "provider" => provider });
+    app.audit_ok(
+        auth,
+        "admin.ai.switch",
+        "config",
+        "ai_provider",
+        obj! { "provider" => provider },
+    );
     let _ = app.store.save();
     Ok(Response::json(&obj! { "ok" => true }))
 }
@@ -381,7 +425,9 @@ pub fn switch_ai(
 pub fn audit(app: &App, request: &Request) -> Response {
     let page = Page::from(request);
     let action = request.query_param("action");
-    let actor = request.query_param("actor").and_then(|value| value.parse::<i64>().ok());
+    let actor = request
+        .query_param("actor")
+        .and_then(|value| value.parse::<i64>().ok());
     let rows: Vec<Value> = app
         .store
         .audit_page(action.as_deref(), actor, 5_000)

@@ -47,7 +47,12 @@ fn player_in_room() -> Ui {
     }];
     ui.question = Some(crate::LiveQuestion {
         text: "Столица Франции?".into(),
-        options: vec!["Париж".into(), "Лион".into(), "Ницца".into(), "Марсель".into()],
+        options: vec![
+            "Париж".into(),
+            "Лион".into(),
+            "Ницца".into(),
+            "Марсель".into(),
+        ],
         index: 0,
         total: 10,
         limit: 20,
@@ -121,7 +126,10 @@ fn an_admin_sees_admin_but_not_the_owner_console() {
     ui.tier = Tier::Admin;
     let html = ui.render_sidebar().to_html();
     assert!(html.contains("Управление"));
-    assert!(!html.contains("/owner/overview"), "admin must not see Owner");
+    assert!(
+        !html.contains("/owner/overview"),
+        "admin must not see Owner"
+    );
 }
 
 #[test]
@@ -209,11 +217,19 @@ fn submitting_the_login_form_issues_exactly_one_request() {
     let effects = ui.update(Msg::Submit("login".into()));
     assert_eq!(effects.len(), 2, "request + click");
     match &effects[0] {
-        Effect::Http { method, path, body, tag } => {
+        Effect::Http {
+            method,
+            path,
+            body,
+            tag,
+        } => {
             assert_eq!(*method, "POST");
             assert_eq!(*path, "/api/auth/login");
             assert_eq!(*tag, "auth");
-            assert_eq!(body.as_ref().map(|body| body.get("username").as_str()), Some(Some("ann")));
+            assert_eq!(
+                body.as_ref().map(|body| body.get("username").as_str()),
+                Some(Some("ann"))
+            );
         }
         other => panic!("expected an HTTP effect, got {other:?}"),
     }
@@ -228,7 +244,9 @@ fn a_successful_login_navigates_and_a_failed_one_reports() {
         status: 200,
         body: obj! { "username" => "ann", "user_id" => 7i64, "tier" => "player" },
     });
-    assert!(effects.iter().any(|effect| matches!(effect, Effect::Navigate(path) if path == "/lobby")));
+    assert!(effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Navigate(path) if path == "/lobby")));
     assert_eq!(ui.username, "ann");
     assert_eq!(ui.user_id, Some(7));
 
@@ -276,7 +294,10 @@ fn the_game_screen_renders_the_question_and_reachable_answers() {
 fn answering_sends_one_frame_and_locks_the_board_after_confirmation() {
     let mut ui = player_in_room();
     let effects = ui.update(Msg::Action("answer:2".into()));
-    assert_eq!(effects[0], Effect::Ws(ClientMessage::SubmitAnswer { slot: 2 }));
+    assert_eq!(
+        effects[0],
+        Effect::Ws(ClientMessage::SubmitAnswer { slot: 2 })
+    );
 
     ui.update(Msg::Server(obj! {
         "type" => "player_answered",
@@ -312,9 +333,13 @@ fn a_revealed_answer_is_marked_for_the_caster() {
 #[test]
 fn the_round_and_game_end_update_the_phase() {
     let mut ui = player_in_room();
-    ui.update(Msg::Server(obj! { "type" => "round_reveal", "data" => obj! { "correct_index" => 1 } }));
+    ui.update(Msg::Server(
+        obj! { "type" => "round_reveal", "data" => obj! { "correct_index" => 1 } },
+    ));
     assert_eq!(ui.phase, "reveal");
-    let effects = ui.update(Msg::Server(obj! { "type" => "game_over", "data" => obj! { "standings" => Value::Array(Vec::new()) } }));
+    let effects = ui.update(Msg::Server(
+        obj! { "type" => "game_over", "data" => obj! { "standings" => Value::Array(Vec::new()) } },
+    ));
     assert_eq!(ui.phase, "finished");
     assert!(effects.contains(&Effect::Sound(Sound::Win)));
 }
@@ -354,7 +379,9 @@ fn joining_a_room_navigates_and_stores_the_socket_id() {
     assert_eq!(ui.sid, "s-1");
     assert!(ui.is_host);
     assert_eq!(ui.topic, "Космос");
-    assert!(effects.iter().any(|effect| matches!(effect, Effect::Navigate(path) if path == "/room/ABC123")));
+    assert!(effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Navigate(path) if path == "/room/ABC123")));
 }
 
 // ── The power palette ──────────────────────────────────────
@@ -391,7 +418,10 @@ fn opening_the_palette_renders_all_twenty_four_powers_with_icons() {
     let html = ui.view().to_html();
     assert_eq!(html.matches("data-power=\"").count(), 24);
     for power in Power::ALL {
-        assert!(html.contains(&format!("data-power=\"{}\"", power.as_str())), "{power:?}");
+        assert!(
+            html.contains(&format!("data-power=\"{}\"", power.as_str())),
+            "{power:?}"
+        );
     }
     // Every card has an inline icon and the palette is a dialog.
     assert!(html.contains("role=\"dialog\""));
@@ -401,7 +431,9 @@ fn opening_the_palette_renders_all_twenty_four_powers_with_icons() {
 #[test]
 fn the_palette_filters_by_category_and_search() {
     let by_attack = filter_palette("", Some(Category::Attack), &[]);
-    assert!(by_attack.iter().all(|entry| entry.category == Category::Attack));
+    assert!(by_attack
+        .iter()
+        .all(|entry| entry.category == Category::Attack));
     assert!(!by_attack.is_empty());
 
     let by_search = filter_palette("корон", None, &[]);
@@ -540,7 +572,9 @@ fn volume_is_clamped_and_persisted() {
     let mut ui = Ui::new();
     let effects = ui.update(Msg::SetVolume(120));
     assert_eq!(ui.volume, 100);
-    assert!(effects.iter().any(|effect| matches!(effect, Effect::Store { key, .. } if key == "fb.volume")));
+    assert!(effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Store { key, .. } if key == "fb.volume")));
 }
 
 #[test]
@@ -578,7 +612,10 @@ fn the_admin_users_table_is_horizontally_scrollable_and_labelled() {
     ui.players = player_in_room().players;
     let html = ui.view().to_html();
     assert!(html.contains("table-wrap"), "wrapped for small screens");
-    assert!(html.contains("data-label=\"Аккаунт\""), "stacked cells are labelled");
+    assert!(
+        html.contains("data-label=\"Аккаунт\""),
+        "stacked cells are labelled"
+    );
 }
 
 #[test]
@@ -624,7 +661,10 @@ fn an_approval_card_binds_the_exact_arguments() {
     match &effects[0] {
         Effect::Http { path, body, .. } => {
             assert_eq!(*path, "/api/owner/ai/approve");
-            assert_eq!(body.as_ref().map(|body| body.get("approve").as_bool()), Some(Some(true)));
+            assert_eq!(
+                body.as_ref().map(|body| body.get("approve").as_bool()),
+                Some(Some(true))
+            );
             assert_eq!(
                 body.as_ref().map(|body| body.get("approval_id").as_str()),
                 Some(Some("apr_1"))
@@ -699,16 +739,19 @@ fn the_code_editor_loads_a_file_and_prepares_a_patch() {
     assert_eq!(ui.code_buffer, "fn main() {}");
 
     let effects = ui.update(Msg::PreparePatch);
-    assert!(effects.iter().any(|effect| matches!(
-        effect,
-        Effect::Http { tag: "patch", .. }
-    )));
+    assert!(effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Http { tag: "patch", .. })));
     ui.update(Msg::HttpResult {
         tag: "patch".into(),
         status: 200,
         body: obj! { "diff" => "+ fn main() {}" },
     });
-    assert!(ui.code_diff.as_deref().unwrap_or_default().contains("fn main"));
+    assert!(ui
+        .code_diff
+        .as_deref()
+        .unwrap_or_default()
+        .contains("fn main"));
 }
 
 // ── Escaping / safety ──────────────────────────────────────
@@ -844,7 +887,10 @@ fn incoming_chat_is_appended_and_bounded() {
         }));
     }
     assert_eq!(ui.chat.len(), 100, "history is bounded");
-    assert_eq!(ui.chat.last().map(|(_, text)| text.as_str()), Some("msg 149"));
+    assert_eq!(
+        ui.chat.last().map(|(_, text)| text.as_str()),
+        Some("msg 149")
+    );
 }
 
 // ── Accessibility ──────────────────────────────────────────
@@ -855,7 +901,10 @@ fn key_regions_are_labelled_for_screen_readers() {
     ui.update(Msg::OpenPowers);
     let html = ui.view().to_html();
     assert!(html.contains("aria-label=\"Основная навигация\""));
-    assert!(html.contains("aria-live=\"polite\""), "toasts are announced");
+    assert!(
+        html.contains("aria-live=\"polite\""),
+        "toasts are announced"
+    );
     assert!(html.contains("aria-label=\"Варианты ответа\""));
     assert!(html.contains("aria-modal=\"true\""));
     assert!(html.contains("aria-pressed"), "toggles expose their state");

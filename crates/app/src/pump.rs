@@ -96,7 +96,10 @@ mod tests {
         // The round is over and the next question is live: the pump's job is to
         // advance, not to stall on question one.
         assert_eq!(room.session.current, 1, "the round must advance");
-        assert!(!room.session.chronicle.is_empty(), "the round is in the history");
+        assert!(
+            !room.session.chronicle.is_empty(),
+            "the round is in the history"
+        );
         assert!(!room.session.players.is_empty(), "the seat survives");
     }
 

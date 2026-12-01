@@ -40,10 +40,14 @@ pub fn submit_application(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let reason = text(&body, "reason")?;
     if reason.chars().count() < 20 {
-        return Err(ApiError::bad_request("опишите заявку подробнее (от 20 символов)"));
+        return Err(ApiError::bad_request(
+            "опишите заявку подробнее (от 20 символов)",
+        ));
     }
     if reason.chars().count() > 2_000 {
         return Err(ApiError::bad_request("заявка слишком длинная"));
@@ -150,7 +154,9 @@ pub fn decide_application(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let id = number(&body, "id")?;
     let decision = text(&body, "decision")?;
     let note = opt_text(&body, "note").unwrap_or_default();
@@ -209,7 +215,11 @@ pub fn decide_application(
             app.store.applications[index].decided_at = now_iso();
             app.store.applications[index].note = note.clone();
         }
-        other => return Err(ApiError::bad_request(format!("неизвестное решение: {other}"))),
+        other => {
+            return Err(ApiError::bad_request(format!(
+                "неизвестное решение: {other}"
+            )))
+        }
     }
     app.audit_ok(
         auth,
@@ -238,14 +248,21 @@ pub fn grant_role(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let role = text(&body, "role")?;
     let user_id = number(&body, "user_id")?;
     let reason = opt_text(&body, "reason").unwrap_or_default();
     if role.eq_ignore_ascii_case("owner") {
         // Even the Owner cannot mint a peer through the API: ownership is a
         // deployment-time fact, not a runtime grant.
-        app.audit_denied(auth, "owner.role.grant", &user_id.to_string(), Capability::RolesManage);
+        app.audit_denied(
+            auth,
+            "owner.role.grant",
+            &user_id.to_string(),
+            Capability::RolesManage,
+        );
         return Err(ApiError::forbidden("роль Owner нельзя выдать через API"));
     }
     let Some((role_name, tier)) = GRANTABLE
@@ -284,7 +301,9 @@ pub fn revoke_role(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let user_id = number(&body, "user_id")?;
     let reason = opt_text(&body, "reason").unwrap_or_default();
     let Some(target) = app.store.user(user_id) else {
@@ -345,13 +364,11 @@ pub fn system(app: &App) -> Value {
 
 /// `POST /api/owner/config` — change a flag. Only known keys are accepted, so
 /// the endpoint cannot be used to write arbitrary state.
-pub fn config(
-    app: &mut App,
-    request: &Request,
-    auth: Option<&Auth>,
-) -> Result<Response, ApiError> {
+pub fn config(app: &mut App, request: &Request, auth: Option<&Auth>) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let key = text(&body, "key")?;
     let value = body.get("value").clone();
     const ALLOWED_CONFIG: [&str; 6] = [
@@ -374,7 +391,9 @@ pub fn config(
         obj! { "before" => previous, "after" => value },
     );
     let _ = app.store.save();
-    Ok(Response::json(&obj! { "ok" => true, "config" => Value::Object(app.store.config.clone()) }))
+    Ok(Response::json(
+        &obj! { "ok" => true, "config" => Value::Object(app.store.config.clone()) },
+    ))
 }
 
 // ── AI operator ────────────────────────────────────────────
@@ -414,7 +433,9 @@ pub fn ai_plan(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let goal = text(&body, "goal")?;
     if goal.chars().count() > 2_000 {
         return Err(ApiError::bad_request("запрос слишком длинный"));
@@ -556,11 +577,16 @@ pub fn ai_call(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let tool = text(&body, "tool")?;
     let arguments = body.get("arguments").clone();
     let session_id = opt_text(&body, "session_id").unwrap_or_default();
-    if !app.rate.hit(&format!("ai-call:{}", auth.user_id), 120, 3600) {
+    if !app
+        .rate
+        .hit(&format!("ai-call:{}", auth.user_id), 120, 3600)
+    {
         return Err(ApiError::rate_limited("слишком много вызовов инструментов"));
     }
     let principal = auth.principal();
@@ -583,7 +609,15 @@ pub fn ai_call(
                 expires_at: approval.expires_at,
                 ai_session: session_id.clone(),
             });
-            note_call(app, &session_id, &tool, &arguments, "pending", "", &approval.id);
+            note_call(
+                app,
+                &session_id,
+                &tool,
+                &arguments,
+                "pending",
+                "",
+                &approval.id,
+            );
             app.store.audit(
                 auth.user_id,
                 &auth.username,
@@ -608,7 +642,10 @@ pub fn ai_call(
             let outcome = execute_read_only(app, &tool, &arguments);
             let (status, result) = match &outcome {
                 Ok(value) => ("executed", value.clone()),
-                Err(error) => ("failed", obj! { "error" => error.message(), "code" => error.code() }),
+                Err(error) => (
+                    "failed",
+                    obj! { "error" => error.message(), "code" => error.code() },
+                ),
             };
             note_call(
                 app,
@@ -687,7 +724,9 @@ pub fn ai_approve(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let approval_id = text(&body, "approval_id")?;
     let approve = body.get("approve").as_bool().unwrap_or(false);
     let now = now_secs();
@@ -735,9 +774,17 @@ pub fn ai_approve(
     let outcome = perform_mutation(app, &call.spec.name, &arguments, auth);
     let (status, result) = match &outcome {
         Ok(value) => ("executed", value.clone()),
-        Err(error) => ("failed", obj! { "error" => error.message(), "code" => error.code() }),
+        Err(error) => (
+            "failed",
+            obj! { "error" => error.message(), "code" => error.code() },
+        ),
     };
-    sync_call_status(app, &approval_id, status, &result.to_string().chars().take(2_000).collect::<String>());
+    sync_call_status(
+        app,
+        &approval_id,
+        status,
+        &result.to_string().chars().take(2_000).collect::<String>(),
+    );
     if let Some(row) = app
         .store
         .approvals
@@ -793,12 +840,15 @@ pub fn ai_approvals(app: &App) -> Response {
         .take(100)
         .map(|row| {
             let mut value = row.to_value();
-            value.set("live_status", Value::from(
-                app.approvals
-                    .get(&row.id)
-                    .map(|approval| approval.status.as_str())
-                    .unwrap_or("unknown"),
-            ));
+            value.set(
+                "live_status",
+                Value::from(
+                    app.approvals
+                        .get(&row.id)
+                        .map(|approval| approval.status.as_str())
+                        .unwrap_or("unknown"),
+                ),
+            );
             value
         })
         .collect();
@@ -878,7 +928,10 @@ pub fn execute_read_only(app: &mut App, tool: &str, arguments: &Value) -> Result
                     let room = app
                         .rooms
                         .get(&code)
-                        .ok_or(ToolError::InvalidArguments(format!("code: {}", "комната не найдена")))?;
+                        .ok_or(ToolError::InvalidArguments(format!(
+                            "code: {}",
+                            "комната не найдена"
+                        )))?;
                     Ok(room.to_admin_value())
                 }
                 None => Ok(obj! {
@@ -894,8 +947,18 @@ pub fn execute_read_only(app: &mut App, tool: &str, arguments: &Value) -> Result
             })
         }
         "system_status" => Ok(app.system_status()),
-        "run_tests" => Ok(run_command(app, &["cargo", "test", "--offline", "--lib", "--tests"], &["cargo"], 120)?),
-        "check_build" => Ok(run_command(app, &["cargo", "check", "--offline"], &["cargo"], 120)?),
+        "run_tests" => Ok(run_command(
+            app,
+            &["cargo", "test", "--offline", "--lib", "--tests"],
+            &["cargo"],
+            120,
+        )?),
+        "check_build" => Ok(run_command(
+            app,
+            &["cargo", "check", "--offline"],
+            &["cargo"],
+            120,
+        )?),
         "preview_changes" => Ok(obj! {
             "preview" => Value::Array(
                 app.store
@@ -935,16 +998,32 @@ pub fn perform_mutation(
             let path = string_arg(arguments, "path")?;
             let full = resolve_path(app, &path)?;
             if full.is_dir() {
-                return Err(ToolError::InvalidArguments(format!("path: {}", "нельзя удалить каталог")));
+                return Err(ToolError::InvalidArguments(format!(
+                    "path: {}",
+                    "нельзя удалить каталог"
+                )));
             }
-            checkpoint(app, auth, &format!("before delete {path}"), &[path.to_string()])?;
-            std::fs::remove_file(&full).map_err(|error| ToolError::InvalidArguments(format!("path: {}", leak_free(&error))))?;
+            checkpoint(
+                app,
+                auth,
+                &format!("before delete {path}"),
+                &[path.to_string()],
+            )?;
+            std::fs::remove_file(&full).map_err(|error| {
+                ToolError::InvalidArguments(format!("path: {}", leak_free(&error)))
+            })?;
             Ok(obj! { "deleted" => path })
         }
         "modify_room" => {
             let code = string_arg(arguments, "code")?.to_uppercase();
             let action = string_arg(arguments, "action")?;
-            let room = app.rooms.get_mut(&code).ok_or(ToolError::InvalidArguments(format!("code: {}", "комната не найдена")))?;
+            let room = app
+                .rooms
+                .get_mut(&code)
+                .ok_or(ToolError::InvalidArguments(format!(
+                    "code: {}",
+                    "комната не найдена"
+                )))?;
             match action {
                 "pause" => {
                     room.session.pause();
@@ -977,32 +1056,59 @@ pub fn perform_mutation(
                 })
                 .unwrap_or_default();
             let correct = arguments.get("correct_index").as_u64().unwrap_or(0) as usize;
-            let question = forgebrain_game::Question::new(text_value.to_string(), options, correct).ok_or(
-                ToolError::InvalidArguments(format!("options: {}", "нужно 2–6 вариантов и корректный индекс")),
-            )?;
-            let room = app.rooms.get_mut(&code).ok_or(ToolError::InvalidArguments(format!("code: {}", "комната не найдена")))?;
+            let question = forgebrain_game::Question::new(text_value.to_string(), options, correct)
+                .ok_or(ToolError::InvalidArguments(format!(
+                    "options: {}",
+                    "нужно 2–6 вариантов и корректный индекс"
+                )))?;
+            let room = app
+                .rooms
+                .get_mut(&code)
+                .ok_or(ToolError::InvalidArguments(format!(
+                    "code: {}",
+                    "комната не найдена"
+                )))?;
             room.session.rewrite(question);
             Ok(obj! { "code" => code, "rewritten" => true })
         }
         "modify_game_state" => {
             let code = string_arg(arguments, "code")?.to_uppercase();
             let sid = string_arg(arguments, "sid")?;
-            let room = app.rooms.get_mut(&code).ok_or(ToolError::InvalidArguments(format!("code: {}", "комната не найдена")))?;
+            let room = app
+                .rooms
+                .get_mut(&code)
+                .ok_or(ToolError::InvalidArguments(format!(
+                    "code: {}",
+                    "комната не найдена"
+                )))?;
             let mut changed = Vec::new();
             if let Some(score) = arguments.get("score").as_i64() {
                 if !room.session.set_score(&sid, score) {
-                    return Err(ToolError::InvalidArguments(format!("sid: {}", "игрок не найден")));
+                    return Err(ToolError::InvalidArguments(format!(
+                        "sid: {}",
+                        "игрок не найден"
+                    )));
                 }
                 changed.push("score");
             }
-            Ok(obj! { "code" => code, "fields" => Value::Array(changed.into_iter().map(Value::from).collect()) })
+            Ok(
+                obj! { "code" => code, "fields" => Value::Array(changed.into_iter().map(Value::from).collect()) },
+            )
         }
         "apply_cheat" => {
             let code = string_arg(arguments, "code")?.to_uppercase();
             let power_id = string_arg(arguments, "power")?;
-            let power = forgebrain_powers::Power::parse(&power_id).ok_or(ToolError::InvalidArguments(format!("power: {}", "неизвестная способность")))?;
+            let power = forgebrain_powers::Power::parse(&power_id).ok_or(
+                ToolError::InvalidArguments(format!("power: {}", "неизвестная способность")),
+            )?;
             let target = opt_string_arg(arguments, "target");
-            let room = app.rooms.get_mut(&code).ok_or(ToolError::InvalidArguments(format!("code: {}", "комната не найдена")))?;
+            let room = app
+                .rooms
+                .get_mut(&code)
+                .ok_or(ToolError::InvalidArguments(format!(
+                    "code: {}",
+                    "комната не найдена"
+                )))?;
             let host = room
                 .session
                 .players
@@ -1010,13 +1116,18 @@ pub fn perform_mutation(
                 .find(|player| player.user_id == Some(room.session.host_user_id))
                 .or_else(|| room.session.players.first())
                 .map(|player| player.sid.clone())
-                .ok_or(ToolError::InvalidArguments(format!("code: {}", "в комнате нет игроков")))?;
+                .ok_or(ToolError::InvalidArguments(format!(
+                    "code: {}",
+                    "в комнате нет игроков"
+                )))?;
             let now = room.session.now;
             let events = room
                 .session
                 .activate_power(&host, power, target.as_deref(), None, now)
                 .map(|(events, _)| events)
-                .map_err(|rejection| ToolError::InvalidArguments(format!("power: {}", rejection.message())))?;
+                .map_err(|rejection| {
+                    ToolError::InvalidArguments(format!("power: {}", rejection.message()))
+                })?;
             crate::transport::deliver(app, &code, &events, Some(auth.user_id));
             Ok(obj! { "code" => code, "power" => power.as_str() })
         }
@@ -1024,7 +1135,10 @@ pub fn perform_mutation(
             let user_id = arguments.get("user_id").as_i64().unwrap_or_default();
             let action = string_arg(arguments, "action")?;
             let Some(user) = app.store.user_mut(user_id) else {
-                return Err(ToolError::InvalidArguments(format!("user_id: {}", "пользователь не найден")));
+                return Err(ToolError::InvalidArguments(format!(
+                    "user_id: {}",
+                    "пользователь не найден"
+                )));
             };
             if user.tier.at_least(Tier::Admin) {
                 return Err(ToolError::Forbidden {
@@ -1037,7 +1151,10 @@ pub fn perform_mutation(
                 "mute" => user.muted_until = crate::store::iso(now_secs() + 900),
                 "unmute" => user.muted_until.clear(),
                 _ => {
-                    return Err(ToolError::InvalidArguments(format!("action: {}", "недопустимое действие")))
+                    return Err(ToolError::InvalidArguments(format!(
+                        "action: {}",
+                        "недопустимое действие"
+                    )))
                 }
             }
             Ok(obj! { "user_id" => user_id, "action" => action })
@@ -1055,10 +1172,16 @@ pub fn perform_mutation(
                 .find(|(name, _)| name.eq_ignore_ascii_case(&role))
                 .copied()
             else {
-                return Err(ToolError::InvalidArguments(format!("role: {}", "неизвестная роль")));
+                return Err(ToolError::InvalidArguments(format!(
+                    "role: {}",
+                    "неизвестная роль"
+                )));
             };
             let Some(user) = app.store.user_mut(user_id) else {
-                return Err(ToolError::InvalidArguments(format!("user_id: {}", "пользователь не найден")));
+                return Err(ToolError::InvalidArguments(format!(
+                    "user_id: {}",
+                    "пользователь не найден"
+                )));
             };
             if user.tier == Tier::Owner {
                 return Err(ToolError::Forbidden {
@@ -1086,7 +1209,10 @@ pub fn perform_mutation(
                 "rate_limit_per_minute",
             ];
             if !ALLOWED_CONFIG.iter().any(|entry| *entry == key) {
-                return Err(ToolError::InvalidArguments(format!("key: {}", "неизвестный параметр")));
+                return Err(ToolError::InvalidArguments(format!(
+                    "key: {}",
+                    "неизвестный параметр"
+                )));
             }
             let previous = app.set_config(&key, value.clone());
             Ok(obj! { "key" => key, "before" => previous, "after" => value })
@@ -1109,7 +1235,9 @@ fn string_arg<'a>(arguments: &'a Value, name: &str) -> Result<&'a str, ToolError
     arguments
         .get(name)
         .as_str()
-        .ok_or(ToolError::InvalidArguments(format!("{name}: обязательное поле")))
+        .ok_or(ToolError::InvalidArguments(format!(
+            "{name}: обязательное поле"
+        )))
 }
 
 fn opt_string_arg(arguments: &Value, name: &str) -> Option<String> {
@@ -1147,11 +1275,17 @@ const SECRET_DIRS: [&str; 5] = [".git", "target", "node_modules", ".ssh", ".aws"
 /// Resolve a repository-relative path, refusing traversal and secrets.
 pub fn resolve_path(app: &App, relative_path: &str) -> Result<std::path::PathBuf, ToolError> {
     if relative_path.is_empty() || relative_path.starts_with('/') || relative_path.contains('\\') {
-        return Err(ToolError::InvalidArguments(format!("path: {}", "нужен путь внутри репозитория")));
+        return Err(ToolError::InvalidArguments(format!(
+            "path: {}",
+            "нужен путь внутри репозитория"
+        )));
     }
     for segment in relative_path.split('/') {
         if segment == ".." || segment == "." || segment.is_empty() {
-            return Err(ToolError::InvalidArguments(format!("path: {}", "недопустимый сегмент пути")));
+            return Err(ToolError::InvalidArguments(format!(
+                "path: {}",
+                "недопустимый сегмент пути"
+            )));
         }
         let lower = segment.to_lowercase();
         if SECRET_NAMES.iter().any(|name| lower == *name)
@@ -1172,9 +1306,9 @@ pub fn resolve_path(app: &App, relative_path: &str) -> Result<std::path::PathBuf
     let probe = if full.exists() {
         full.canonicalize().unwrap_or_else(|_| full.clone())
     } else {
-        let parent = full.parent().map(|path| {
-            path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-        });
+        let parent = full
+            .parent()
+            .map(|path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
         match parent {
             Some(parent) => parent.join(full.file_name().unwrap_or_default()),
             None => full.clone(),
@@ -1190,14 +1324,24 @@ pub fn resolve_path(app: &App, relative_path: &str) -> Result<std::path::PathBuf
 
 fn write_checked(app: &mut App, path: &str, content: &str, auth: &Auth) -> Result<(), ToolError> {
     if content.len() > crate::http::MAX_BODY_BYTES {
-        return Err(ToolError::InvalidArguments(format!("content: {}", "файл слишком большой")));
+        return Err(ToolError::InvalidArguments(format!(
+            "content: {}",
+            "файл слишком большой"
+        )));
     }
     let full = resolve_path(app, path)?;
-    checkpoint(app, auth, &format!("before write {path}"), &[path.to_string()])?;
+    checkpoint(
+        app,
+        auth,
+        &format!("before write {path}"),
+        &[path.to_string()],
+    )?;
     if let Some(parent) = full.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| ToolError::InvalidArguments(format!("path: {}", leak_free(&error))))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| ToolError::InvalidArguments(format!("path: {}", leak_free(&error))))?;
     }
-    std::fs::write(&full, content.as_bytes()).map_err(|error| ToolError::InvalidArguments(format!("path: {}", leak_free(&error))))?;
+    std::fs::write(&full, content.as_bytes())
+        .map_err(|error| ToolError::InvalidArguments(format!("path: {}", leak_free(&error))))?;
     Ok(())
 }
 
@@ -1243,7 +1387,10 @@ pub fn checkpoint(
 /// Restore one checkpoint; returns the number of files written.
 pub fn restore_checkpoint(app: &mut App, id: i64) -> Result<usize, ToolError> {
     let Some(row) = app.store.checkpoints.iter().find(|row| row.id == id) else {
-        return Err(ToolError::InvalidArguments(format!("checkpoint: {}", "контрольная точка не найдена")));
+        return Err(ToolError::InvalidArguments(format!(
+            "checkpoint: {}",
+            "контрольная точка не найдена"
+        )));
     };
     let files = row.files.clone();
     let mut written = 0;
@@ -1281,7 +1428,9 @@ fn run_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|_| ToolError::InvalidArguments(format!("command: {}", "не удалось запустить процесс")))?;
+        .map_err(|_| {
+            ToolError::InvalidArguments(format!("command: {}", "не удалось запустить процесс"))
+        })?;
     // Poll instead of blocking forever: a hung build must not hang the owner.
     loop {
         if started.elapsed().as_secs() > timeout_secs {
@@ -1298,8 +1447,14 @@ fn run_command(
                 let (stdout, stderr) = output
                     .map(|output| {
                         (
-                            String::from_utf8_lossy(&output.stdout).chars().take(4_000).collect::<String>(),
-                            String::from_utf8_lossy(&output.stderr).chars().take(4_000).collect::<String>(),
+                            String::from_utf8_lossy(&output.stdout)
+                                .chars()
+                                .take(4_000)
+                                .collect::<String>(),
+                            String::from_utf8_lossy(&output.stderr)
+                                .chars()
+                                .take(4_000)
+                                .collect::<String>(),
                         )
                     })
                     .unwrap_or_default();
@@ -1313,7 +1468,10 @@ fn run_command(
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(120)),
             Err(_) => {
-                return Err(ToolError::InvalidArguments(format!("command: {}", "процесс завершился с ошибкой")))
+                return Err(ToolError::InvalidArguments(format!(
+                    "command: {}",
+                    "процесс завершился с ошибкой"
+                )))
             }
         }
     }
@@ -1379,7 +1537,10 @@ pub fn code_tree(app: &App, request: &Request) -> Response {
         if !prefix.is_empty() && !rel.starts_with(&prefix) {
             return;
         }
-        if SECRET_NAMES.iter().any(|name| rel.to_lowercase().ends_with(name)) {
+        if SECRET_NAMES
+            .iter()
+            .any(|name| rel.to_lowercase().ends_with(name))
+        {
             return;
         }
         files.push(obj! {
@@ -1398,9 +1559,8 @@ pub fn code_tree(app: &App, request: &Request) -> Response {
 pub fn code_file(app: &mut App, request: &Request) -> Result<Response, ApiError> {
     let path = request.query_param("path").unwrap_or_default();
     let full = resolve_path(app, &path).map_err(tool_error)?;
-    let content = std::fs::read_to_string(&full).map_err(|error| {
-        ApiError::not_found(format!("файл недоступен: {}", leak_free(&error)))
-    })?;
+    let content = std::fs::read_to_string(&full)
+        .map_err(|error| ApiError::not_found(format!("файл недоступен: {}", leak_free(&error))))?;
     Ok(Response::json(&obj! {
         "path" => path,
         "content" => content,
@@ -1414,7 +1574,9 @@ pub fn code_patch(
     request: &Request,
     _auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let path = text(&body, "path")?;
     let content = text(&body, "content")?;
     let full = resolve_path(app, &path).map_err(tool_error)?;
@@ -1436,7 +1598,9 @@ pub fn code_apply(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let path = text(&body, "path")?;
     let content = text(&body, "content")?;
     let Some(expected) = body.get("expected_diff").as_str().map(str::to_string) else {
@@ -1515,7 +1679,13 @@ pub fn code_checkpoint(
         })
         .unwrap_or_default();
     let id = checkpoint(app, auth, &label, &paths).map_err(tool_error)?;
-    app.audit_ok(auth, "owner.code.checkpoint", "checkpoint", &id.to_string(), obj! { "label" => label });
+    app.audit_ok(
+        auth,
+        "owner.code.checkpoint",
+        "checkpoint",
+        &id.to_string(),
+        obj! { "label" => label },
+    );
     Ok(Response::json(&obj! { "ok" => true, "id" => id }))
 }
 
@@ -1545,11 +1715,21 @@ pub fn code_rollback(
     auth: Option<&Auth>,
 ) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let id = number(&body, "checkpoint")?;
     let restored = restore_checkpoint(app, id).map_err(tool_error)?;
-    app.audit_ok(auth, "owner.code.rollback", "checkpoint", &id.to_string(), obj! { "restored" => restored });
-    Ok(Response::json(&obj! { "ok" => true, "restored" => restored }))
+    app.audit_ok(
+        auth,
+        "owner.code.rollback",
+        "checkpoint",
+        &id.to_string(),
+        obj! { "restored" => restored },
+    );
+    Ok(Response::json(
+        &obj! { "ok" => true, "restored" => restored },
+    ))
 }
 
 /// `POST /api/owner/preview`
@@ -1563,7 +1743,13 @@ pub fn preview(
     let path = opt_text(&body, "path").unwrap_or_else(|| "/".into());
     let code = opt_text(&body, "code").unwrap_or_default();
     let html = crate::render::render_new(app, "player", &path, &code);
-    app.audit_ok(auth, "owner.preview", "route", &path, obj! { "bytes" => html.len() });
+    app.audit_ok(
+        auth,
+        "owner.preview",
+        "route",
+        &path,
+        obj! { "bytes" => html.len() },
+    );
     Ok(Response::html(html))
 }
 
@@ -1639,13 +1825,11 @@ fn unified_diff(path: &str, before: &str, after: &str) -> Diff {
 /// in-app operator: `tools/list` and `tools/call` are the only methods, and a
 /// mutating call returns the approval card instead of executing. This is the
 /// interface an external assistant would use; it has no shell and no secrets.
-pub fn mcp(
-    app: &mut App,
-    request: &Request,
-    auth: Option<&Auth>,
-) -> Result<Response, ApiError> {
+pub fn mcp(app: &mut App, request: &Request, auth: Option<&Auth>) -> Result<Response, ApiError> {
     let auth = require_auth(auth)?;
-    let body = request.json().map_err(|error| ApiError::bad_request(error.message))?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
     let id = body.get("id").clone();
     let method = body.get("method").as_str().unwrap_or_default().to_string();
     let params = body.get("params").clone();
@@ -1671,8 +1855,8 @@ pub fn mcp(
         })),
         "tools/list" => {
             let response = ai_tools(app);
-            let parsed = Value::parse(&String::from_utf8_lossy(&response.body))
-                .unwrap_or(Value::Null);
+            let parsed =
+                Value::parse(&String::from_utf8_lossy(&response.body)).unwrap_or(Value::Null);
             Ok(reply(obj! { "tools" => parsed.get("tools").clone() }))
         }
         "tools/call" => {
@@ -1715,9 +1899,14 @@ pub fn mcp(
 pub fn tool_risks() -> BTreeMap<&'static str, &'static str> {
     forgebrain_operator::TOOLS
         .iter()
-        .map(|spec| (spec.name, match spec.risk {
-            Risk::ReadOnly => "read_only",
-            Risk::Mutating => "mutating",
-        }))
+        .map(|spec| {
+            (
+                spec.name,
+                match spec.risk {
+                    Risk::ReadOnly => "read_only",
+                    Risk::Mutating => "mutating",
+                },
+            )
+        })
         .collect()
 }

@@ -99,8 +99,12 @@ impl Sha256 {
             w[index] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         }
         for index in 16..64 {
-            let s0 = w[index - 15].rotate_right(7) ^ w[index - 15].rotate_right(18) ^ (w[index - 15] >> 3);
-            let s1 = w[index - 2].rotate_right(17) ^ w[index - 2].rotate_right(19) ^ (w[index - 2] >> 10);
+            let s0 = w[index - 15].rotate_right(7)
+                ^ w[index - 15].rotate_right(18)
+                ^ (w[index - 15] >> 3);
+            let s1 = w[index - 2].rotate_right(17)
+                ^ w[index - 2].rotate_right(19)
+                ^ (w[index - 2] >> 10);
             w[index] = w[index - 16]
                 .wrapping_add(s0)
                 .wrapping_add(w[index - 7])
@@ -389,11 +393,7 @@ pub fn hash_password(password: &str) -> String {
     let mut salt = [0u8; 16];
     rng.fill(&mut salt);
     let hash = pbkdf2_sha256(password.as_bytes(), &salt, ITERATIONS, 32);
-    format!(
-        "pbkdf2-sha256${ITERATIONS}${}${}",
-        hex(&salt),
-        hex(&hash)
-    )
+    format!("pbkdf2-sha256${ITERATIONS}${}${}", hex(&salt), hex(&hash))
 }
 
 /// Verify a password against a stored hash; never panics on malformed input.
@@ -464,7 +464,9 @@ mod tests {
     fn sha1_matches_the_websocket_vector() {
         // The RFC 6455 example.
         assert_eq!(
-            hex(&sha1(b"dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11")),
+            hex(&sha1(
+                b"dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            )),
             // base64(SHA1(...)) is `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`
             "b37a4f2cc0624f1690f64606cf385945b2bec4ea"
         );
@@ -496,13 +498,26 @@ mod tests {
     fn passwords_round_trip_and_reject_the_wrong_secret() {
         let stored = hash_password("correct horse battery staple");
         assert!(stored.starts_with("pbkdf2-sha256$"));
-        assert!(stored.split('$').nth(1).and_then(|n| n.parse::<u32>().ok()).unwrap() >= 1_000);
+        assert!(
+            stored
+                .split('$')
+                .nth(1)
+                .and_then(|n| n.parse::<u32>().ok())
+                .unwrap()
+                >= 1_000
+        );
         assert!(verify_password("correct horse battery staple", &stored));
         assert!(!verify_password("correct horse battery stapl", &stored));
         // Two hashes of the same password differ (random salt).
         assert_ne!(stored, hash_password("correct horse battery staple"));
         // Malformed input is refused, not panicked on.
-        for bad in ["", "x", "pbkdf2-sha256$1$zz$zz", "scrypt$1$a$b", "pbkdf2-sha256$1$00$0"] {
+        for bad in [
+            "",
+            "x",
+            "pbkdf2-sha256$1$zz$zz",
+            "scrypt$1$a$b",
+            "pbkdf2-sha256$1$00$0",
+        ] {
             assert!(!verify_password("x", bad), "{bad}");
         }
     }

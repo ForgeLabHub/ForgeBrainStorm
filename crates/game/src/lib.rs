@@ -28,9 +28,7 @@
 use std::collections::BTreeMap;
 
 use forgebrain_json::{obj, Value};
-use forgebrain_powers::{
-    Activation, Effect, Perk, Power, PowerState, Rejection, RewritePayload,
-};
+use forgebrain_powers::{Activation, Effect, Perk, Power, PowerState, Rejection, RewritePayload};
 
 /// The ten game modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,7 +208,10 @@ impl Question {
         }
         Some(Self {
             text: text.to_string(),
-            options: options.into_iter().map(|option| option.trim().to_string()).collect(),
+            options: options
+                .into_iter()
+                .map(|option| option.trim().to_string())
+                .collect(),
             correct_index,
         })
     }
@@ -916,7 +917,10 @@ impl Session {
         let mut order: Vec<usize> = (0..question.options.len()).collect();
         if let Some(team) = team {
             // Team members share the order derived from the team seat.
-            shuffle(&mut order, self.seed ^ u64::from(team) ^ self.current as u64);
+            shuffle(
+                &mut order,
+                self.seed ^ u64::from(team) ^ self.current as u64,
+            );
         }
         order
     }
@@ -926,9 +930,7 @@ impl Session {
         let payload = match question {
             Some(question) => {
                 let order: Vec<usize> = match self.players.first() {
-                    Some(player) if !player.option_order.is_empty() => {
-                        player.option_order.clone()
-                    }
+                    Some(player) if !player.option_order.is_empty() => player.option_order.clone(),
                     _ => (0..question.options.len()).collect(),
                 };
                 question.to_value(self.current, &order)
@@ -981,7 +983,10 @@ impl Session {
     pub fn resume(&mut self) -> Vec<Event> {
         if self.phase == Phase::Paused {
             self.phase = Phase::Playing;
-            let left = self.paused_remaining.take().unwrap_or(self.settings.timer_secs);
+            let left = self
+                .paused_remaining
+                .take()
+                .unwrap_or(self.settings.timer_secs);
             self.deadline = Some(self.now + left);
             self.log("игра продолжена", None);
         }
@@ -1278,9 +1283,9 @@ impl Session {
                     correct_index: question.correct_index,
                 }])
             }
-            Power::Freeze => self.deadline.map(|_| {
-                vec![Effect::ExtendClock { seconds: 10 }]
-            }),
+            Power::Freeze => self
+                .deadline
+                .map(|_| vec![Effect::ExtendClock { seconds: 10 }]),
             Power::Double => {
                 if me.multiplier > 1 {
                     None
@@ -1391,11 +1396,7 @@ impl Session {
             }
             Power::Rewrite => {
                 let payload = request.rewrite.clone()?;
-                let question = Question::new(
-                    payload.text,
-                    payload.options,
-                    payload.correct_index,
-                )?;
+                let question = Question::new(payload.text, payload.options, payload.correct_index)?;
                 Some(vec![Effect::ReplaceQuestion {
                     text: question.text,
                     options: question.options,
@@ -1417,7 +1418,9 @@ impl Session {
                 if self.player(victim)?.jinxed {
                     None
                 } else {
-                    Some(vec![Effect::CurseAnswer { player: victim.to_string() }])
+                    Some(vec![Effect::CurseAnswer {
+                        player: victim.to_string(),
+                    }])
                 }
             }
             Power::Blind => {
@@ -1470,7 +1473,9 @@ impl Session {
                 if me.shield {
                     None
                 } else {
-                    Some(vec![Effect::GrantShield { player: sid.to_string() }])
+                    Some(vec![Effect::GrantShield {
+                        player: sid.to_string(),
+                    }])
                 }
             }
             Power::Rewind => {
@@ -1537,10 +1542,7 @@ impl Session {
                 }])
             }
             Power::Phantom => {
-                if me
-                    .phantom_until
-                    .is_some_and(|until| until > now)
-                {
+                if me.phantom_until.is_some_and(|until| until > now) {
                     None
                 } else {
                     Some(vec![Effect::StealthNotices {
@@ -1628,7 +1630,9 @@ impl Session {
                             }
                         })
                         .unwrap_or(*correct_index);
-                    events.push(Event::Reveal { correct_index: slot });
+                    events.push(Event::Reveal {
+                        correct_index: slot,
+                    });
                 }
                 Effect::ExtendClock { seconds } => {
                     if let Some(deadline) = self.deadline {
@@ -1712,10 +1716,8 @@ impl Session {
                         continue;
                     }
                     let mut permutation: Vec<usize> = (0..question_len).collect();
-                    let seed = self.seed
-                        ^ self.current as u64
-                        ^ hash_str(player)
-                        ^ now.wrapping_mul(31);
+                    let seed =
+                        self.seed ^ self.current as u64 ^ hash_str(player) ^ now.wrapping_mul(31);
                     shuffle(&mut permutation, seed);
                     if let Some(state) = self.player_mut(player) {
                         state.option_order = permutation.clone();
@@ -1856,11 +1858,10 @@ impl Session {
                 restored += 1;
             }
         }
-        self.current = checkpoint.current.min(self.questions.len().saturating_sub(1));
-        self.log(
-            format!("откат к контрольной точке {}", checkpoint_id),
-            None,
-        );
+        self.current = checkpoint
+            .current
+            .min(self.questions.len().saturating_sub(1));
+        self.log(format!("откат к контрольной точке {}", checkpoint_id), None);
         Ok(restored)
     }
 

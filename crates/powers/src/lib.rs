@@ -96,10 +96,7 @@ impl Targeting {
 
     /// True when the palette must open a player picker.
     pub const fn needs_target(self) -> bool {
-        matches!(
-            self,
-            Targeting::OneOpponent | Targeting::OpponentOrRound
-        )
+        matches!(self, Targeting::OneOpponent | Targeting::OpponentOrRound)
     }
 }
 
@@ -299,12 +296,20 @@ impl Power {
                 Category::Attack
             }
             Power::Shield | Power::Rewind => Category::Defense,
-            Power::Freeze | Power::Rewrite | Power::Mute | Power::Blind | Power::Chaos
+            Power::Freeze
+            | Power::Rewrite
+            | Power::Mute
+            | Power::Blind
+            | Power::Chaos
             | Power::Portal => Category::Manipulation,
             Power::Peek | Power::Jinx | Power::Hint | Power::Phantom | Power::Decoy => {
                 Category::Information
             }
-            Power::Double | Power::Magnet | Power::Overclock | Power::Crown | Power::Reroll
+            Power::Double
+            | Power::Magnet
+            | Power::Overclock
+            | Power::Crown
+            | Power::Reroll
             | Power::Nova => Category::Utility,
         }
     }
@@ -342,8 +347,14 @@ impl Power {
     pub const fn cost(self) -> u32 {
         match self {
             Power::Peek | Power::Hint | Power::Reroll | Power::Decoy => 1,
-            Power::Freeze | Power::Double | Power::Mute | Power::Jinx | Power::Blind
-            | Power::Chaos | Power::Overclock | Power::Phantom => 2,
+            Power::Freeze
+            | Power::Double
+            | Power::Mute
+            | Power::Jinx
+            | Power::Blind
+            | Power::Chaos
+            | Power::Overclock
+            | Power::Phantom => 2,
             Power::Steal | Power::Curse | Power::Crown | Power::Magnet | Power::Portal => 3,
             Power::Leech | Power::Shield | Power::Rewind | Power::Swap | Power::Nova => 4,
             Power::Hijack | Power::Rewrite => 5,
@@ -381,12 +392,28 @@ impl Power {
     pub const fn max_uses(self) -> u32 {
         match self {
             Power::Peek | Power::Hint => 3,
-            Power::Freeze | Power::Double | Power::Mute | Power::Jinx | Power::Blind
+            Power::Freeze
+            | Power::Double
+            | Power::Mute
+            | Power::Jinx
+            | Power::Blind
             | Power::Reroll => 2,
-            Power::Steal | Power::Leech | Power::Swap | Power::Chaos | Power::Rewind
-            | Power::Overclock | Power::Phantom | Power::Decoy => 1,
-            Power::Hijack | Power::Rewrite | Power::Shield | Power::Curse | Power::Crown
-            | Power::Nova | Power::Magnet | Power::Portal => 1,
+            Power::Steal
+            | Power::Leech
+            | Power::Swap
+            | Power::Chaos
+            | Power::Rewind
+            | Power::Overclock
+            | Power::Phantom
+            | Power::Decoy => 1,
+            Power::Hijack
+            | Power::Rewrite
+            | Power::Shield
+            | Power::Curse
+            | Power::Crown
+            | Power::Nova
+            | Power::Magnet
+            | Power::Portal => 1,
         }
     }
 
@@ -1029,9 +1056,14 @@ mod tests {
         let mut state = PowerState::new();
         let request = activation(Power::Peek);
         let outcome = state
-            .activate(&request, |_| Some(vec![Effect::RevealAnswer { correct_index: 1 }]))
+            .activate(&request, |_| {
+                Some(vec![Effect::RevealAnswer { correct_index: 1 }])
+            })
             .expect("peek applies");
-        assert_eq!(outcome.budget_left, PowerState::STARTING_BUDGET - Power::Peek.cost());
+        assert_eq!(
+            outcome.budget_left,
+            PowerState::STARTING_BUDGET - Power::Peek.cost()
+        );
         assert_eq!(outcome.uses_left, Power::Peek.max_uses() - 1);
         assert!(state.cooldown_left(Power::Peek, 10) >= u64::from(Power::Peek.cooldown_secs()));
         // Second attempt in the same second is refused by the cooldown.
@@ -1048,7 +1080,9 @@ mod tests {
                 ..activation(Power::Peek)
             };
             state
-                .activate(&request, |_| Some(vec![Effect::RevealAnswer { correct_index: 0 }]))
+                .activate(&request, |_| {
+                    Some(vec![Effect::RevealAnswer { correct_index: 0 }])
+                })
                 .expect("allowed while uses remain");
             now += 60;
         }
@@ -1095,7 +1129,10 @@ mod tests {
     #[test]
     fn the_snapshot_lists_every_power() {
         let snapshot = PowerState::new().snapshot(0);
-        assert_eq!(snapshot.get("budget").as_u64(), Some(u64::from(PowerState::STARTING_BUDGET)));
+        assert_eq!(
+            snapshot.get("budget").as_u64(),
+            Some(u64::from(PowerState::STARTING_BUDGET))
+        );
         assert_eq!(snapshot.get("powers").as_array().map(Vec::len), Some(24));
         // Every entry carries what the palette needs.
         for entry in snapshot.get("powers").as_array().expect("array") {
@@ -1124,7 +1161,11 @@ mod tests {
                 power,
                 Power::Hijack | Power::Mute | Power::Jinx | Power::Blind | Power::Curse
             );
-            assert_eq!(power.targeting().needs_target(), expects_picker, "{power:?}");
+            assert_eq!(
+                power.targeting().needs_target(),
+                expects_picker,
+                "{power:?}"
+            );
         }
     }
 }

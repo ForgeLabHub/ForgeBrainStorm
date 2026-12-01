@@ -361,9 +361,7 @@ impl Sound {
 
     /// Parse a wire id (`"power"`).
     pub fn parse(value: &str) -> Option<Self> {
-        Sound::ALL
-            .into_iter()
-            .find(|sound| sound.as_str() == value)
+        Sound::ALL.into_iter().find(|sound| sound.as_str() == value)
     }
 
     /// All sounds, for the settings screen.
@@ -833,7 +831,11 @@ impl Ui {
         let user = payload.get("user");
         if user.is_object() {
             self.user_id = user.get("id").as_i64();
-            self.username = user.get("username").as_str().unwrap_or_default().to_string();
+            self.username = user
+                .get("username")
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
             self.tier = user
                 .get("tier")
                 .as_str()
@@ -869,32 +871,28 @@ impl Ui {
         let mut effects = Vec::new();
         match msg {
             Msg::Noop => {}
-            Msg::Stored(key, value) => {
-                match (key.as_str(), &value) {
-                    ("fb.sound", Value::Bool(on)) => self.sound = *on,
-                    ("fb.sound", Value::String(text)) => self.sound = text != "false",
-                    ("fb.volume", Value::String(text)) => {
-                        self.volume = text.parse::<u8>().unwrap_or(70).min(100)
-                    }
-                    ("fb.volume", value) => {
-                        if let Some(number) = value.as_u64() {
-                            self.volume = number.clamp(0, 100) as u8;
-                        }
-                    }
-                    ("fb.reduced_motion", Value::Bool(on)) => self.reduced_motion = *on,
-                    ("fb.reduced_motion", Value::String(text)) => {
-                        self.reduced_motion = text == "true"
-                    }
-                    ("fb.favourites", Value::Array(list)) => {
-                        self.favourites = list
-                            .iter()
-                            .filter_map(|entry| entry.as_str().and_then(Power::parse))
-                            .take(8)
-                            .collect();
-                    }
-                    _ => {}
+            Msg::Stored(key, value) => match (key.as_str(), &value) {
+                ("fb.sound", Value::Bool(on)) => self.sound = *on,
+                ("fb.sound", Value::String(text)) => self.sound = text != "false",
+                ("fb.volume", Value::String(text)) => {
+                    self.volume = text.parse::<u8>().unwrap_or(70).min(100)
                 }
-            }
+                ("fb.volume", value) => {
+                    if let Some(number) = value.as_u64() {
+                        self.volume = number.clamp(0, 100) as u8;
+                    }
+                }
+                ("fb.reduced_motion", Value::Bool(on)) => self.reduced_motion = *on,
+                ("fb.reduced_motion", Value::String(text)) => self.reduced_motion = text == "true",
+                ("fb.favourites", Value::Array(list)) => {
+                    self.favourites = list
+                        .iter()
+                        .filter_map(|entry| entry.as_str().and_then(Power::parse))
+                        .take(8)
+                        .collect();
+                }
+                _ => {}
+            },
             Msg::Viewport { width, .. } => {
                 self.compact = width < 720;
             }
@@ -1229,7 +1227,11 @@ impl Ui {
         let mut effects = Vec::new();
         match tag {
             "auth" => {
-                let name = body.get("username").as_str().unwrap_or_default().to_string();
+                let name = body
+                    .get("username")
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
                 self.username = name;
                 self.user_id = body.get("user_id").as_i64();
                 self.tier = body
@@ -1266,10 +1268,12 @@ impl Ui {
                             .map(|item| ApprovalCard {
                                 id: item.get("id").as_str().unwrap_or_default().to_string(),
                                 tool: item.get("tool").as_str().unwrap_or_default().to_string(),
-                                summary: item.get("summary").as_str().unwrap_or_default().to_string(),
-                                arguments: item
-                                    .get("arguments")
-                                    .to_pretty(),
+                                summary: item
+                                    .get("summary")
+                                    .as_str()
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                arguments: item.get("arguments").to_pretty(),
                                 status: item.get("status").as_str().unwrap_or_default().to_string(),
                             })
                             .collect()
@@ -1288,7 +1292,8 @@ impl Ui {
                     })
                     .unwrap_or_default();
                 if let Some(reply) = body.get("message").as_str() {
-                    self.operator_log.push(("assistant".into(), reply.to_string()));
+                    self.operator_log
+                        .push(("assistant".into(), reply.to_string()));
                 }
                 let approval = body.get("approval");
                 if approval.is_object() {
@@ -1302,8 +1307,16 @@ impl Ui {
                     ));
                     self.approvals.push(ApprovalCard {
                         id: approval.get("id").as_str().unwrap_or_default().to_string(),
-                        tool: approval.get("tool").as_str().unwrap_or_default().to_string(),
-                        summary: approval.get("summary").as_str().unwrap_or_default().to_string(),
+                        tool: approval
+                            .get("tool")
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        summary: approval
+                            .get("summary")
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
                         arguments: approval.get("arguments").to_pretty(),
                         status: "pending".into(),
                     });
@@ -1341,7 +1354,8 @@ impl Ui {
                 self.toast("Patch применён в sandbox", "ok");
             }
             "verify" => {
-                self.code_output = Some(body.get("output").as_str().unwrap_or_default().to_string());
+                self.code_output =
+                    Some(body.get("output").as_str().unwrap_or_default().to_string());
             }
             "applications" => {
                 self.applications = body
@@ -1405,7 +1419,11 @@ impl Ui {
                     })
                     .unwrap_or_default();
                 self.question = Some(LiveQuestion {
-                    text: question.get("question").as_str().unwrap_or_default().to_string(),
+                    text: question
+                        .get("question")
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
                     options,
                     index: data.get("index").as_usize().unwrap_or_default(),
                     total: data.get("total").as_usize().unwrap_or_default(),
@@ -1454,19 +1472,12 @@ impl Ui {
                     question.hidden = data
                         .get("hidden")
                         .as_array()
-                        .map(|list| {
-                            list.iter()
-                                .filter_map(Value::as_usize)
-                                .collect::<Vec<_>>()
-                        })
+                        .map(|list| list.iter().filter_map(Value::as_usize).collect::<Vec<_>>())
                         .unwrap_or_default();
                 }
             }
             "power_used" => {
-                let power = data
-                    .get("power")
-                    .as_str()
-                    .and_then(Power::parse);
+                let power = data.get("power").as_str().and_then(Power::parse);
                 self.toast(
                     format!(
                         "{} применил {}",
@@ -1518,16 +1529,8 @@ impl Ui {
                         list.iter()
                             .map(|message| {
                                 (
-                                    message
-                                        .get("from")
-                                        .as_str()
-                                        .unwrap_or_default()
-                                        .to_string(),
-                                    message
-                                        .get("text")
-                                        .as_str()
-                                        .unwrap_or_default()
-                                        .to_string(),
+                                    message.get("from").as_str().unwrap_or_default().to_string(),
+                                    message.get("text").as_str().unwrap_or_default().to_string(),
                                 )
                             })
                             .collect()
@@ -1535,10 +1538,7 @@ impl Ui {
                     .unwrap_or_default();
             }
             "staff_notice" => {
-                self.toast(
-                    data.get("message").as_str().unwrap_or_default(),
-                    "info",
-                );
+                self.toast(data.get("message").as_str().unwrap_or_default(), "info");
             }
             "ghost_state" => {
                 self.ghost = data.get("ghost").as_bool().unwrap_or(self.ghost);
@@ -1554,11 +1554,7 @@ impl Ui {
                 effects.push(Effect::Sound(Sound::Power));
             }
             "error" => {
-                let message = data
-                    .get("message")
-                    .as_str()
-                    .unwrap_or("Ошибка")
-                    .to_string();
+                let message = data.get("message").as_str().unwrap_or("Ошибка").to_string();
                 self.toast(message, "error");
                 effects.push(Effect::Sound(Sound::Error));
             }
@@ -1720,7 +1716,11 @@ impl Ui {
 }
 
 fn sanitize(value: &str, max: usize) -> String {
-    value.chars().filter(|ch| !ch.is_control()).take(max).collect()
+    value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max)
+        .collect()
 }
 
 fn url_encode(value: &str) -> String {
@@ -1768,9 +1768,7 @@ pub fn known_frame(name: &str) -> Option<ServerFrame> {
         ServerFrame::Ping,
         ServerFrame::RoomUpdated,
     ];
-    FRAMES
-        .into_iter()
-        .find(|frame| frame.as_str() == name)
+    FRAMES.into_iter().find(|frame| frame.as_str() == name)
 }
 
 /// The static route/endpoint table the client uses for navigation.
@@ -1864,30 +1862,102 @@ pub fn meter_entry(meter: &Value, power: Power) -> Option<(u64, u64, bool)> {
 /// Icons: locally generated SVGs, referenced by path. Kept here so the client
 /// and the server agree on the set and a missing file is a test failure.
 pub const POWER_ICONS: [(&str, &str); 24] = [
-    ("peek", include_str!("../../../web/public/icons/powers/peek.svg")),
-    ("freeze", include_str!("../../../web/public/icons/powers/freeze.svg")),
-    ("steal", include_str!("../../../web/public/icons/powers/steal.svg")),
-    ("double", include_str!("../../../web/public/icons/powers/double.svg")),
-    ("hijack", include_str!("../../../web/public/icons/powers/hijack.svg")),
-    ("rewrite", include_str!("../../../web/public/icons/powers/rewrite.svg")),
-    ("mute", include_str!("../../../web/public/icons/powers/mute.svg")),
-    ("jinx", include_str!("../../../web/public/icons/powers/jinx.svg")),
-    ("leech", include_str!("../../../web/public/icons/powers/leech.svg")),
-    ("blind", include_str!("../../../web/public/icons/powers/blind.svg")),
-    ("swap", include_str!("../../../web/public/icons/powers/swap.svg")),
-    ("hint", include_str!("../../../web/public/icons/powers/hint.svg")),
-    ("chaos", include_str!("../../../web/public/icons/powers/chaos.svg")),
-    ("shield", include_str!("../../../web/public/icons/powers/shield.svg")),
-    ("rewind", include_str!("../../../web/public/icons/powers/rewind.svg")),
-    ("magnet", include_str!("../../../web/public/icons/powers/magnet.svg")),
-    ("portal", include_str!("../../../web/public/icons/powers/portal.svg")),
-    ("overclock", include_str!("../../../web/public/icons/powers/overclock.svg")),
-    ("phantom", include_str!("../../../web/public/icons/powers/phantom.svg")),
-    ("curse", include_str!("../../../web/public/icons/powers/curse.svg")),
-    ("crown", include_str!("../../../web/public/icons/powers/crown.svg")),
-    ("reroll", include_str!("../../../web/public/icons/powers/reroll.svg")),
-    ("decoy", include_str!("../../../web/public/icons/powers/decoy.svg")),
-    ("nova", include_str!("../../../web/public/icons/powers/nova.svg")),
+    (
+        "peek",
+        include_str!("../../../web/public/icons/powers/peek.svg"),
+    ),
+    (
+        "freeze",
+        include_str!("../../../web/public/icons/powers/freeze.svg"),
+    ),
+    (
+        "steal",
+        include_str!("../../../web/public/icons/powers/steal.svg"),
+    ),
+    (
+        "double",
+        include_str!("../../../web/public/icons/powers/double.svg"),
+    ),
+    (
+        "hijack",
+        include_str!("../../../web/public/icons/powers/hijack.svg"),
+    ),
+    (
+        "rewrite",
+        include_str!("../../../web/public/icons/powers/rewrite.svg"),
+    ),
+    (
+        "mute",
+        include_str!("../../../web/public/icons/powers/mute.svg"),
+    ),
+    (
+        "jinx",
+        include_str!("../../../web/public/icons/powers/jinx.svg"),
+    ),
+    (
+        "leech",
+        include_str!("../../../web/public/icons/powers/leech.svg"),
+    ),
+    (
+        "blind",
+        include_str!("../../../web/public/icons/powers/blind.svg"),
+    ),
+    (
+        "swap",
+        include_str!("../../../web/public/icons/powers/swap.svg"),
+    ),
+    (
+        "hint",
+        include_str!("../../../web/public/icons/powers/hint.svg"),
+    ),
+    (
+        "chaos",
+        include_str!("../../../web/public/icons/powers/chaos.svg"),
+    ),
+    (
+        "shield",
+        include_str!("../../../web/public/icons/powers/shield.svg"),
+    ),
+    (
+        "rewind",
+        include_str!("../../../web/public/icons/powers/rewind.svg"),
+    ),
+    (
+        "magnet",
+        include_str!("../../../web/public/icons/powers/magnet.svg"),
+    ),
+    (
+        "portal",
+        include_str!("../../../web/public/icons/powers/portal.svg"),
+    ),
+    (
+        "overclock",
+        include_str!("../../../web/public/icons/powers/overclock.svg"),
+    ),
+    (
+        "phantom",
+        include_str!("../../../web/public/icons/powers/phantom.svg"),
+    ),
+    (
+        "curse",
+        include_str!("../../../web/public/icons/powers/curse.svg"),
+    ),
+    (
+        "crown",
+        include_str!("../../../web/public/icons/powers/crown.svg"),
+    ),
+    (
+        "reroll",
+        include_str!("../../../web/public/icons/powers/reroll.svg"),
+    ),
+    (
+        "decoy",
+        include_str!("../../../web/public/icons/powers/decoy.svg"),
+    ),
+    (
+        "nova",
+        include_str!("../../../web/public/icons/powers/nova.svg"),
+    ),
 ];
 
 #[cfg(test)]

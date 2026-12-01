@@ -8,10 +8,10 @@
 //! The boot payload is JSON in a `type="application/json"` element, not an
 //! inline script, so the page keeps a strict `script-src 'self'` CSP.
 
+use forgebrain_frontend::{Route, Ui};
 use forgebrain_json::{obj, Value};
 use forgebrain_permissions::Tier;
 use forgebrain_proto::ServerFrame;
-use forgebrain_frontend::{Route, Ui};
 
 use crate::state::{App, Auth};
 
@@ -20,13 +20,7 @@ use crate::state::{App, Auth};
 /// `view` is `player` for the ordinary client or `admin`/`owner` for a page
 /// rendered under a privileged route (the client still checks capabilities; the
 /// string only affects the initial route and the body class).
-pub fn render_shell(
-    app: &App,
-    auth: Option<&Auth>,
-    path: &str,
-    view: &str,
-    csrf: &str,
-) -> String {
+pub fn render_shell(app: &App, auth: Option<&Auth>, path: &str, view: &str, csrf: &str) -> String {
     let mut ui = Ui::new();
     ui.apply_boot(&boot_payload(app, auth, path, csrf));
     ui.route = Route::parse(path);
@@ -92,11 +86,14 @@ pub fn boot_payload(app: &App, auth: Option<&Auth>, path: &str, csrf: &str) -> V
     };
     match auth {
         Some(auth) => {
-            payload.set("user", obj! {
-                "id" => auth.user_id,
-                "username" => auth.username.clone(),
-                "role" => forgebrain_permissions::public_role_name(auth.tier),
-            });
+            payload.set(
+                "user",
+                obj! {
+                    "id" => auth.user_id,
+                    "username" => auth.username.clone(),
+                    "role" => forgebrain_permissions::public_role_name(auth.tier),
+                },
+            );
             payload.set(
                 "capabilities",
                 Value::Array(
@@ -107,7 +104,10 @@ pub fn boot_payload(app: &App, auth: Option<&Auth>, path: &str, csrf: &str) -> V
                         .collect(),
                 ),
             );
-            payload.set("favourites", Value::Array(crate::api::favourites(app, auth.user_id)));
+            payload.set(
+                "favourites",
+                Value::Array(crate::api::favourites(app, auth.user_id)),
+            );
             if let Some(user) = app.store.user(auth.user_id) {
                 payload.set("room", Value::from(user.room.clone()));
             }

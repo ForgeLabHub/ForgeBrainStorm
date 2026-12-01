@@ -200,7 +200,9 @@ fn route(
         "/api/owner/code/rollback" => owner::code_rollback(app, request, auth),
         "/api/owner/preview" => owner::preview(app, request, auth),
         "/api/mcp" => owner::mcp(app, request, auth),
-        other => Err(ApiError::not_found(format!("маршрут {other} не реализован"))),
+        other => Err(ApiError::not_found(format!(
+            "маршрут {other} не реализован"
+        ))),
     }
 }
 
@@ -327,7 +329,12 @@ pub mod auth {
         let username = text(&body, "username")?;
         let password = text(&body, "password")?;
         let user = app.register(&username, &password, &request.ip())?;
-        let (auth, token) = app.login(&user.username, &password, &request.ip(), user_agent(request))?;
+        let (auth, token) = app.login(
+            &user.username,
+            &password,
+            &request.ip(),
+            user_agent(request),
+        )?;
         Ok(login_response(app, auth, token))
     }
 
@@ -355,7 +362,12 @@ pub mod auth {
                 SESSION_TTL_SECS,
                 secure,
             ))
-            .with_cookie(Cookie::readable(CSRF_COOKIE, &csrf, SESSION_TTL_SECS, secure))
+            .with_cookie(Cookie::readable(
+                CSRF_COOKIE,
+                &csrf,
+                SESSION_TTL_SECS,
+                secure,
+            ))
     }
 
     /// The client-facing account payload.
@@ -397,8 +409,12 @@ pub mod auth {
     pub fn issue_csrf(app: &mut App, _request: &Request) -> Response {
         let csrf = app.rng.token(24);
         let secure = app.base_url.starts_with("https");
-        Response::json(&obj! { "csrf" => csrf.clone() })
-            .with_cookie(Cookie::readable(CSRF_COOKIE, &csrf, SESSION_TTL_SECS, secure))
+        Response::json(&obj! { "csrf" => csrf.clone() }).with_cookie(Cookie::readable(
+            CSRF_COOKIE,
+            &csrf,
+            SESSION_TTL_SECS,
+            secure,
+        ))
     }
 
     /// `GET /api/me`
@@ -409,10 +425,7 @@ pub mod auth {
             payload.set("created_at", Value::from(user.created_at.clone()));
             payload.set("room", Value::from(user.room.clone()));
         }
-        payload.set(
-            "favourites",
-            Value::Array(favourites(app, auth.user_id)),
-        );
+        payload.set("favourites", Value::Array(favourites(app, auth.user_id)));
         payload.set(
             "applications",
             Value::Array(
@@ -458,7 +471,10 @@ pub mod auth {
             let mut cleaned: Vec<Value> = Vec::new();
             for entry in entries.iter().take(8) {
                 if let Some(power) = entry.as_str().and_then(forgebrain_powers::Power::parse) {
-                    if !cleaned.iter().any(|value| value.as_str() == Some(power.as_str())) {
+                    if !cleaned
+                        .iter()
+                        .any(|value| value.as_str() == Some(power.as_str()))
+                    {
                         cleaned.push(Value::from(power.as_str()));
                     }
                 }
@@ -564,7 +580,9 @@ pub mod lobby {
         let body = request.json().unwrap_or(Value::Null);
         let mode = crate::rooms::mode_from(body.get("mode").as_str().unwrap_or("classic"));
         if app.rooms.len() >= MAX_OPEN_ROOMS {
-            return Err(ApiError::conflict("слишком много открытых комнат, попробуйте позже"));
+            return Err(ApiError::conflict(
+                "слишком много открытых комнат, попробуйте позже",
+            ));
         }
         // A room per host at a time keeps the lobby readable.
         if app
@@ -633,12 +651,8 @@ pub mod lobby {
 
     /// `GET /api/leaderboard` — public, XP only.
     pub fn leaderboard(app: &App) -> Response {
-        let mut users: Vec<&crate::store::UserRow> = app
-            .store
-            .users
-            .iter()
-            .filter(|user| !user.banned)
-            .collect();
+        let mut users: Vec<&crate::store::UserRow> =
+            app.store.users.iter().filter(|user| !user.banned).collect();
         users.sort_by(|a, b| b.xp.cmp(&a.xp).then_with(|| a.username.cmp(&b.username)));
         let rows: Vec<Value> = users
             .iter()

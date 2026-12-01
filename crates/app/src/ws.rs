@@ -177,7 +177,10 @@ fn read_exact_quiet(stream: &mut TcpStream, buf: &mut [u8]) -> Result<bool, (u16
 /// `Ok(None)` means nothing arrived within the socket's read timeout — the
 /// caller should keep looping, not close. An error carries the WebSocket close
 /// code and reason to send back.
-pub fn read_frame(stream: &mut TcpStream, max_bytes: usize) -> Result<Option<Frame>, (u16, String)> {
+pub fn read_frame(
+    stream: &mut TcpStream,
+    max_bytes: usize,
+) -> Result<Option<Frame>, (u16, String)> {
     let mut header = [0u8; 2];
     if !read_exact_quiet(stream, &mut header)? {
         return Ok(None);
@@ -190,7 +193,10 @@ pub fn read_frame(stream: &mut TcpStream, max_bytes: usize) -> Result<Option<Fra
         return Err((close_code::PROTOCOL_ERROR, "rsv bits".into()));
     }
     if !masked {
-        return Err((close_code::PROTOCOL_ERROR, "client frames must be masked".into()));
+        return Err((
+            close_code::PROTOCOL_ERROR,
+            "client frames must be masked".into(),
+        ));
     }
     let mut length = (header[1] & 0x7f) as usize;
     if length == 126 {
@@ -228,19 +234,28 @@ pub fn read_frame(stream: &mut TcpStream, max_bytes: usize) -> Result<Option<Fra
         0x0 => Err((close_code::PROTOCOL_ERROR, "unexpected continuation".into())),
         0x1 => {
             if !fin {
-                return Err((close_code::PROTOCOL_ERROR, "fragmentation is not supported".into()));
+                return Err((
+                    close_code::PROTOCOL_ERROR,
+                    "fragmentation is not supported".into(),
+                ));
             }
             let text = String::from_utf8(payload)
                 .map_err(|_| (close_code::UNSUPPORTED, "invalid utf-8".into()))?;
             Ok(Some(Frame::Text(text)))
         }
-        0x2 => Err((close_code::UNSUPPORTED, "binary frames are not supported".into())),
+        0x2 => Err((
+            close_code::UNSUPPORTED,
+            "binary frames are not supported".into(),
+        )),
         0x8 => {
             if payload.len() < 2 {
                 return Ok(Some(Frame::Close(close_code::NORMAL, String::new())));
             }
             let code = u16::from_be_bytes([payload[0], payload[1]]);
-            let reason = String::from_utf8_lossy(&payload[2..]).chars().take(120).collect();
+            let reason = String::from_utf8_lossy(&payload[2..])
+                .chars()
+                .take(120)
+                .collect();
             Ok(Some(Frame::Close(code, reason)))
         }
         0x9 => Ok(Some(Frame::Ping(payload))),
@@ -290,7 +305,10 @@ impl Conn {
 
     /// Tier for capability checks; a guest is a Player with no account.
     pub fn tier(&self) -> Tier {
-        self.auth.as_ref().map(|auth| auth.tier).unwrap_or(Tier::Player)
+        self.auth
+            .as_ref()
+            .map(|auth| auth.tier)
+            .unwrap_or(Tier::Player)
     }
 
     /// The permission subject.
@@ -360,7 +378,10 @@ pub fn handle_text(app: &mut App, conn: &mut Conn, text: &str) -> (Vec<Value>, b
             if let Some(auth) = &conn.auth {
                 app.audit_denied(auth, "ws.command", &conn.room, capability);
             }
-            return (vec![error_frame(error.code(), error.public_message())], false);
+            return (
+                vec![error_frame(error.code(), error.public_message())],
+                false,
+            );
         }
     }
     match message {
@@ -368,7 +389,10 @@ pub fn handle_text(app: &mut App, conn: &mut Conn, text: &str) -> (Vec<Value>, b
         ClientMessage::Chat { text } => chat(app, conn, &text),
         ClientMessage::Emoji { emoji } => {
             if conn.room.is_empty() {
-                return (vec![error_frame("no_room", "сначала войдите в комнату")], false);
+                return (
+                    vec![error_frame("no_room", "сначала войдите в комнату")],
+                    false,
+                );
             }
             let allowed = ["👍", "🔥", "😂", "🎯", "👀", "💀"];
             if !allowed.contains(&emoji.as_str()) {
@@ -396,7 +420,10 @@ pub fn handle_text(app: &mut App, conn: &mut Conn, text: &str) -> (Vec<Value>, b
                 };
                 let is_host = room.session.host_user_id == user_id.unwrap_or_default();
                 if !is_host && !conn.tier().at_least(Tier::Admin) {
-                    (Vec::new(), Some(error_frame("forbidden", "начинать может хост")))
+                    (
+                        Vec::new(),
+                        Some(error_frame("forbidden", "начинать может хост")),
+                    )
                 } else {
                     let bank = if room.question_bank.is_empty() {
                         crate::rooms::starter_bank(&room.session.settings.topic)
@@ -455,7 +482,10 @@ pub fn handle_text(app: &mut App, conn: &mut Conn, text: &str) -> (Vec<Value>, b
             });
             let sid = conn.sid.clone();
             let result = match app.rooms.get_mut(&conn.room) {
-                Some(room) => room.session.activate_power(&sid, power, target.as_deref(), rewrite, now),
+                Some(room) => {
+                    room.session
+                        .activate_power(&sid, power, target.as_deref(), rewrite, now)
+                }
                 None => return (vec![error_frame("no_room", "комната не найдена")], false),
             };
             match result {
@@ -465,7 +495,10 @@ pub fn handle_text(app: &mut App, conn: &mut Conn, text: &str) -> (Vec<Value>, b
                     crate::transport::send_to(app, &conn.room, &conn.sid, &frame);
                     (Vec::new(), false)
                 }
-                Err(rejection) => (vec![error_frame(rejection.code(), rejection.message())], false),
+                Err(rejection) => (
+                    vec![error_frame(rejection.code(), rejection.message())],
+                    false,
+                ),
             }
         }
         ClientMessage::UsePowerUp { kind } => {
@@ -491,7 +524,10 @@ pub fn handle_text(app: &mut App, conn: &mut Conn, text: &str) -> (Vec<Value>, b
             if !conn.room.is_empty() {
                 leave_room(app, conn);
             }
-            (vec![obj! { "type" => "ghost_state", "data" => obj! { "ghost" => false } }], false)
+            (
+                vec![obj! { "type" => "ghost_state", "data" => obj! { "ghost" => false } }],
+                false,
+            )
         }
         ClientMessage::RoomControl(command) => room_command(app, conn, command),
     }
@@ -502,7 +538,10 @@ fn chat(app: &mut App, conn: &mut Conn, text: &str) -> (Vec<Value>, bool) {
         return (vec![error_frame("bad_text", "пустое сообщение")], false);
     };
     if conn.room.is_empty() {
-        return (vec![error_frame("no_room", "сначала войдите в комнату")], false);
+        return (
+            vec![error_frame("no_room", "сначала войдите в комнату")],
+            false,
+        );
     }
     let muted = conn
         .auth
@@ -561,7 +600,10 @@ fn join(app: &mut App, conn: &mut Conn, code: &str) -> (Vec<Value>, bool) {
         return (vec![error_frame("no_room", "комната не найдена")], false);
     };
     if room.locked {
-        return (vec![error_frame("locked", "комната закрыта для входа")], false);
+        return (
+            vec![error_frame("locked", "комната закрыта для входа")],
+            false,
+        );
     }
     let events = match room.attach(&conn.sid, user_id, &conn.name, ghost) {
         Ok(events) => events,
@@ -655,7 +697,10 @@ fn room_command(app: &mut App, conn: &mut Conn, command: RoomCommand) -> (Vec<Va
         RoomCommand::Kick { target } => {
             let events: Vec<Event> = match app.rooms.get_mut(&conn.room) {
                 Some(room) => {
-                    let sid = room.session.resolve(&target).map(|player| player.sid.clone());
+                    let sid = room
+                        .session
+                        .resolve(&target)
+                        .map(|player| player.sid.clone());
                     match sid {
                         Some(sid) if room.session.kick(&sid) => vec![Event::Players],
                         _ => vec![Event::Players],
@@ -669,7 +714,10 @@ fn room_command(app: &mut App, conn: &mut Conn, command: RoomCommand) -> (Vec<Va
         RoomCommand::Host { target } => {
             let events: Vec<Event> = match app.rooms.get_mut(&conn.room) {
                 Some(room) => {
-                    let sid = room.session.resolve(&target).map(|player| player.sid.clone());
+                    let sid = room
+                        .session
+                        .resolve(&target)
+                        .map(|player| player.sid.clone());
                     match sid {
                         Some(sid) if room.session.set_host(&sid) => vec![Event::Players],
                         _ => vec![Event::Players],
@@ -713,7 +761,10 @@ fn room_command(app: &mut App, conn: &mut Conn, command: RoomCommand) -> (Vec<Va
         RoomCommand::Team { target, team } => {
             let events: Vec<Event> = match app.rooms.get_mut(&conn.room) {
                 Some(room) => {
-                    let sid = room.session.resolve(&target).map(|player| player.sid.clone());
+                    let sid = room
+                        .session
+                        .resolve(&target)
+                        .map(|player| player.sid.clone());
                     match sid.and_then(|sid| room.session.player_mut(&sid)) {
                         Some(player) => {
                             player.team = Some(team.min(1));
@@ -818,10 +869,7 @@ mod tests {
     fn errors_are_shaped_like_the_client_expects() {
         let frame = error_frame("no_room", "комната не найдена");
         assert_eq!(frame.get("type").as_str(), Some("error"));
-        assert_eq!(
-            frame.get("data").get("code").as_str(),
-            Some("no_room")
-        );
+        assert_eq!(frame.get("data").get("code").as_str(), Some("no_room"));
     }
 }
 
@@ -858,8 +906,7 @@ mod flow_tests {
     }
 
     fn room(app: &mut App, code: &str, host: &Auth) {
-        let settings =
-            forgebrain_game::SessionSettings::for_mode(forgebrain_game::Mode::Classic);
+        let settings = forgebrain_game::SessionSettings::for_mode(forgebrain_game::Mode::Classic);
         let mut room = crate::rooms::Room::new(code, host.user_id, settings, 7, 0);
         room.question_bank = crate::rooms::starter_bank("code");
         app.rooms.insert(code.to_string(), room);
@@ -893,7 +940,9 @@ mod flow_tests {
             .cloned()
             .unwrap_or_default();
         assert!(
-            queued.iter().any(|frame| frame.contains("question_emitted")),
+            queued
+                .iter()
+                .any(|frame| frame.contains("question_emitted")),
             "{queued:?}"
         );
     }
@@ -904,11 +953,17 @@ mod flow_tests {
         let auth = account(&mut app, "host");
         room(&mut app, "ABC123", &auth);
         let mut host = conn(&mut app, auth, "s1");
-        handle_text(&mut app, &mut host, r#"{"type":"join_room","data":{"code":"ABC123"}}"#);
+        handle_text(
+            &mut app,
+            &mut host,
+            r#"{"type":"join_room","data":{"code":"ABC123"}}"#,
+        );
         handle_text(&mut app, &mut host, r#"{"type":"start_game"}"#);
 
         // Exactly what `ClientMessage::SubmitAnswer.to_value()` produces.
-        let wire = ClientMessage::SubmitAnswer { slot: 1 }.to_value().to_string();
+        let wire = ClientMessage::SubmitAnswer { slot: 1 }
+            .to_value()
+            .to_string();
         let (frames, close) = handle_text(&mut app, &mut host, &wire);
         assert!(!close);
         assert!(frames.is_empty(), "{frames:?}");
@@ -929,7 +984,11 @@ mod flow_tests {
         room(&mut app, "ABC123", &host_auth);
         let other = account(&mut app, "other");
         let mut guest = conn(&mut app, other, "s2");
-        handle_text(&mut app, &mut guest, r#"{"type":"join_room","data":{"code":"ABC123"}}"#);
+        handle_text(
+            &mut app,
+            &mut guest,
+            r#"{"type":"join_room","data":{"code":"ABC123"}}"#,
+        );
         let (frames, _) = handle_text(&mut app, &mut guest, r#"{"type":"start_game"}"#);
         let code = frames
             .first()
@@ -943,7 +1002,13 @@ mod flow_tests {
         let mut app = app();
         let auth = account(&mut app, "host");
         let mut host = conn(&mut app, auth, "s1");
-        for bad in ["", "{}", "[]", r#"{"type":"nope"}"#, r#"{"type":"join_room"}"#] {
+        for bad in [
+            "",
+            "{}",
+            "[]",
+            r#"{"type":"nope"}"#,
+            r#"{"type":"join_room"}"#,
+        ] {
             let (frames, close) = handle_text(&mut app, &mut host, bad);
             assert!(!close, "{bad}");
             let kind = frames
