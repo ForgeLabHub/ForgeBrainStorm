@@ -60,3 +60,24 @@ mock-server/package-lock.json
 .env
 .env.local
 .env.production
+
+# Секреты и credentials
+*.pem
+*.key
+*.cert
+secrets/
+credentials/
+*.credentials.json
+
+# Environment files (все варианты)
+.env.*
+.env-*
+
+# Database connection strings
+*database*.url
+*connection*.string
+
+# API keys и tokens (если случайно сохранены)
+*api_key*
+*api_secret*
+*access_token*

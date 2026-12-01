@@ -170,7 +170,7 @@ Install Command: npm install
 
 ```bash
 # Database (Supabase)
-DATABASE_URL=postgresql://postgres.[PROJECT_REF]:REDACTED@aws-1-eu-central-1.pooler.supabase.com:5432/postgres
+DATABASE_URL=postgresql://postgres:[YOUR_PROJECT_REF]:[YOUR_PASSWORD]@aws-1-eu-central-1.pooler.supabase.com:5432/postgres
 
 # AI Provider (OpenRouter)
 OPENROUTER_API_KEY=sk-or-v1-your-key-here
