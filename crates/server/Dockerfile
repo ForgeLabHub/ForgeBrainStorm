@@ -39,7 +39,13 @@ COPY crates/storage/src/ crates/storage/src/
 COPY crates/server/src/ crates/server/src/
 COPY crates/server/config/ crates/server/config/
 COPY crates/server/migrations/ crates/server/migrations/
-RUN touch crates/server/src/main.rs && cargo build --release -p brainstorm
+# COPY can restore the sources' original (older) mtimes, and cargo would then
+# treat the empty stub artifacts as fresh. Drop the workspace artifacts so the
+# real code is definitely compiled.
+RUN cargo clean --release \
+        -p brainstorm -p forgebrain-domain -p forgebrain-protocol \
+        -p forgebrain-storage -p forgebrain-ai \
+    && cargo build --release -p brainstorm
 
 # ── Runtime ───────────────────────────────────────────────────
 FROM debian:bookworm-slim AS runtime
