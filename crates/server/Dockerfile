@@ -14,9 +14,20 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 
 # Every workspace member's manifest has to be present: cargo resolves the whole
-# graph even when it only builds one package. The lockfile then matches exactly
-# as committed, so no re-resolution (and no registry round-trip) is needed.
+# graph even when it only builds one package, and a member's path dependencies
+# have to be readable too. The lockfile then matches exactly as committed, so no
+# re-resolution (and no registry round-trip) is needed.
+#
+# The legacy crates are members even though this image does not ship them:
+# `crates/server` depends on `forgebrain-ai`, which depends on `forgebrain-domain`
+# and `forgebrain-storage`; cargo loads every manifest in the graph before it
+# decides what to build. Omitting any one of them fails with "failed to load
+# manifest for workspace member".
 COPY crates/server/Cargo.toml crates/server/Cargo.toml
+COPY crates/ai/Cargo.toml crates/ai/Cargo.toml
+COPY crates/domain/Cargo.toml crates/domain/Cargo.toml
+COPY crates/protocol/Cargo.toml crates/protocol/Cargo.toml
+COPY crates/storage/Cargo.toml crates/storage/Cargo.toml
 COPY crates/app/Cargo.toml crates/app/Cargo.toml
 COPY crates/frontend/Cargo.toml crates/frontend/Cargo.toml
 COPY crates/game/Cargo.toml crates/game/Cargo.toml

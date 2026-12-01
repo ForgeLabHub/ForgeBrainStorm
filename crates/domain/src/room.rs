@@ -583,9 +583,13 @@ impl Room {
         player.score = (player.score - points_refunded).max(0);
         player.answered = false;
         player.last_answer_points = None;
+        // Read what the caller needs *before* handing `self` back: the answer was
+        // just cleared, so this is always `false`. `touch()` borrows `self`
+        // mutably and cannot be called while `player` is alive.
+        let answered = player.answered;
 
         self.touch();
-        Some((points_refunded, player.answered))
+        Some((points_refunded, answered))
     }
 
     /// Magnet: Gain bonus points when other players answer correctly.
@@ -614,7 +618,7 @@ impl Room {
         }
 
         // Only works in team mode
-        if !matches!(self.settings.mode, GameMode::Team(_)) {
+        if !matches!(self.settings.mode, GameMode::Team) {
             return None;
         }
 
@@ -703,6 +707,11 @@ impl Room {
     }
 
     /// Reroll: Get a new question (replaces current one).
+    ///
+    /// `cheater_sid` is part of the public API (the server passes the actor for
+    /// the audit trail) but the reroll itself is room-wide: everyone gets the
+    /// next question, so there is nothing per-player to look up here.
+    #[allow(unused_variables)]
     pub fn reroll(&mut self, cheater_sid: &str) -> bool {
         if self.state != RoomState::Playing {
             return false;
