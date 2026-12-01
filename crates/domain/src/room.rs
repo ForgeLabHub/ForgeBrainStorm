@@ -502,8 +502,6 @@ impl Room {
         true
     }
 
-    /// Add an admin spectator to this room. They receive all broadcasts but
-    /// cannot interact as players.
     // ========================================================================
     // New 12 Cheat Powers (Phase 2)
     // ========================================================================
@@ -711,8 +709,7 @@ impl Room {
     /// `cheater_sid` is part of the public API (the server passes the actor for
     /// the audit trail) but the reroll itself is room-wide: everyone gets the
     /// next question, so there is nothing per-player to look up here.
-    #[allow(unused_variables)]
-    pub fn reroll(&mut self, cheater_sid: &str) -> bool {
+    pub fn reroll(&mut self, _cheater_sid: &str) -> bool {
         if self.state != RoomState::Playing {
             return false;
         }
@@ -745,7 +742,10 @@ impl Room {
     }
 
     /// Nova: Area-of-effect: everyone gets bonus points.
-    pub fn nova(&mut self, cheater_sid: &str, points: i64) -> usize {
+    ///
+    /// `_cheater_sid` is accepted to keep the power dispatch signatures uniform;
+    /// the effect targets every player, so the caster is not consulted.
+    pub fn nova(&mut self, _cheater_sid: &str, points: i64) -> usize {
         if self.state != RoomState::Playing {
             return 0;
         }
