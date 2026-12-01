@@ -66,7 +66,7 @@ pub fn room_control(
                 let fresh = forgebrain_game::Session::new(&code, host, settings, seed);
                 room.session = fresh;
                 room.closed = false;
-                if let Some(question) = number(&body, "question").ok() {
+                if let Ok(question) = number(&body, "question") {
                     diff.set("question", Value::from(question));
                 }
                 events.push(Event::StaffNotice {
@@ -163,14 +163,14 @@ pub fn edit_question(
         .map(|value| value as usize);
     let mut before = Value::Null;
     let mut changed = Vec::new();
-    let mut session_guard = {
+    let session_guard = {
         let room = app
             .rooms
             .get_mut(&code)
             .ok_or_else(|| ApiError::not_found("комната не найдена"))?;
         room
     };
-    let room: &mut crate::rooms::Room = &mut session_guard;
+    let room: &mut crate::rooms::Room = session_guard;
     if let (Some(text_value), Some(options)) = (&text_value, &options) {
         if options.len() < 2 || options.len() > 6 {
             return Err(ApiError::bad_request("вариантов должно быть 2–6"));
@@ -550,7 +550,7 @@ pub fn rollback(
         .json()
         .map_err(|error| ApiError::bad_request(error.message))?;
     let code = text(&body, "room")?.to_uppercase();
-    let checkpoint = number(&body, "checkpoint")?.abs() as u64;
+    let checkpoint = number(&body, "checkpoint")?.unsigned_abs();
     let Some(room) = app.rooms.get_mut(&code) else {
         return Err(ApiError::not_found("комната не найдена"));
     };

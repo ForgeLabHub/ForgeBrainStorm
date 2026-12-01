@@ -108,7 +108,7 @@ fn routes_parse_and_round_trip() {
 
 #[test]
 fn a_player_navigation_has_no_hidden_entries() {
-    let mut ui = player_in_room();
+    let ui = player_in_room();
     let html = ui.render_sidebar().to_html();
     for forbidden in ["Управление", "Owner", "/admin", "/owner"] {
         assert!(

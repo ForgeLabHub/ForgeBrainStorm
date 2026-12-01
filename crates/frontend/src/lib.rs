@@ -1801,17 +1801,7 @@ pub fn filter_palette(
         .collect();
     // Favourites first, then catalogue order.
     list.sort_by_key(|entry| {
-        let favourite = entry
-            .id
-            .parse::<Power>()
-            .err()
-            .is_none()
-            .then(|| {
-                Power::parse(entry.id)
-                    .map(|power| favourites.contains(&power))
-                    .unwrap_or(false)
-            })
-            .unwrap_or(false);
+        let favourite = Power::parse(entry.id).is_some_and(|power| favourites.contains(&power));
         if favourite {
             0
         } else {

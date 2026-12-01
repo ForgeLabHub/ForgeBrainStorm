@@ -1024,7 +1024,7 @@ mod tests {
 
     #[test]
     fn the_engine_refuses_what_it_cannot_do() {
-        let mut state = PowerState::new();
+        let state = PowerState::new();
         let mut request = activation(Power::Peek);
         request.question_live = false;
         assert_eq!(state.check(&request), Err(Rejection::NoQuestion));

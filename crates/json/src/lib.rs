@@ -37,9 +37,11 @@ use std::fmt::Write as _;
 pub const MAX_DEPTH: usize = 128;
 
 /// A JSON value.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Value {
-    /// `null`
+    /// `null` — also the `Default`, so a missing field is JSON `null` rather
+    /// than a special "absent" state every caller has to remember.
+    #[default]
     Null,
     /// `true` / `false`
     Bool(bool),
@@ -53,12 +55,6 @@ pub enum Value {
     Array(Vec<Value>),
     /// Object with sorted keys (deterministic, so digests are stable).
     Object(BTreeMap<String, Value>),
-}
-
-impl Default for Value {
-    fn default() -> Self {
-        Value::Null
-    }
 }
 
 impl Value {
@@ -202,6 +198,10 @@ impl Value {
     }
 
     /// Compact JSON.
+    ///
+    /// Call sites read `value.to_string()`, so this stays inherent and
+    /// [`Display`](std::fmt::Display) forwards to it.
+    #[allow(clippy::inherent_to_string_shadow_display)]
     pub fn to_string(&self) -> String {
         let mut out = String::with_capacity(64);
         write_value(&mut out, self, false);
@@ -464,6 +464,12 @@ fn write_escaped(out: &mut String, text: &str) {
         }
     }
     out.push('"');
+}
+
+impl std::fmt::Display for Value {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.to_string())
+    }
 }
 
 /// Parse failure with a byte offset.

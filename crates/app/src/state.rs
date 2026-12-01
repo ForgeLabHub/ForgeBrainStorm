@@ -14,7 +14,7 @@ use forgebrain_permissions::{Capability, Principal, Tier};
 
 use crate::crypto::{self, Rng};
 use crate::rooms::Room;
-use crate::store::{now_iso, now_secs, Store, UserRow};
+use crate::store::{now_iso, now_secs, AuditEntry, Store, UserRow};
 
 /// Name of the session cookie.
 pub const SESSION_COOKIE: &str = "fb_session";
@@ -256,16 +256,16 @@ impl App {
         let hash = crypto::hash_password(&password);
         let user = self.store.create_user(&username, &hash, Tier::Owner);
         let id = user.id;
-        self.store.audit(
-            id,
-            &username,
-            "system.bootstrap",
-            "user",
-            &id.to_string(),
-            "ok",
-            "first account created as Owner",
-            obj! { "tier" => "owner" },
-        );
+        self.store.audit(AuditEntry {
+            actor: id,
+            actor_name: &username,
+            action: "system.bootstrap",
+            target_kind: "user",
+            target: &id.to_string(),
+            result: "ok",
+            reason: "first account created as Owner",
+            diff: obj! { "tier" => "owner" },
+        });
         self.owner_ready = true;
     }
 
@@ -359,16 +359,16 @@ impl App {
         let user = self.store.create_user(&name, &hash, Tier::Player);
         let id = user.id;
         let public = user.to_public_value();
-        self.store.audit(
-            id,
-            &name,
-            "auth.register",
-            "user",
-            &id.to_string(),
-            "ok",
-            "",
-            Value::Null,
-        );
+        self.store.audit(AuditEntry {
+            actor: id,
+            actor_name: &name,
+            action: "auth.register",
+            target_kind: "user",
+            target: &id.to_string(),
+            result: "ok",
+            reason: "",
+            diff: Value::Null,
+        });
         let _ = self.store.save();
         Ok(UserRow {
             id,
@@ -437,16 +437,16 @@ impl App {
             user.last_seen = now_iso();
         }
         self.counters.logins.fetch_add(1, Ordering::Relaxed);
-        self.store.audit(
-            user_id,
-            &name,
-            "auth.login",
-            "user",
-            &user_id.to_string(),
-            "ok",
-            "",
-            Value::Null,
-        );
+        self.store.audit(AuditEntry {
+            actor: user_id,
+            actor_name: &name,
+            action: "auth.login",
+            target_kind: "user",
+            target: &user_id.to_string(),
+            result: "ok",
+            reason: "",
+            diff: Value::Null,
+        });
         let _ = self.store.save();
         Ok((
             Auth {
@@ -515,16 +515,16 @@ impl App {
                 revoked += 1;
             }
         }
-        self.store.audit(
-            auth.user_id,
-            &auth.username,
-            "auth.logout",
-            "session",
-            &auth.user_id.to_string(),
-            "ok",
-            &format!("{revoked} session revoked"),
-            Value::Null,
-        );
+        self.store.audit(AuditEntry {
+            actor: auth.user_id,
+            actor_name: &auth.username,
+            action: "auth.logout",
+            target_kind: "session",
+            target: &auth.user_id.to_string(),
+            result: "ok",
+            reason: &format!("{revoked} session revoked"),
+            diff: Value::Null,
+        });
         let _ = self.store.save();
     }
 
@@ -539,30 +539,30 @@ impl App {
         capability: Capability,
     ) {
         self.counters.denied.fetch_add(1, Ordering::Relaxed);
-        self.store.audit(
-            auth.user_id,
-            &auth.username,
+        self.store.audit(AuditEntry {
+            actor: auth.user_id,
+            actor_name: &auth.username,
             action,
-            "capability",
+            target_kind: "capability",
             target,
-            "denied",
-            &format!("missing {}", capability.as_str()),
-            obj! { "capability" => capability.as_str(), "tier" => auth.tier.as_str() },
-        );
+            result: "denied",
+            reason: &format!("missing {}", capability.as_str()),
+            diff: obj! { "capability" => capability.as_str(), "tier" => auth.tier.as_str() },
+        });
     }
 
     /// Record a successful privileged action.
     pub fn audit_ok(&mut self, auth: &Auth, action: &str, kind: &str, target: &str, diff: Value) {
-        self.store.audit(
-            auth.user_id,
-            &auth.username,
+        self.store.audit(AuditEntry {
+            actor: auth.user_id,
+            actor_name: &auth.username,
             action,
-            kind,
+            target_kind: kind,
             target,
-            "ok",
-            "",
+            result: "ok",
+            reason: "",
             diff,
-        );
+        });
     }
 
     // ── Diagnostics ─────────────────────────────────────────
@@ -833,6 +833,27 @@ impl From<forgebrain_permissions::PermissionError> for ApiError {
 }
 
 #[cfg(test)]
+impl App {
+    /// A deep-enough copy for tests that need two independent stores.
+    fn clone_for_test(&self) -> App {
+        App {
+            store: Store::from_value(&self.store.to_value()),
+            rooms: BTreeMap::new(),
+            approvals: ApprovalStore::new(),
+            operator: Operator::new(),
+            rng: Rng::seeded(9),
+            started_at: self.started_at,
+            counters: Counters::default(),
+            rate: RateLimiter::default(),
+            content_root: self.content_root.clone(),
+            world_paused: false,
+            base_url: self.base_url.clone(),
+            owner_ready: false,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -865,7 +886,7 @@ mod tests {
         let mut app = app();
         let owner = app.store.users.first().expect("owner").password.clone();
         assert!(owner.starts_with("pbkdf2-sha256$"));
-        assert!(crypto::verify_password("x", &owner) == false);
+        assert!(!crypto::verify_password("x", &owner));
         // Every stored hash is salted, so two apps never share one.
         let mut other = app.clone_for_test();
         other.store.users.clear();
@@ -1039,26 +1060,5 @@ mod tests {
             app.store.config.get("chat_enabled"),
             Some(&Value::Bool(false))
         );
-    }
-}
-
-#[cfg(test)]
-impl App {
-    /// A deep-enough copy for tests that need two independent stores.
-    fn clone_for_test(&self) -> App {
-        App {
-            store: Store::from_value(&self.store.to_value()),
-            rooms: BTreeMap::new(),
-            approvals: ApprovalStore::new(),
-            operator: Operator::new(),
-            rng: Rng::seeded(9),
-            started_at: self.started_at,
-            counters: Counters::default(),
-            rate: RateLimiter::default(),
-            content_root: self.content_root.clone(),
-            world_paused: false,
-            base_url: self.base_url.clone(),
-            owner_ready: false,
-        }
     }
 }

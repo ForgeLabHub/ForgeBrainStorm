@@ -27,7 +27,7 @@ thread_local! {
     /// The single client instance. Wasm is single-threaded by construction.
     static UI: RefCell<Ui> = RefCell::new(Ui::new());
     /// Replies handed to the host, kept alive until `fb_free`.
-    static REPLIES: RefCell<BTreeMap<usize, Vec<u8>>> = RefCell::new(BTreeMap::new());
+    static REPLIES: RefCell<BTreeMap<usize, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Apply one inbound event: a boot payload, a server frame, an input change, a

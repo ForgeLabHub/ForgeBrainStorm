@@ -50,7 +50,7 @@ impl UserRow {
     /// The only representation a player may ever see.
     pub fn to_public_value(&self) -> Value {
         obj! {
-            "id" => self.id.clone(),
+            "id" => self.id,
             "username" => self.username.clone(),
             "xp" => self.xp,
             "banned" => self.banned,
@@ -106,7 +106,7 @@ impl ApplicationRow {
     /// Wire form.
     pub fn to_value(&self) -> Value {
         obj! {
-            "id" => self.id.clone(),
+            "id" => self.id,
             "user_id" => self.user_id,
             "username" => self.username.clone(),
             "reason" => self.reason.clone(),
@@ -126,6 +126,26 @@ impl std::fmt::Display for ApplicationRow {
             self.id, self.username, self.status
         )
     }
+}
+/// One audit row to append. Built with struct-literal syntax so a caller
+/// cannot swap two same-typed arguments by accident.
+pub struct AuditEntry<'a> {
+    /// Numeric id of the account that acted (`0` for system events).
+    pub actor: i64,
+    /// Display name of the actor at the time of the action.
+    pub actor_name: &'a str,
+    /// Dotted action code, e.g. `room.pause` or `auth.login`.
+    pub action: &'a str,
+    /// What kind of thing the action touched: `room`, `user`, `session`, …
+    pub target_kind: &'a str,
+    /// Identifier of the target.
+    pub target: &'a str,
+    /// `ok`, `denied`, `error`, …
+    pub result: &'a str,
+    /// Why it happened, in the actor's words. Truncated to 400 chars.
+    pub reason: &'a str,
+    /// Structured before/after payload.
+    pub diff: Value,
 }
 
 /// An audit record. Append-only.
@@ -157,7 +177,7 @@ impl AuditRow {
     /// Wire form.
     pub fn to_value(&self) -> Value {
         obj! {
-            "id" => self.id.clone(),
+            "id" => self.id,
             "at" => self.at.clone(),
             "actor" => self.actor,
             "actor_name" => self.actor_name.clone(),
@@ -268,7 +288,7 @@ impl ApprovalRow {
             "arguments" => self.arguments.clone(),
             "summary" => self.summary.clone(),
             "status" => self.status.clone(),
-            "created_at" => self.created_at.clone(),
+            "created_at" => self.created_at,
             "expires_at" => self.expires_at,
         }
     }
@@ -535,29 +555,23 @@ impl Store {
     // ── Audit ───────────────────────────────────────────────
 
     /// Append an audit row.
-    pub fn audit(
-        &mut self,
-        actor: i64,
-        actor_name: &str,
-        action: &str,
-        target_kind: &str,
-        target: &str,
-        result: &str,
-        reason: &str,
-        diff: Value,
-    ) {
+    ///
+    /// Takes a struct rather than eight positional strings: two of the fields
+    /// are free-form text and three are short codes, which is exactly the shape
+    /// where a transposed argument compiles and silently corrupts the log.
+    pub fn audit(&mut self, entry: AuditEntry<'_>) {
         let id = self.next_id("audit");
         self.audit.push(AuditRow {
             id,
             at: now_iso(),
-            actor,
-            actor_name: actor_name.chars().take(64).collect(),
-            action: action.to_string(),
-            target_kind: target_kind.to_string(),
-            target: target.to_string(),
-            result: result.to_string(),
-            reason: reason.chars().take(400).collect(),
-            diff,
+            actor: entry.actor,
+            actor_name: entry.actor_name.chars().take(64).collect(),
+            action: entry.action.to_string(),
+            target_kind: entry.target_kind.to_string(),
+            target: entry.target.to_string(),
+            result: entry.result.to_string(),
+            reason: entry.reason.chars().take(400).collect(),
+            diff: entry.diff,
         });
         // The log is unbounded on purpose, but cap a single run at 50k rows so
         // a runaway client cannot exhaust the heap.
@@ -1111,20 +1125,20 @@ mod tests {
     fn the_audit_log_is_newest_first_and_filterable() {
         let mut store = memory();
         for index in 0..5 {
-            store.audit(
-                1,
-                "root",
-                if index % 2 == 0 {
+            store.audit(AuditEntry {
+                actor: 1,
+                actor_name: "root",
+                action: if index % 2 == 0 {
                     "room.pause"
                 } else {
                     "user.ban"
                 },
-                "room",
-                "ABC123",
-                "ok",
-                "test",
-                obj! { "index" => index },
-            );
+                target_kind: "room",
+                target: "ABC123",
+                result: "ok",
+                reason: "test",
+                diff: obj! { "index" => index },
+            });
         }
         let page = store.audit_page(None, None, 10);
         assert_eq!(page.len(), 5);
@@ -1144,16 +1158,16 @@ mod tests {
         let mut store = Store::open(&unique).expect("open");
         assert_eq!(store.version, SCHEMA_VERSION);
         let id = store.create_user("owner", "hash", Tier::Owner).id;
-        store.audit(
-            id,
-            "owner",
-            "system.boot",
-            "system",
-            "-",
-            "ok",
-            "",
-            Value::Null,
-        );
+        store.audit(AuditEntry {
+            actor: id,
+            actor_name: "owner",
+            action: "system.boot",
+            target_kind: "system",
+            target: "-",
+            result: "ok",
+            reason: "",
+            diff: Value::Null,
+        });
         store.save().expect("save");
 
         let reloaded = Store::open(&unique).expect("reload");

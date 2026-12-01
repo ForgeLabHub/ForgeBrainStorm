@@ -514,7 +514,7 @@ pub fn sanitize_text(raw: &str) -> Option<String> {
         .chars()
         .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
         .collect();
-    let filtered = filtered.replace('\n', " ").replace('\t', " ");
+    let filtered = filtered.replace(['\n', '\t'], " ");
     let collapsed = filtered.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim();
     if trimmed.is_empty() {
@@ -1131,7 +1131,7 @@ mod tests {
                 "{key}"
             );
             match endpoint.capability {
-                Some(capability) => assert!(!endpoint.public, "{key}: capability but public"),
+                Some(_capability) => assert!(!endpoint.public, "{key}: capability but public"),
                 None => assert!(endpoint.public, "{key}: no capability but not public"),
             }
         }

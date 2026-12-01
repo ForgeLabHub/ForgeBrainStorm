@@ -557,7 +557,7 @@ fn an_admin_can_control_a_room_and_the_change_is_broadcast() {
     // And audited with the actor.
     let row = admin.app.store.audit.last().unwrap();
     assert_eq!(row.action, "admin.room.control");
-    assert_eq!(row.reason.is_empty(), true);
+    assert!(row.reason.is_empty());
     assert_eq!(row.diff.get("reason").as_str(), Some("технический перерыв"));
 }
 

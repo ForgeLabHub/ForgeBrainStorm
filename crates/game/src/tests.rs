@@ -265,7 +265,7 @@ fn peek_reveals_the_answer_only_to_the_caster() {
         })
         .expect("reveal event");
     assert_eq!(reveal, 1);
-    assert_eq!(meter.get("budget_max").as_u64().is_some(), true);
+    assert!(meter.get("budget_max").as_u64().is_some());
 }
 
 #[test]
@@ -904,6 +904,37 @@ fn a_public_snapshot_never_carries_hidden_state() {
     assert!(value.get("players").as_array().is_some_and(|list| list
         .iter()
         .any(|player| player.get("shielded").as_bool() == Some(true))));
+}
+
+#[test]
+fn activating_a_power_emits_an_event_with_the_right_audience() {
+    // The events a power produces are the only thing the wires ever see, so
+    // check them where they are actually produced rather than on a literal.
+    let mut session = session();
+    let (events, _audit) = session
+        .activate_power("s-alice", Power::Blind, Some("bob"), None, 20)
+        .expect("blind lands");
+    let power_events = power_events(&events);
+    assert!(
+        !power_events.is_empty(),
+        "a successful power use must announce itself: {events:?}"
+    );
+    // The room learns who did what, and the audience is the room — not staff.
+    let used = events
+        .iter()
+        .find(|event| matches!(event, Event::PowerUsed { .. }))
+        .expect("a PowerUsed event");
+    assert_eq!(used.audience(), Audience::Room);
+    assert_eq!(
+        used.to_frame().get("data").get("player").as_str(),
+        Some("alice")
+    );
+    assert_eq!(
+        used.to_frame().get("data").get("power").as_str(),
+        Some("blind")
+    );
+    // And the effect actually landed on the target.
+    assert_eq!(session.answer("s-bob", 1, 21), Err(SessionError::Blinded));
 }
 
 #[test]

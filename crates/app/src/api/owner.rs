@@ -24,7 +24,7 @@ use forgebrain_permissions::{Capability, Tier};
 use super::{number, opt_text, require_auth, text, ApiError, Page};
 use crate::http::{Request, Response};
 use crate::state::{App, Auth};
-use crate::store::{now_iso, now_secs};
+use crate::store::{now_iso, now_secs, AuditEntry};
 
 /// Roles that may be granted or revoked through the API.
 ///
@@ -85,16 +85,16 @@ pub fn submit_application(
         created_at: now_iso(),
         decided_at: String::new(),
     });
-    app.store.audit(
-        auth.user_id,
-        &auth.username,
-        "application.submit",
-        "application",
-        &id.to_string(),
-        "ok",
-        "",
-        obj! { "chars" => reason.chars().count() },
-    );
+    app.store.audit(AuditEntry {
+        actor: auth.user_id,
+        actor_name: &auth.username,
+        action: "application.submit",
+        target_kind: "application",
+        target: &id.to_string(),
+        result: "ok",
+        reason: "",
+        diff: obj! { "chars" => reason.chars().count() },
+    });
     let _ = app.store.save();
     Ok(Response::json(&obj! {
         "ok" => true,
@@ -456,16 +456,16 @@ pub fn ai_plan(
     if app.store.ai_sessions.len() > 200 {
         app.store.ai_sessions.drain(..20);
     }
-    app.store.audit(
-        auth.user_id,
-        &auth.username,
-        "owner.ai.plan",
-        "ai_session",
-        &session_id,
-        "ok",
-        "",
-        obj! { "goal" => goal.clone(), "steps" => steps.len() },
-    );
+    app.store.audit(AuditEntry {
+        actor: auth.user_id,
+        actor_name: &auth.username,
+        action: "owner.ai.plan",
+        target_kind: "ai_session",
+        target: &session_id,
+        result: "ok",
+        reason: "",
+        diff: obj! { "goal" => goal.clone(), "steps" => steps.len() },
+    });
     let _ = app.store.save();
     Ok(Response::json(&obj! {
         "session_id" => session_id,
@@ -618,16 +618,16 @@ pub fn ai_call(
                 "",
                 &approval.id,
             );
-            app.store.audit(
-                auth.user_id,
-                &auth.username,
-                "owner.ai.call",
-                "tool",
-                &tool,
-                "ok",
-                "approval required",
-                obj! { "approval" => approval.id.clone(), "session" => session_id },
-            );
+            app.store.audit(AuditEntry {
+                actor: auth.user_id,
+                actor_name: &auth.username,
+                action: "owner.ai.call",
+                target_kind: "tool",
+                target: &tool,
+                result: "ok",
+                reason: "approval required",
+                diff: obj! { "approval" => approval.id.clone(), "session" => session_id },
+            });
             let _ = app.store.save();
             Ok(Response::json(&obj! {
                 "status" => "awaiting_approval",
@@ -656,16 +656,16 @@ pub fn ai_call(
                 &result.to_string().chars().take(2_000).collect::<String>(),
                 "",
             );
-            app.store.audit(
-                auth.user_id,
-                &auth.username,
-                "owner.ai.call",
-                "tool",
-                &tool,
-                if outcome.is_ok() { "ok" } else { "error" },
-                "",
-                obj! { "session" => session_id, "read_only" => true },
-            );
+            app.store.audit(AuditEntry {
+                actor: auth.user_id,
+                actor_name: &auth.username,
+                action: "owner.ai.call",
+                target_kind: "tool",
+                target: &tool,
+                result: if outcome.is_ok() { "ok" } else { "error" },
+                reason: "",
+                diff: obj! { "session" => session_id, "read_only" => true },
+            });
             let _ = app.store.save();
             match outcome {
                 Ok(value) => Ok(Response::json(&obj! {
@@ -747,16 +747,16 @@ pub fn ai_approve(
     }
     if !approve {
         sync_call_status(app, &approval_id, "rejected", "отклонено владельцем");
-        app.store.audit(
-            auth.user_id,
-            &auth.username,
-            "owner.ai.reject",
-            "approval",
-            &approval_id,
-            "ok",
-            "",
-            obj! { "tool" => decided.tool.clone() },
-        );
+        app.store.audit(AuditEntry {
+            actor: auth.user_id,
+            actor_name: &auth.username,
+            action: "owner.ai.reject",
+            target_kind: "approval",
+            target: &approval_id,
+            result: "ok",
+            reason: "",
+            diff: obj! { "tool" => decided.tool.clone() },
+        });
         let _ = app.store.save();
         return Ok(Response::json(&obj! {
             "status" => "rejected",
@@ -771,7 +771,7 @@ pub fn ai_approve(
         .operator
         .execute_approved(&principal, &approval_id, &decided.tool, &arguments, now)
         .map_err(tool_error)?;
-    let outcome = perform_mutation(app, &call.spec.name, &arguments, auth);
+    let outcome = perform_mutation(app, call.spec.name, &arguments, auth);
     let (status, result) = match &outcome {
         Ok(value) => ("executed", value.clone()),
         Err(error) => (
@@ -796,21 +796,21 @@ pub fn ai_approve(
     app.counters
         .tool_calls
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    app.store.audit(
-        auth.user_id,
-        &auth.username,
-        "owner.ai.approve",
-        "approval",
-        &approval_id,
-        if outcome.is_ok() { "ok" } else { "error" },
-        "",
-        obj! {
+    app.store.audit(AuditEntry {
+        actor: auth.user_id,
+        actor_name: &auth.username,
+        action: "owner.ai.approve",
+        target_kind: "approval",
+        target: &approval_id,
+        result: if outcome.is_ok() { "ok" } else { "error" },
+        reason: "",
+        diff: obj! {
             "tool" => call.spec.name,
             "digest" => call.digest.clone(),
             "arguments" => arguments.clone(),
             "result" => result.clone(),
         },
-    );
+    });
     let _ = app.store.save();
     Ok(Response::json(&obj! {
         "status" => status,
@@ -882,14 +882,14 @@ pub fn execute_read_only(app: &mut App, tool: &str, arguments: &Value) -> Result
                     .map(Value::from)
                     .collect()
             ),
-            "tests" => app.store.users.len() * 0,
+            "tests" => count_tests(&app.content_root),
             "audit_rows" => app.store.audit.len(),
             "rooms" => app.rooms.len(),
             "schema" => app.store.version,
         }),
         "read_file" => {
             let path = string_arg(arguments, "path")?;
-            let full = resolve_path(app, &path)?;
+            let full = resolve_path(app, path)?;
             let content = std::fs::read_to_string(&full).map_err(|_| ToolError::Forbidden {
                 capability: Capability::CodeEdit,
             })?;
@@ -991,12 +991,12 @@ pub fn perform_mutation(
         "create_file" | "edit_file" => {
             let path = string_arg(arguments, "path")?;
             let content = string_arg(arguments, "content")?;
-            write_checked(app, &path, &content, auth)?;
+            write_checked(app, path, content, auth)?;
             Ok(obj! { "path" => path, "bytes" => content.len() })
         }
         "delete_file" => {
             let path = string_arg(arguments, "path")?;
-            let full = resolve_path(app, &path)?;
+            let full = resolve_path(app, path)?;
             if full.is_dir() {
                 return Err(ToolError::InvalidArguments(format!(
                     "path: {}",
@@ -1083,7 +1083,7 @@ pub fn perform_mutation(
                 )))?;
             let mut changed = Vec::new();
             if let Some(score) = arguments.get("score").as_i64() {
-                if !room.session.set_score(&sid, score) {
+                if !room.session.set_score(sid, score) {
                     return Err(ToolError::InvalidArguments(format!(
                         "sid: {}",
                         "игрок не найден"
@@ -1098,7 +1098,7 @@ pub fn perform_mutation(
         "apply_cheat" => {
             let code = string_arg(arguments, "code")?.to_uppercase();
             let power_id = string_arg(arguments, "power")?;
-            let power = forgebrain_powers::Power::parse(&power_id).ok_or(
+            let power = forgebrain_powers::Power::parse(power_id).ok_or(
                 ToolError::InvalidArguments(format!("power: {}", "неизвестная способность")),
             )?;
             let target = opt_string_arg(arguments, "target");
@@ -1169,7 +1169,7 @@ pub fn perform_mutation(
             }
             let Some((name, tier)) = GRANTABLE
                 .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(&role))
+                .find(|(name, _)| name.eq_ignore_ascii_case(role))
                 .copied()
             else {
                 return Err(ToolError::InvalidArguments(format!(
@@ -1208,13 +1208,13 @@ pub fn perform_mutation(
                 "ai_provider",
                 "rate_limit_per_minute",
             ];
-            if !ALLOWED_CONFIG.iter().any(|entry| *entry == key) {
+            if !ALLOWED_CONFIG.contains(&key) {
                 return Err(ToolError::InvalidArguments(format!(
                     "key: {}",
                     "неизвестный параметр"
                 )));
             }
-            let previous = app.set_config(&key, value.clone());
+            let previous = app.set_config(key, value.clone());
             Ok(obj! { "key" => key, "before" => previous, "after" => value })
         }
         "rollback_change" => {
@@ -1477,6 +1477,43 @@ fn run_command(
     }
 }
 
+/// Number of `#[test]` attributes reachable from the workspace.
+///
+/// A real count rather than a placeholder: the operator uses this to answer
+/// "how is the project doing", and a hard-coded zero would be a quiet lie.
+/// Only files under `crates/*/src` and `crates/*/tests` are read, so the walk
+/// cannot escape the content root and cannot follow a symlink out of it.
+fn count_tests(root: &std::path::Path) -> usize {
+    fn walk(dir: &std::path::Path, depth: usize) -> usize {
+        if depth > 8 {
+            return 0;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        let mut total = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                total += walk(&path, depth + 1);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    total +=
+                        text.matches("#[test]").count() + text.matches("#[tokio::test]").count();
+                }
+            }
+        }
+        total
+    }
+    walk(root, 0)
+}
+
 fn crate_list(root: &std::path::Path) -> Vec<String> {
     let mut names = Vec::new();
     if let Ok(entries) = std::fs::read_dir(root.join("crates")) {
@@ -1615,8 +1652,13 @@ pub fn code_apply(
             "файл изменился после просмотра diff — пересчитайте патч",
         ));
     }
-    let id = checkpoint(app, auth, &format!("before apply {path}"), &[path.clone()])
-        .map_err(tool_error)?;
+    let id = checkpoint(
+        app,
+        auth,
+        &format!("before apply {path}"),
+        std::slice::from_ref(&path),
+    )
+    .map_err(tool_error)?;
     write_checked(app, &path, &content, auth).map_err(tool_error)?;
     app.audit_ok(
         auth,

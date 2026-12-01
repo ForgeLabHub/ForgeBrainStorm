@@ -495,10 +495,14 @@ impl Ui {
     }
 
     fn render_timer(&self, question: &LiveQuestion) -> Node {
+        let elapsed = question.remaining.min(question.limit);
         let percent = if question.limit == 0 {
             0
         } else {
-            ((question.remaining.min(question.limit) * 100) / question.limit) as u8
+            (elapsed
+                .saturating_mul(100)
+                .checked_div(question.limit)
+                .unwrap_or(0)) as u8
         };
         let danger = if question.remaining <= 5 {
             " timer--danger"

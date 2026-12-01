@@ -1029,7 +1029,6 @@ impl Session {
         let mode = self.settings.mode;
 
         let (correct, points, member_scored) = {
-            let mode = mode;
             let Some(player) = self.player_mut(sid) else {
                 return Err(SessionError::NoPlayer);
             };

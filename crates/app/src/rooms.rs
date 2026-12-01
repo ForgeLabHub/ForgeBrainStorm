@@ -325,7 +325,7 @@ pub fn starter_bank(topic: &str) -> Vec<Question> {
     let pool: Vec<(&str, [&str; 4], usize)> = match topic.to_lowercase().as_str() {
         "космос" | "space" => SPACE.iter().chain(EARTH.iter()).copied().collect(),
         "код" | "code" | "rust" => CODE.iter().chain(EARTH.iter()).copied().collect(),
-        _ => EARTH.iter().copied().collect(),
+        _ => EARTH.to_vec(),
     };
     for (index, (text, options, correct)) in pool.iter().enumerate() {
         if let Some(question) = Question::new(
