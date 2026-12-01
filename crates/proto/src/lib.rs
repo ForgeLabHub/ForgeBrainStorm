@@ -610,6 +610,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint::new("PATCH", "/api/me", Capability::ProfileUpdateSelf),
     Endpoint::new("GET", "/api/me/history", Capability::ProfileReadSelf),
     Endpoint::new("GET", "/api/powers", Capability::PowerBudgetRead),
+    Endpoint::new("POST", "/api/rooms/bots", Capability::BotSummon),
     Endpoint::new(
         "POST",
         "/api/applications",
@@ -636,6 +637,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint::new("POST", "/api/admin/game/question", Capability::GameControl),
     Endpoint::new("POST", "/api/admin/game/state", Capability::GameControl),
     Endpoint::new("POST", "/api/admin/powers/apply", Capability::PowerAdmin),
+    Endpoint::new("POST", "/api/admin/bots", Capability::BotDeploy),
     Endpoint::new("GET", "/api/admin/sessions", Capability::SessionsManage),
     Endpoint::new(
         "POST",

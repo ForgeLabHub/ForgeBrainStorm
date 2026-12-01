@@ -7,6 +7,7 @@ pub mod crypto;
 pub mod http;
 pub mod pump;
 pub mod render;
+pub mod rolecodes;
 pub mod rooms;
 pub mod server;
 pub mod state;

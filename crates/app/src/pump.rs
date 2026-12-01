@@ -23,12 +23,28 @@ pub fn tick(app: &mut App) {
                 continue;
             };
             room.session.tick(elapsed);
-            if room.session.phase == Phase::Playing {
-                // The round ends when the clock runs out, when everyone has
-                // answered, or when the last question has been revealed.
+            if room.session.phase == Phase::Playing && !app.world_paused {
+                // Bots answer through the same entry point a socket uses, so a
+                // bot can never bypass a rule. This is the whole of the bot
+                // "AI": the engine decided who answers and when, this only
+                // delivers it.
+                for sid in room.session.bots_ready_to_answer(elapsed) {
+                    let Some(choice) = room.session.bot_choice(&sid) else {
+                        continue;
+                    };
+                    match room.session.answer(&sid, choice, elapsed) {
+                        Ok(answered) => events.extend(answered),
+                        // A blinded or jinxed bot simply misses this window and
+                        // tries again next second, exactly like a human would.
+                        Err(_) => continue,
+                    }
+                }
+                // The engine already reveals the moment the last player answers
+                // (see `Session::answer`); the clock only has to end a round
+                // whose timer ran out.
                 let expired = room.session.remaining() == 0;
-                if expired && !app.world_paused {
-                    events = room.session.reveal();
+                if expired {
+                    events.extend(room.session.reveal());
                 }
             }
             // An empty room is closed rather than leaked.

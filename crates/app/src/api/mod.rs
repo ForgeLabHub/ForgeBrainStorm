@@ -144,6 +144,7 @@ fn route(
         },
         "/api/me/history" => auth::history(app, request, auth),
         "/api/leaderboard" => Ok(lobby::leaderboard(app)),
+        "/api/rooms/bots" => game::room_bots(app, request, auth),
         "/api/rooms" => match request.method.as_str() {
             "POST" => lobby::create_room(app, request, auth),
             _ => Ok(lobby::rooms(app)),
@@ -154,7 +155,7 @@ fn route(
         "/api/applications/mine" => Ok(owner::my_applications(app, auth)),
         // Admin
         "/api/admin/overview" => Ok(admin::overview(app)),
-        "/api/admin/users" => admin::users(app, request),
+        "/api/admin/users" => admin::users(app, request, auth),
         "/api/admin/users/moderate" => admin::moderate_user(app, request, auth),
         "/api/admin/users/reset" => admin::reset_user(app, request, auth),
         "/api/admin/users/:id" => admin::delete_user(app, request, auth),
@@ -164,12 +165,13 @@ fn route(
         "/api/admin/game/question" => game::edit_question(app, request, auth, false),
         "/api/admin/game/state" => game::edit_state(app, request, auth, false),
         "/api/admin/powers/apply" => game::apply_power(app, request, auth, false),
+        "/api/admin/bots" => game::deploy_bots(app, request, auth),
         "/api/admin/sessions" => Ok(admin::sessions(app, request)),
         "/api/admin/sessions/revoke" => admin::revoke_session(app, request, auth),
         "/api/admin/ai" => Ok(admin::ai_status(app)),
         "/api/admin/ai/switch" => admin::switch_ai(app, request, auth),
         "/api/admin/system" => Ok(Response::json(&app.system_status())),
-        "/api/admin/audit" => Ok(admin::audit(app, request)),
+        "/api/admin/audit" => admin::audit(app, request, auth),
         // Owner
         "/api/owner/applications" => Ok(owner::applications(app, request)),
         "/api/owner/applications/decide" => owner::decide_application(app, request, auth),

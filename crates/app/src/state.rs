@@ -159,6 +159,9 @@ pub struct App {
     pub base_url: String,
     /// Set once the owner account exists.
     pub owner_ready: bool,
+    /// Role codes from the environment. Empty means registration can only
+    /// create ordinary accounts.
+    pub role_codes: Vec<crate::rolecodes::RoleCode>,
 }
 
 impl App {
@@ -178,6 +181,7 @@ impl App {
             world_paused: false,
             base_url: "http://localhost".into(),
             owner_ready: false,
+            role_codes: crate::rolecodes::RoleCode::from_env(),
         };
         app.bootstrap_owner();
         app.restore_approvals();
@@ -225,32 +229,39 @@ impl App {
             world_paused: false,
             base_url: "http://localhost".into(),
             owner_ready: false,
+            role_codes: crate::rolecodes::RoleCode::from_env(),
         };
         app.bootstrap_owner();
         app
     }
 
-    /// Ensure exactly one Owner exists.
+    /// Ensure the deployment has an owner.
     ///
-    /// The first account is the Owner. Its password comes from
-    /// `FORGEBRAIN_OWNER_PASSWORD`, otherwise a random one is generated and
-    /// printed once to the log — never stored in the repository, never
-    /// recoverable from the API.
+    /// Ownership is earned exactly like the other privileged tiers: by
+    /// registering with the code from the environment
+    /// ([`crate::rolecodes::RoleCode::SOURCES`]). This method therefore creates
+    /// nothing when `FORGEBRAIN_OWNER_CODE` is unset — an unconfigured
+    /// deployment has no owner, which is safer than one with a guessable one.
+    ///
+    /// When the code *is* set the account is created here as well, so a fresh
+    /// deployment reaches a working state without a manual registration; the
+    /// code stays usable for whoever registers it instead.
     pub fn bootstrap_owner(&mut self) {
         if self.store.owner_count() > 0 {
             self.owner_ready = true;
             return;
         }
-        let password = std::env::var("FORGEBRAIN_OWNER_PASSWORD")
-            .ok()
-            .filter(|value| value.len() >= 12)
-            .unwrap_or_else(|| {
-                let generated = self.rng.token(18);
-                eprintln!(
-                    "[forgebrain] owner account created; generated password (shown once): {generated}"
-                );
-                generated
-            });
+        let Some(code) = self
+            .role_codes
+            .iter()
+            .find(|code| code.tier == Tier::Owner)
+            .map(|code| code.code.clone())
+        else {
+            // No owner code configured: no owner. Registration with
+            // `FORGEBRAIN_OWNER_CODE` is how one comes into being.
+            return;
+        };
+        let password = code;
         let username =
             std::env::var("FORGEBRAIN_OWNER_USERNAME").unwrap_or_else(|_| "owner".into());
         let hash = crypto::hash_password(&password);
@@ -263,7 +274,7 @@ impl App {
             target_kind: "user",
             target: &id.to_string(),
             result: "ok",
-            reason: "first account created as Owner",
+            reason: "owner code configured",
             diff: obj! { "tier" => "owner" },
         });
         self.owner_ready = true;
@@ -314,7 +325,9 @@ impl App {
                 "имя: 2–24 символа, буквы, цифры, «_» и «-»",
             ));
         };
-        if password.chars().count() < 8 {
+        // A role code is exempt from the floor: the player did not choose it.
+        let is_code = crate::rolecodes::is_code(&self.role_codes, password);
+        if !is_code && password.chars().count() < 8 {
             return Err(ApiError::bad_request("пароль короче 8 символов"));
         }
         if password.len() > 200 {
@@ -355,9 +368,23 @@ impl App {
         if !open {
             return Err(ApiError::forbidden("регистрация закрыта"));
         }
+        // A registration is born with the tier its password earns. This is the
+        // only path to a privileged tier: registration has no tier parameter.
+        let earned =
+            crate::rolecodes::tier_for(&self.role_codes, password, self.store.owner_count() > 0);
+        let tier = earned.unwrap_or(Tier::Player);
+        if tier == Tier::Owner && self.store.owner_count() > 0 {
+            // tier_for already refuses this; the check stays as a belt and brace
+            // so a future caller cannot bypass it.
+            return Err(ApiError::conflict("владелец уже существует"));
+        }
         let hash = crypto::hash_password(password);
-        let user = self.store.create_user(&name, &hash, Tier::Player);
+        let user = self.store.create_user(&name, &hash, tier);
         let id = user.id;
+        if tier == Tier::Owner {
+            // The owner code is now spent: it will not promote anyone else.
+            self.owner_ready = true;
+        }
         let public = user.to_public_value();
         self.store.audit(AuditEntry {
             actor: id,
@@ -378,7 +405,9 @@ impl App {
                 .unwrap_or_default()
                 .to_string(),
             password: String::new(),
-            tier: Tier::Player,
+            // The stored tier, not a default: registration is how a code
+            // becomes a role, and callers read this back.
+            tier,
             xp: 0,
             created_at: public
                 .get("created_at")
@@ -849,6 +878,7 @@ impl App {
             world_paused: false,
             base_url: self.base_url.clone(),
             owner_ready: false,
+            role_codes: self.role_codes.clone(),
         }
     }
 }
@@ -861,9 +891,23 @@ mod tests {
         App::in_memory(std::env::temp_dir())
     }
 
+    /// An app whose role codes are set explicitly, so no test depends on the
+    /// ambient environment.
+    fn app_with(codes: Vec<crate::rolecodes::RoleCode>) -> App {
+        let mut app = App::in_memory(std::env::temp_dir());
+        app.store.users.clear();
+        app.store.sessions.clear();
+        app.owner_ready = false;
+        app.role_codes = codes;
+        app
+    }
+
     #[test]
-    fn the_first_account_is_the_only_owner() {
-        let mut app = app();
+    fn the_owner_comes_from_the_configured_code() {
+        let code = crate::rolecodes::RoleCode::new("owner-code-1234", Tier::Owner).unwrap();
+        let mut app = app_with(vec![code]);
+        assert_eq!(app.store.owner_count(), 0, "no code, no owner");
+        app.bootstrap_owner();
         assert_eq!(app.store.owner_count(), 1);
         // A second bootstrap does nothing.
         app.bootstrap_owner();
@@ -881,19 +925,94 @@ mod tests {
     }
 
     #[test]
-    fn a_generated_owner_password_is_never_stored_in_clear() {
-        std::env::remove_var("FORGEBRAIN_OWNER_PASSWORD");
-        let mut app = app();
-        let owner = app.store.users.first().expect("owner").password.clone();
-        assert!(owner.starts_with("pbkdf2-sha256$"));
-        assert!(!crypto::verify_password("x", &owner));
+    fn an_unconfigured_deployment_has_no_owner() {
+        let mut app = app_with(Vec::new());
+        app.bootstrap_owner();
+        assert_eq!(app.store.owner_count(), 0);
+        assert!(!app.owner_ready);
+    }
+
+    #[test]
+    fn the_owner_code_is_never_stored_in_clear() {
+        let code = crate::rolecodes::RoleCode::new("owner-code-1234", Tier::Owner).unwrap();
+        let mut app = app_with(vec![code]);
+        app.bootstrap_owner();
+        let stored = app.store.users.first().expect("owner").password.clone();
+        assert!(stored.starts_with("pbkdf2-sha256$"));
+        // The stored bytes are a hash, not the code.
+        assert!(!stored.contains("owner-code-1234"));
+        assert!(!crypto::verify_password("x", &stored));
+        // It still verifies the code it came from, so the owner can log in.
+        assert!(crypto::verify_password("owner-code-1234", &stored));
         // Every stored hash is salted, so two apps never share one.
         let mut other = app.clone_for_test();
         other.store.users.clear();
         other.owner_ready = false;
         other.bootstrap_owner();
-        assert_ne!(owner, other.store.users[0].password);
-        let _ = &mut app;
+        assert_ne!(stored, other.store.users[0].password);
+    }
+
+    #[test]
+    fn registering_with_a_code_earns_its_tier() {
+        let codes = vec![
+            crate::rolecodes::RoleCode::new("owner-code-1234", Tier::Owner).unwrap(),
+            crate::rolecodes::RoleCode::new("admin-code-1234", Tier::Admin).unwrap(),
+            crate::rolecodes::RoleCode::new("cheater-code-1234", Tier::Cheater).unwrap(),
+        ];
+        let mut app = app_with(codes);
+        let plain = app
+            .register("anna", "ordinary-password", "1.0.0.1")
+            .expect("plain registration");
+        assert_eq!(plain.tier, Tier::Player);
+
+        let cheater = app
+            .register("bob", "cheater-code-1234", "1.0.0.2")
+            .expect("cheater registration");
+        assert_eq!(cheater.tier, Tier::Cheater);
+
+        let admin = app
+            .register("carol", "admin-code-1234", "1.0.0.3")
+            .expect("admin registration");
+        assert_eq!(admin.tier, Tier::Admin);
+
+        assert_eq!(app.store.owner_count(), 0, "the owner code was not used");
+        let owner = app
+            .register("dave", "owner-code-1234", "1.0.0.4")
+            .expect("owner registration");
+        assert_eq!(owner.tier, Tier::Owner);
+        assert!(app.owner_ready);
+    }
+
+    #[test]
+    fn the_owner_code_cannot_mint_a_second_owner() {
+        let codes = vec![crate::rolecodes::RoleCode::new("owner-code-1234", Tier::Owner).unwrap()];
+        let mut app = app_with(codes);
+        app.bootstrap_owner();
+        assert_eq!(app.store.owner_count(), 1);
+        // Someone else registers with the same code: no second owner.
+        let second = app
+            .register("mallory", "owner-code-1234", "6.6.6.6")
+            .expect("registration still succeeds");
+        assert_eq!(second.tier, Tier::Player);
+        assert_eq!(app.store.owner_count(), 1);
+    }
+
+    #[test]
+    fn a_short_code_is_not_a_privilege() {
+        // `RoleCode::new` refuses it, so a two-character "owner code" in the
+        // environment cannot exist in the first place.
+        assert!(crate::rolecodes::RoleCode::new("ab", Tier::Owner).is_none());
+    }
+
+    #[test]
+    fn a_code_bypasses_the_password_floor_but_a_short_password_does_not() {
+        let codes = vec![crate::rolecodes::RoleCode::new("admin-code-1234", Tier::Admin).unwrap()];
+        let mut app = app_with(codes);
+        // "short" is under eight characters and is not a code.
+        assert!(app.register("eve", "short", "7.7.7.7").is_err());
+        // The code itself is longer than eight, so this only proves it passes
+        // the floor it never reaches; what matters is that it is accepted.
+        assert!(app.register("frank", "admin-code-1234", "7.7.7.8").is_ok());
     }
 
     #[test]

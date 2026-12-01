@@ -839,6 +839,11 @@ impl Session {
         Ok(vec![Event::Players])
     }
 
+    /// How many seats are taken by players (bots included, ghosts excluded).
+    pub fn seated_count(&self) -> usize {
+        self.seated().count()
+    }
+
     /// How many bots are seated in this room.
     pub fn bot_count(&self) -> usize {
         self.players

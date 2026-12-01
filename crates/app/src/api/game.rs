@@ -577,3 +577,138 @@ pub fn rollback(
         &obj! { "ok" => true, "restored" => restored },
     ))
 }
+
+/// How many bots one `POST /api/rooms/bots` may add, and the ceiling for a
+/// staff drop. The engine cap is the backstop; this keeps one request from
+/// asking for a thousand.
+const MAX_BOTS_PER_REQUEST: usize = 20;
+
+/// `POST /api/rooms/bots` — fill your own room so you do not play alone.
+///
+/// Only the host may call this, and only in the lobby: a game already under way
+/// would be changed under the players' feet. Staff use `/api/admin/bots`, which
+/// has no such restriction.
+pub fn room_bots(
+    app: &mut App,
+    request: &Request,
+    auth: Option<&Auth>,
+) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
+    let code = text(&body, "room")?.to_uppercase();
+    let count = body
+        .get("count")
+        .as_i64()
+        .map(|n| n.clamp(0, MAX_BOTS_PER_REQUEST as i64) as usize)
+        .unwrap_or(1);
+    let Some(room) = app.rooms.get(&code) else {
+        return Err(ApiError::not_found("комната не найдена"));
+    };
+    if room.session.host_user_id != auth.user_id {
+        return Err(ApiError::forbidden(
+            "только хозяин комнаты может звать ботов",
+        ));
+    }
+    if room.session.phase != forgebrain_game::Phase::Lobby {
+        return Err(ApiError::conflict(
+            "ботов можно звать только в лобби — используйте панель",
+        ));
+    }
+    let (added, bots, seated) = {
+        let Some(room) = app.rooms.get_mut(&code) else {
+            return Err(ApiError::not_found("комната не найдена"));
+        };
+        let added = room.session.send_bot(count);
+        (added, room.session.bot_count(), room.session.seated_count())
+    };
+    let events = vec![forgebrain_game::Event::Players];
+    crate::transport::deliver(app, &code, &events, None);
+    app.audit_ok(
+        auth,
+        "room.bots.add",
+        "room",
+        &code,
+        obj! { "added" => added, "seated" => seated },
+    );
+    let _ = app.store.save();
+    Ok(Response::json(&obj! {
+        "ok" => true,
+        "added" => added,
+        "bots" => bots,
+        "seated" => seated,
+    }))
+}
+
+/// `POST /api/admin/bots` — drop bots into any room, in any phase.
+///
+/// This is the Cheater/Owner action: it reaches rooms the caller is not in. The
+/// same engine cap applies, so it cannot be used to flood a room.
+pub fn deploy_bots(
+    app: &mut App,
+    request: &Request,
+    auth: Option<&Auth>,
+) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
+    let count = body
+        .get("count")
+        .as_i64()
+        .map(|n| n.clamp(0, MAX_BOTS_PER_REQUEST as i64) as usize)
+        .unwrap_or(1);
+    // `room` targets one room; omitting it drops bots into every live room, which
+    // is the "chaos" reading of the power and is what staff asked for.
+    let target = opt_text(&body, "room").map(|code| code.to_uppercase());
+    let target_label = target.clone().unwrap_or_else(|| "*".to_string());
+    let codes: Vec<String> = match target {
+        Some(code) => {
+            if !app.rooms.contains_key(&code) {
+                return Err(ApiError::not_found("комната не найдена"));
+            }
+            vec![code]
+        }
+        None => app
+            .rooms
+            .iter()
+            .filter(|(_, room)| !room.closed)
+            .map(|(code, _)| code.clone())
+            .collect(),
+    };
+    let mut total = 0;
+    let mut per_room = Vec::new();
+    for code in &codes {
+        let added = {
+            let Some(room) = app.rooms.get_mut(code) else {
+                continue;
+            };
+            let added = room.session.send_bot(count);
+            total += added;
+            per_room.push(obj! {
+                "room" => code.clone(),
+                "added" => added,
+                "bots" => room.session.bot_count(),
+            });
+            added
+        };
+        if added > 0 {
+            let events = vec![forgebrain_game::Event::Players];
+            crate::transport::deliver(app, code, &events, None);
+        }
+    }
+    app.audit_ok(
+        auth,
+        "admin.bots.deploy",
+        "room",
+        &target_label,
+        obj! { "requested" => count, "added" => total },
+    );
+    let _ = app.store.save();
+    Ok(Response::json(&obj! {
+        "ok" => true,
+        "added" => total,
+        "rooms" => Value::Array(per_room),
+    }))
+}
