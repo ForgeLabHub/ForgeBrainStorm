@@ -19,11 +19,19 @@ concurrency:
 env:
   PYTHON_VERSION: "3.12"
 
+# Diagnostics: when a step fails, the step log lives on a host that is not
+# reachable from every environment (and `gh run view --log` returns EOF), so the
+# failure is also published as a PR comment and a commit status — both readable
+# through the REST API.
 jobs:
   rust:
     name: Rust formatting, build, Clippy and tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
     steps:
       - uses: actions/checkout@v4
       - name: Read the pinned toolchain
@@ -53,7 +61,15 @@ jobs:
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Check all targets
-        run: cargo check --workspace --all-targets --locked
+        run: |
+          set -o pipefail
+          cargo check --workspace --all-targets --locked 2>&1 | tee /tmp/check.log
+      - name: Report check failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "cargo check" /tmp/check.log
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
@@ -153,10 +169,23 @@ jobs:
     name: Rust image builds and answers /health
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
     steps:
       - uses: actions/checkout@v4
       - name: Build the image
-        run: docker build -f crates/server/Dockerfile -t forgebrain:ci .
+        run: |
+          set -o pipefail
+          docker build --progress=plain -f crates/server/Dockerfile -t forgebrain:ci . \
+            2>&1 | tee /tmp/docker.log
+      - name: Report image build failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "docker build" /tmp/docker.log
       - name: Run and probe
         run: |
           docker run -d --name forgebrain-ci -p 127.0.0.1:8080:8080 \
