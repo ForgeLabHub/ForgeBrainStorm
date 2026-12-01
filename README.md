@@ -73,7 +73,26 @@ frontend/ (SvelteKit, adapter-node)      crates/server/ (axum + tokio)
 - Модули: [docs/modules/](docs/modules/), контекст системы: [docs/architecture/system-context.md](docs/architecture/system-context.md).
 - Схема БД: [docs/database/storage.md](docs/database/storage.md).
 
-## Быстрый старт / Quick start
+## Новый рантайм: без базы и без внешних крейтов
+
+`crates/app` — это сервер, который не зависит ни от одного стороннего крейта:
+JSON, пароли, HTTP, WebSocket, игра и веб-клиент написаны на std. Он не требует
+PostgreSQL, Node или ключей ИИ, и он же отдаёт браузеру сам клиент.
+
+```bash
+./tools/dev/build_web.sh                       # wasm-клиент -> web/wasm/
+cargo run -p forgebrain-app                    # http://localhost:8787
+```
+
+При первом запуске печатается сгенерированный пароль владельца (или берите
+`FORGEBRAIN_OWNER_PASSWORD`); дальше в `var/forgebrain.json` лежит только хеш.
+Проверка живого сервера — `python3 tools/smoke_core.py --base http://localhost:8787`.
+
+Крейты: `json`, `permissions`, `powers`, `operator`, `game`, `proto`, `frontend`
+(wasm), `app` (сервер). Разделы ниже описывают прежний стек на Flask +
+SvelteKit + PostgreSQL: он остаётся в дереве, но рантаймом больше не является.
+
+## Быстрый старт / Quick start (прежний стек)
 
 Нужны: Rust 1.89+ (пин — `rust-toolchain.toml`), Node 20+, PostgreSQL 16+.
 

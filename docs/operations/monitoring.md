@@ -2,7 +2,7 @@
 
 | Сигнал | Где | Назначение |
 | --- | --- | --- |
-| `/health` | приложение | состояние процесса и обеих SQLite-баз |
+| `/api/health` | приложение | процесс жив, есть uptime, версия схемы и счётчики |
 | HEALTHCHECK контейнера | `docker-compose.yml`, `Dockerfile` | рестарт при зависании |
 | Логи | stdout, `app/logging_setup.py` | разбор инцидента, `LOG_LEVEL` |
 | Socket.IO-события | `app/realtime/*` | диагностика комнат и раундов |

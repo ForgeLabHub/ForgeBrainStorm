@@ -1,0 +1,18 @@
+[package]
+name = "forgebrain-frontend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The ForgeBrain web client: a dependency-free Rust MVU UI compiled to WebAssembly"
+license.workspace = true
+
+[lib]
+name = "forgebrain_frontend"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+forgebrain-json = { path = "../json" }
+forgebrain-permissions = { path = "../permissions" }
+forgebrain-powers = { path = "../powers" }
+forgebrain-proto = { path = "../proto" }

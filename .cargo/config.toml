@@ -4,3 +4,10 @@ xtask = "run --package xtask --"
 test-all = "test --workspace --all-targets"
 clippy-all = "clippy --workspace --all-targets -- -D warnings"
 build-all = "build --workspace --all-targets"
+# The web client is a separate target: `cargo web` == wasm build of the frontend.
+web = "build -p forgebrain-frontend --target wasm32-unknown-unknown --release"
+verify-core = "run --package xtask -- verify-core"
+
+[build]
+# Build artefacts stay out of the tree; the frontend bundles from target/.
+target-dir = "target"

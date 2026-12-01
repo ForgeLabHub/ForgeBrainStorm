@@ -1,0 +1,13 @@
+# Keep the build context small: the image builds from source, so nothing here
+# needs the artefacts of a local run.
+target/
+**/node_modules/
+.git/
+.github/
+web/wasm/*.wasm
+web/public/docs/
+frontend/build/
+frontend/.svelte-kit/
+data/
+var/
+*.log

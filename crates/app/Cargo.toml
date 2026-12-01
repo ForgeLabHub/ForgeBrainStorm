@@ -1,0 +1,25 @@
+[package]
+name = "forgebrain-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The ForgeBrain runtime: HTTP + WebSocket server, auth, rooms, owner console API, MCP operator"
+license.workspace = true
+
+[lib]
+name = "forgebrain_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "forgebrain"
+path = "src/main.rs"
+
+[dependencies]
+forgebrain-json = { path = "../json" }
+forgebrain-permissions = { path = "../permissions" }
+forgebrain-powers = { path = "../powers" }
+forgebrain-operator = { path = "../operator" }
+forgebrain-game = { path = "../game" }
+forgebrain-proto = { path = "../proto" }
+forgebrain-frontend = { path = "../frontend" }
+

@@ -1,0 +1,15 @@
+[package]
+name = "forgebrain-game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Authoritative game sessions: rooms, players, scoring, checkpoints and power effects"
+license.workspace = true
+
+[lib]
+name = "forgebrain_game"
+path = "src/lib.rs"
+
+[dependencies]
+forgebrain-json = { path = "../json" }
+forgebrain-powers = { path = "../powers" }
