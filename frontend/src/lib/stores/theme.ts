@@ -3,141 +3,98 @@ import { browser } from '$app/environment';
 
 export type Theme = 'dark' | 'light' | 'midnight' | 'sunset' | 'forest' | 'ocean';
 
+/**
+ * Цветовая палитра каждой темы.
+ *
+ * `preview` используется для миниатюры в профиле — это простые Tailwind-классы,
+ * которые не зависят от CSS-переменных и работают как статичный предпросмотр.
+ *
+ * Реальные цвета применяются через CSS-переменные (`--theme-*`),
+ * которые определены в `app.css` и переопределяются атрибутом `[data-theme]`.
+ */
 export interface ThemeColors {
-    name: Theme;
-    label: string;
-    bg: string;
-    bgSecondary: string;
-    bgTertiary: string;
-    text: string;
-    textSecondary: string;
-    accent: string;
-    accentHover: string;
-    border: string;
-    success: string;
-    warning: string;
-    error: string;
+	name: Theme;
+	label: string;
+	/** Иконка-эмодзи для быстрого узнавания. */
+	icon: string;
+	/** Миниатюра для превью в настройках (не влияет на реальные цвета). */
+	preview: {
+		bg: string;
+		accent: string;
+		border: string;
+	};
 }
 
 export const themes: Record<Theme, ThemeColors> = {
-    dark: {
-        name: 'dark',
-        label: 'Тёмная',
-        bg: 'bg-slate-900',
-        bgSecondary: 'bg-slate-800',
-        bgTertiary: 'bg-slate-700',
-        text: 'text-white',
-        textSecondary: 'text-slate-400',
-        accent: 'bg-blue-600',
-        accentHover: 'hover:bg-blue-500',
-        border: 'border-slate-700',
-        success: 'text-green-400',
-        warning: 'text-yellow-400',
-        error: 'text-red-400',
-    },
-    light: {
-        name: 'light',
-        label: 'Светлая',
-        bg: 'bg-white',
-        bgSecondary: 'bg-gray-100',
-        bgTertiary: 'bg-gray-200',
-        text: 'text-gray-900',
-        textSecondary: 'text-gray-600',
-        accent: 'bg-blue-600',
-        accentHover: 'hover:bg-blue-500',
-        border: 'border-gray-300',
-        success: 'text-green-600',
-        warning: 'text-yellow-600',
-        error: 'text-red-600',
-    },
-    midnight: {
-        name: 'midnight',
-        label: 'Полночь',
-        bg: 'bg-gray-900',
-        bgSecondary: 'bg-gray-800',
-        bgTertiary: 'bg-gray-700',
-        text: 'text-gray-100',
-        textSecondary: 'text-gray-400',
-        accent: 'bg-purple-600',
-        accentHover: 'hover:bg-purple-500',
-        border: 'border-gray-700',
-        success: 'text-green-400',
-        warning: 'text-yellow-400',
-        error: 'text-red-400',
-    },
-    sunset: {
-        name: 'sunset',
-        label: 'Закат',
-        bg: 'bg-gradient-to-br from-orange-900 to-red-900',
-        bgSecondary: 'bg-orange-800',
-        bgTertiary: 'bg-orange-700',
-        text: 'text-orange-50',
-        textSecondary: 'text-orange-200',
-        accent: 'bg-yellow-500',
-        accentHover: 'hover:bg-yellow-400',
-        border: 'border-orange-700',
-        success: 'text-green-300',
-        warning: 'text-yellow-300',
-        error: 'text-red-300',
-    },
-    forest: {
-        name: 'forest',
-        label: 'Лес',
-        bg: 'bg-gradient-to-br from-green-900 to-emerald-900',
-        bgSecondary: 'bg-green-800',
-        bgTertiary: 'bg-green-700',
-        text: 'text-green-50',
-        textSecondary: 'text-green-200',
-        accent: 'bg-emerald-500',
-        accentHover: 'hover:bg-emerald-400',
-        border: 'border-green-700',
-        success: 'text-green-300',
-        warning: 'text-yellow-300',
-        error: 'text-red-300',
-    },
-    ocean: {
-        name: 'ocean',
-        label: 'Океан',
-        bg: 'bg-gradient-to-br from-blue-900 to-cyan-900',
-        bgSecondary: 'bg-blue-800',
-        bgTertiary: 'bg-blue-700',
-        text: 'text-blue-50',
-        textSecondary: 'text-blue-200',
-        accent: 'bg-cyan-500',
-        accentHover: 'hover:bg-cyan-400',
-        border: 'border-blue-700',
-        success: 'text-green-300',
-        warning: 'text-yellow-300',
-        error: 'text-red-300',
-    },
+	dark: {
+		name: 'dark',
+		label: 'Тёмная',
+		icon: '🌙',
+		preview: { bg: 'bg-slate-950', accent: 'bg-blue-500', border: 'border-slate-700' },
+	},
+	light: {
+		name: 'light',
+		label: 'Светлая',
+		icon: '☀️',
+		preview: { bg: 'bg-white', accent: 'bg-blue-500', border: 'border-gray-300' },
+	},
+	midnight: {
+		name: 'midnight',
+		label: 'Полночь',
+		icon: '🌌',
+		preview: { bg: 'bg-indigo-950', accent: 'bg-purple-500', border: 'border-indigo-800' },
+	},
+	sunset: {
+		name: 'sunset',
+		label: 'Закат',
+		icon: '🌅',
+		preview: { bg: 'bg-orange-950', accent: 'bg-amber-500', border: 'border-orange-800' },
+	},
+	forest: {
+		name: 'forest',
+		label: 'Лес',
+		icon: '🌲',
+		preview: { bg: 'bg-emerald-950', accent: 'bg-emerald-500', border: 'border-emerald-800' },
+	},
+	ocean: {
+		name: 'ocean',
+		label: 'Океан',
+		icon: '🌊',
+		preview: { bg: 'bg-cyan-950', accent: 'bg-cyan-500', border: 'border-cyan-800' },
+	},
 };
 
+export const THEME_LIST = Object.keys(themes) as Theme[];
+
 function createThemeStore() {
-    const initialTheme: Theme = browser
-        ? (localStorage.getItem('theme') as Theme) || 'dark'
-        : 'dark';
+	const initialTheme: Theme = browser ? (localStorage.getItem('theme') as Theme) || 'dark' : 'dark';
 
-    const { subscribe, set } = writable<Theme>(initialTheme);
+	const { subscribe, set } = writable<Theme>(initialTheme);
 
-    return {
-        subscribe,
-        setTheme: (theme: Theme) => {
-            set(theme);
-            if (browser) {
-                localStorage.setItem('theme', theme);
-                document.documentElement.setAttribute('data-theme', theme);
-            }
-        },
-        loadTheme: () => {
-            if (browser) {
-                const saved = localStorage.getItem('theme') as Theme;
-                if (saved) {
-                    set(saved);
-                    document.documentElement.setAttribute('data-theme', saved);
-                }
-            }
-        },
-    };
+	function applyTheme(theme: Theme) {
+		if (!browser) return;
+		const root = document.documentElement;
+		root.setAttribute('data-theme', theme);
+		// Для совместимости: .dark класс для компонентов, которые его ожидают.
+		root.classList.toggle('dark', theme !== 'light');
+		localStorage.setItem('theme', theme);
+	}
+
+	return {
+		subscribe,
+		setTheme: (theme: Theme) => {
+			set(theme);
+			applyTheme(theme);
+		},
+		/** Вызывать при монтировании, чтобы синхронизировать DOM с хранилищем. */
+		init: () => {
+			if (browser) {
+				const saved = (localStorage.getItem('theme') as Theme) || 'dark';
+				set(saved);
+				applyTheme(saved);
+			}
+		},
+	};
 }
 
 export const themeStore = createThemeStore();

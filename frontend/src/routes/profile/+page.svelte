@@ -239,8 +239,9 @@
 										class="group rounded-xl border-2 p-4 text-left transition {selectedTheme === key ? 'border-blue-500 ring-2 ring-blue-500/50' : 'border-white/10 hover:border-white/30'}"
 									>
 										<div class="mb-2 flex gap-1">
-											<div class="h-6 w-6 rounded {theme.bg} border {theme.border}"></div>
-											<div class="h-6 w-6 rounded {theme.accent}"></div>
+											<div class="h-6 w-6 rounded {theme.preview.bg} border {theme.preview.border}"></div>
+											<div class="h-6 w-6 rounded {theme.preview.accent}"></div>
+											<span class="ml-auto text-lg">{theme.icon}</span>
 										</div>
 										<div class="text-sm font-medium text-white">{theme.label}</div>
 									</button>
