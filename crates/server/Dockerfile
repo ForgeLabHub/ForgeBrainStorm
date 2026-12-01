@@ -14,9 +14,19 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 
 # Every workspace member's manifest has to be present: cargo resolves the whole
-# graph even when it only builds one package. The lockfile then matches exactly
-# as committed, so no re-resolution (and no registry round-trip) is needed.
-COPY crates/server/Cargo.toml crates/server/Cargo.toml
+# graph even when it only builds one package, and a member's path dependencies
+# have to be readable too. The lockfile then matches exactly as committed, so no
+# re-resolution (and no registry round-trip) is needed.
+#
+# `ai`, `domain`, `protocol` and `storage` are workspace members even though this
+# image never compiles them: cargo loads every member manifest before it decides
+# what to build, and omitting one fails with "failed to load manifest for
+# workspace member". `crates/server` is *not* here — it is excluded from the
+# workspace (see ARCHITECTURE.md), so cargo never looks at it.
+COPY crates/ai/Cargo.toml crates/ai/Cargo.toml
+COPY crates/domain/Cargo.toml crates/domain/Cargo.toml
+COPY crates/protocol/Cargo.toml crates/protocol/Cargo.toml
+COPY crates/storage/Cargo.toml crates/storage/Cargo.toml
 COPY crates/app/Cargo.toml crates/app/Cargo.toml
 COPY crates/frontend/Cargo.toml crates/frontend/Cargo.toml
 COPY crates/game/Cargo.toml crates/game/Cargo.toml
@@ -27,24 +37,31 @@ COPY crates/powers/Cargo.toml crates/powers/Cargo.toml
 COPY crates/proto/Cargo.toml crates/proto/Cargo.toml
 COPY xtask/Cargo.toml xtask/Cargo.toml
 
-# Compile the dependency graph once against stub sources, so edits to the real
-# code do not invalidate ~400 crates. Every member needs a target file, including
-# the legacy crates, because their manifests are workspace members.
+# Warm the registry so a change to the runtime code does not re-download ~400
+# crates. `cargo fetch --locked` reads the lockfile and downloads what *all*
+# workspace members need, including the ones this image never compiles — which is
+# what makes the line below sufficient once the real sources arrive.
 #
-# The legacy crates keep these stubs: the image only ships the runtime, and
-# nothing in `forgebrain` links them.
+# Deliberately not `cargo build` here. Building the binary from stubs would
+# compile `crates/app` and its siblings against the empty `lib.rs` files, and
+# those artefacts are then reused for the real sources (see the mtime note on
+# the final build step). Nothing between here and the final step compiles the
+# runtime crates.
 RUN set -eu; \
-    for crate in ai domain protocol storage server app frontend game json \
+    for crate in ai domain protocol storage app frontend game json \
         operator permissions powers proto; do \
         mkdir -p "crates/$crate/src" && : > "crates/$crate/src/lib.rs"; \
-        if [ "$crate" = server ] || [ "$crate" = app ]; then \
+        if [ "$crate" = app ]; then \
             echo "fn main() {}" > "crates/$crate/src/main.rs"; \
         fi; \
     done; \
-    mkdir -p xtask/src crates/server/benches; \
+    mkdir -p xtask/src; \
     echo "fn main() {}" > xtask/src/main.rs; \
-    echo "fn main() {}" > crates/server/benches/performance.rs; \
-    cargo build --release --bin forgebrain
+    cargo fetch --locked
+
+# The wasm client embeds the power icons from `web/public/icons/` with
+# `include_str!`, so those files must exist before the frontend is compiled.
+COPY web/ web/
 
 # The real sources for the runtime. The legacy crates keep their stubs, so a
 # cargo `--bin forgebrain` build never pulls their (heavy, unused) dependencies.
@@ -56,9 +73,13 @@ COPY crates/operator/src/ crates/operator/src/
 COPY crates/permissions/src/ crates/permissions/src/
 COPY crates/powers/src/ crates/powers/src/
 COPY crates/proto/src/ crates/proto/src/
-# `COPY` restores the sources' original mtimes, so cargo can consider the stub
-# artefacts fresh. Drop only this package's artefacts and rebuild for real.
-RUN touch crates/app/src/main.rs \
+# `COPY` restores each file's original mtime from the checkout, which is *older*
+# than the stub artefacts created above. Cargo compares mtimes, concludes the
+# real sources are older than the artefacts built from the stubs, and links a
+# stub `forgebrain` — the build says "Finished" in 0.01 s and every import is
+# unresolved at link time. Cleaning is not enough: the fresh mtimes are what
+# makes cargo recompile. Verified both ways in a scratch copy.
+RUN find crates -name '*.rs' -exec touch {} + \
     && cargo clean --release -p forgebrain-app \
     && cargo build --release --bin forgebrain
 
@@ -68,7 +89,10 @@ RUN rustup target add wasm32-unknown-unknown \
     && cargo build --release -p forgebrain-frontend --target wasm32-unknown-unknown
 
 # ── Runtime ───────────────────────────────────────────────────
-FROM debian:bookworm-slim AS runtime
+# The runtime libc has to match the builder's. `rust:1.89-slim` is built on
+# trixie (glibc 2.41), so bookworm's 2.36 cannot load the binary at all:
+# "version `GLIBC_2.39' not found". Keep this tag in step with the builder.
+FROM debian:trixie-slim AS runtime
 
 ENV FORGEBRAIN_PORT=8080 \
     FORGEBRAIN_ROOT=/srv/forgebrain

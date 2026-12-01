@@ -176,7 +176,7 @@ async fn get_application(
 
     let application = applications::get(&state.pool, &id)
         .await?
-        .ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
+        .ok_or_else(|| AppError::NotFound("Application not found"))?;
 
     // If user is not the applicant and not owner/admin, deny
     if application.applicant_id != user.user_id && user.role != "owner" && user.role != "admin" {

@@ -19,11 +19,19 @@ concurrency:
 env:
   PYTHON_VERSION: "3.12"
 
+# Diagnostics: when a step fails, the step log lives on a host that is not
+# reachable from every environment (and `gh run view --log` returns EOF), so the
+# failure is also published as a PR comment and a commit status — both readable
+# through the REST API.
 jobs:
   rust:
     name: Rust formatting, build, Clippy and tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
     steps:
       - uses: actions/checkout@v4
       - name: Read the pinned toolchain
@@ -53,12 +61,36 @@ jobs:
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Check all targets
-        run: cargo check --workspace --all-targets --locked
+        run: |
+          set -o pipefail
+          cargo check --workspace --all-targets --locked 2>&1 | tee /tmp/check.log
+      - name: Report check failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "cargo check" /tmp/check.log
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee /tmp/clippy.log
+      - name: Report clippy failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "cargo clippy" /tmp/clippy.log
       - name: Tests
         # Tests that need a live database are #[ignore]d and require DATABASE_URL.
-        run: cargo test --workspace --locked
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked 2>&1 | tee /tmp/test.log
+      - name: Report test failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "cargo test" /tmp/test.log
 
   security-audit:
     name: Security audit (cargo audit)
@@ -153,15 +185,37 @@ jobs:
     name: Rust image builds and answers /health
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
     steps:
       - uses: actions/checkout@v4
       - name: Build the image
-        run: docker build -f crates/server/Dockerfile -t forgebrain:ci .
+        run: |
+          set -o pipefail
+          docker build --progress=plain -f crates/server/Dockerfile -t forgebrain:ci . \
+            2>&1 | tee /tmp/docker.log
+      - name: Report image build failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "docker build" /tmp/docker.log
       - name: Run and probe
         run: |
+          set -o pipefail
+          exec > >(tee /tmp/probe.log) 2>&1
           docker run -d --name forgebrain-ci -p 127.0.0.1:8080:8080 \
             -e FORGEBRAIN_OWNER_PASSWORD=ci-owner-password-1 \
             forgebrain:ci
+          # If the container dies on startup the port probe below only says
+          # "connection refused", so surface the real reason first.
+          sleep 3
+          echo "--- container state:"
+          docker inspect -f 'running={{.State.Running}} exit={{.State.ExitCode}}' forgebrain-ci || true
+          echo "--- container logs:"
+          docker logs forgebrain-ci 2>&1 || true
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
               echo "container healthy"; break
@@ -175,6 +229,12 @@ jobs:
             http://127.0.0.1:8080/app.css
           curl -fsS -o /dev/null -w 'wasm    %{http_code} %{size_download}B\n' \
             http://127.0.0.1:8080/wasm/forgebrain_frontend.wasm
+      - name: Report probe failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "docker probe" /tmp/probe.log
       - name: Container logs
         if: always()
         run: docker logs forgebrain-ci

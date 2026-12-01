@@ -231,7 +231,7 @@ async fn get_application(
 
     let app = applications::get(&state.pool, &id)
         .await?
-        .ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
+        .ok_or_else(|| AppError::NotFound("Application not found"))?;
 
     Ok(Json(app))
 }
@@ -430,7 +430,7 @@ async fn pause_game(
     let rooms = state.rooms.lock().await;
     let room = rooms
         .get(&id)
-        .ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
+        .ok_or_else(|| AppError::NotFound("Room not found"))?;
 
     // Pause the round timer
     // TODO: Implement actual pause logic in RoomService
@@ -646,12 +646,12 @@ async fn assign_role(
         .await?;
 
     let current_role = current_role
-        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?
+        .ok_or_else(|| AppError::NotFound("User not found"))?
         .0;
 
     // Prevent Owner from being demoted by anyone except themselves
     if current_role == "owner" && actor.user_id != user_id {
-        return Err(AppError::Forbidden("Cannot change Owner role".to_string()));
+        return Err(AppError::Forbidden("Cannot change Owner role"));
     }
 
     // Update user role

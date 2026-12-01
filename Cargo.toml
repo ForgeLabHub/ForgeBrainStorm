@@ -9,13 +9,19 @@ members = [
     "crates/proto",
     "crates/frontend",
     "crates/app",
-    "crates/server",
     "crates/ai",
     "crates/storage",
     "crates/domain",
     "crates/protocol",
     "xtask",
 ]
+# The legacy Rust server (`crates/server`, package `brainstorm`) is a member of
+# neither the build nor the test run. It is the pre-migration HTTP/WS layer and
+# its sources still target an older domain model (`Room.id`, `Room.game`,
+# `AppState.connections`) that `forgebrain-domain` no longer has, so it has never
+# compiled under this workspace. Everything it exposed is now served by
+# `crates/app`; see docs/ARCHITECTURE.md#legacy-server.
+exclude = ["crates/server"]
 default-members = ["crates/app"]
 
 [workspace.package]

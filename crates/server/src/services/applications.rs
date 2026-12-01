@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 /// Application row from the database.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ApplicationRow {
     pub id: String,
     pub applicant_id: i64,
@@ -307,7 +307,7 @@ pub async fn approve(
     .await?;
 
     let (app_id, applicant_id, app_type, status) =
-        app.ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
+        app.ok_or_else(|| AppError::NotFound("Application not found"))?;
 
     if status != "pending" {
         return Err(AppError::InvalidState(format!(
@@ -386,8 +386,7 @@ pub async fn reject(
             .fetch_optional(pool)
             .await?;
 
-    let (app_id, status) =
-        app.ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
+    let (app_id, status) = app.ok_or_else(|| AppError::NotFound("Application not found"))?;
 
     if status != "pending" {
         return Err(AppError::InvalidState(format!(
@@ -431,7 +430,7 @@ pub async fn withdraw(pool: &PgPool, id: &str, applicant_id: i64) -> AppResult<A
             .await?;
 
     let (app_id, owner_id, status) =
-        app.ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
+        app.ok_or_else(|| AppError::NotFound("Application not found"))?;
 
     if owner_id != applicant_id {
         return Err(AppError::Forbidden(
@@ -474,7 +473,7 @@ pub async fn revoke(
     .await?;
 
     let (app_id, applicant_id, app_type, status) =
-        app.ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
+        app.ok_or_else(|| AppError::NotFound("Application not found"))?;
 
     if status != "approved" {
         return Err(AppError::InvalidState(
