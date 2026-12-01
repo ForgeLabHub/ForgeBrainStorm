@@ -66,10 +66,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml has no channel"; exit 1; }
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@master
         with:
           # Read the pin rather than duplicating it (see the `rust` job).
-          toolchain: 1.97.0
+          toolchain: ${{ steps.toolchain.outputs.channel }}
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - name: Run security audit

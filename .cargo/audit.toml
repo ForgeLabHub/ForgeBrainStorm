@@ -1,0 +1,15 @@
+# cargo-audit reads this file automatically (CI runs a bare `cargo audit`).
+#
+# Cargo.lock records every optional dependency of a package, whether or not a
+# feature enables it, so `cargo audit` can flag crates this workspace never
+# compiles. The entries below are exactly that case: they are reachable only
+# through the SQLite and MySQL drivers of `sqlx`, and the workspace depends on
+# `sqlx` with `default-features = false` + `postgres` (see the root Cargo.toml).
+# Verify with `cargo tree --target all -i libsqlite3-sys` (prints nothing).
+[advisories]
+ignore = [
+    # libsqlite3-sys — bundled SQLite CVE; never built, Postgres only.
+    "RUSTSEC-2026-0459",
+    # rsa — Marvin timing attack; only sqlx-mysql's auth path uses it.
+    "RUSTSEC-2023-0071",
+]
