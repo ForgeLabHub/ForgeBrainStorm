@@ -31,6 +31,9 @@ pub mod power_up;
 pub mod proposal;
 pub mod role;
 pub mod room;
+pub mod permissions;
+pub mod application;
+pub mod owner;
 
 // Re-export commonly used types
 pub use mode::GameMode;
@@ -38,3 +41,6 @@ pub use player::Player;
 pub use proposal::{Proposal, ProposalType};
 pub use role::Role;
 pub use room::{Room, RoomSettings, RoomState};
+pub use permissions::{Permission, PermissionChecker, PermissionError};
+pub use application::{Application, ApplicationType, ApplicationStatus};
+pub use owner::{OwnerPower, GhostSession, OwnerAction};
