@@ -3,38 +3,72 @@
 	import {
 		TARGET_POWERS,
 		type CheatBudget,
+		type CheatCooldowns,
 		type CheatPowerKind,
 		type CheatTarget
 	} from '$lib/chat';
 
 	let {
 		budget,
+		cooldowns = {},
 		targets = [],
 		notice = '',
 		canUse = false,
 		onUse
 	}: {
 		budget: CheatBudget;
+		cooldowns?: CheatCooldowns;
 		targets?: CheatTarget[];
 		notice?: string;
 		canUse?: boolean;
 		onUse?: (power: CheatPowerKind, target: string | null, payload?: unknown) => void;
 	} = $props();
 
-	const META: Record<CheatPowerKind, { icon: IconName; label: string; hint: string }> = {
-		peek: { icon: 'eye', label: 'Подсмотреть', hint: 'Верный ответ видите только вы' },
-		freeze: { icon: 'hourglass', label: 'Заморозка', hint: '+10 секунд всем' },
-		steal: { icon: 'bolt', label: 'Кража', hint: '50 очков у лидера' },
-		double: { icon: 'spark', label: '×2', hint: 'Двойные очки за ответ' },
-		hijack: { icon: 'mask', label: 'Угон аккаунта', hint: 'Забрать очки игрока и выбить его' },
-		rewrite: { icon: 'pencil', label: 'Подмена вопроса', hint: 'Заменить вопрос на свой' },
-		mute: { icon: 'mute', label: 'Мут', hint: 'Заглушить чат игрока' },
-		jinx: { icon: 'skull', label: 'Проклятие', hint: 'Следующий ответ жертвы — 0 очков' },
-		leech: { icon: 'drain', label: 'Вампиризм', hint: '25 очков с каждого игрока' },
-		blind: { icon: 'blind', label: 'Ослепление', hint: 'Жертва не отвечает 10 секунд' },
-		swap: { icon: 'swap', label: 'Обмен', hint: 'Поменяться очками с лидером' },
-		hint: { icon: 'bulb', label: 'Подсказка', hint: 'Убрать два неверных варианта' }
+	type PowerMeta = { icon: IconName; label: string; hint: string; group: string };
+
+	/**
+	 * Every power the server knows. The whole palette is rendered so a cheater
+	 * sees what exists; a power with no budget left or on cooldown is disabled,
+	 * not hidden — hiding it makes the panel look broken.
+	 */
+	const META: Record<CheatPowerKind, PowerMeta> = {
+		peek: { icon: 'eye', label: 'Подсмотреть', hint: 'Верный ответ видите только вы', group: 'Информация' },
+		hint: { icon: 'bulb', label: 'Подсказка', hint: 'Убрать два неверных варианта', group: 'Информация' },
+		rewind: { icon: 'rewind', label: 'Откат', hint: 'Отменить свой ответ и ответить снова', group: 'Информация' },
+		crown: { icon: 'crown', label: 'Корона', hint: 'Бонус, если отстаёте и ответите не позже лидера', group: 'Информация' },
+		freeze: { icon: 'hourglass', label: 'Заморозка', hint: '+10 секунд всем', group: 'Время и форма' },
+		reroll: { icon: 'dice', label: 'Перемешать', hint: 'Перетасовать варианты для всех', group: 'Время и форма' },
+		rewrite: { icon: 'pencil', label: 'Подмена вопроса', hint: 'Заменить вопрос на свой', group: 'Время и форма' },
+		chaos: { icon: 'shuffle', label: 'Хаос', hint: 'Перемешать варианты соперникам', group: 'Время и форма' },
+		double: { icon: 'spark', label: '×2', hint: 'Двойные очки за ответ', group: 'Очки' },
+		overclock: { icon: 'gauge', label: 'Разгон', hint: 'Ответы считаются быстрее', group: 'Очки' },
+		steal: { icon: 'bolt', label: 'Кража', hint: '50 очков у лидера', group: 'Очки' },
+		hijack: { icon: 'mask', label: 'Угон аккаунта', hint: 'Забрать очки игрока и выбить его', group: 'Очки' },
+		leech: { icon: 'drain', label: 'Вампиризм', hint: '25 очков с каждого игрока', group: 'Очки' },
+		swap: { icon: 'swap', label: 'Обмен', hint: 'Поменяться очками с лидером', group: 'Очки' },
+		magnet: { icon: 'magnet', label: 'Магнит', hint: 'Верные ответы соперников приносят вам очки', group: 'Очки' },
+		nova: { icon: 'nova', label: 'Нова', hint: 'Бонус вам, ослепление остальным', group: 'Очки' },
+		portal: { icon: 'portal', label: 'Портал', hint: 'Перейти в другую команду', group: 'Позиция' },
+		shield: { icon: 'shield', label: 'Щит', hint: 'Поглотить следующую способность соперника', group: 'Защита' },
+		phantom: { icon: 'ghost', label: 'Скрытность', hint: 'Ваши действия не объявляют', group: 'Защита' },
+		blind: { icon: 'blind', label: 'Ослепление', hint: 'Жертва не отвечает 10 секунд', group: 'Атака' },
+		mute: { icon: 'mute', label: 'Мут', hint: 'Заглушить чат игрока', group: 'Атака' },
+		jinx: { icon: 'skull', label: 'Проклятие', hint: 'Следующий ответ жертвы — 0 очков', group: 'Атака' },
+		curse: { icon: 'hex', label: 'Сглаз', hint: 'Уменьшить бонус за серию у игрока', group: 'Атака' },
+		decoy: { icon: 'mirror', label: 'Ложная цель', hint: 'Комната увидит способность от другого', group: 'Атака' }
 	};
+
+	/** Groups in panel order. */
+	const GROUPS = ['Информация', 'Время и форма', 'Очки', 'Позиция', 'Защита', 'Атака'];
+
+	let grouped = $derived(
+		GROUPS.map((group) => ({
+			group,
+			powers: (Object.entries(META) as [CheatPowerKind, PowerMeta][]).filter(
+				([, meta]) => meta.group === group
+			)
+		})).filter((entry) => entry.powers.length > 0)
+	);
 
 	let victim = $state('');
 let hint = $state('');
@@ -44,8 +78,12 @@ let hint = $state('');
 	let correct = $state(0);
 
 	
+	function ready(power: CheatPowerKind): boolean {
+		return (cooldowns[power] ?? 0) <= 0;
+	}
+
 	function use(power: CheatPowerKind) {
-		if (!canUse || budget[power] <= 0) return;
+		if (!canUse || budget[power] <= 0 || !ready(power)) return;
 		if (TARGET_POWERS.includes(power)) {
 			if (!victim) {
 				hint = 'Сначала выберите жертву';

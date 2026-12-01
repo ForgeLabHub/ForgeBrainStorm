@@ -7,6 +7,8 @@
 | Запустить с нуля | [../BUILD.md](../BUILD.md) |
 | Что уже работает и как играть | [../README.md](../README.md) |
 | Правила режимов игры | [game-modes.md](game-modes.md) |
+| Роли и права | [roles.md](roles.md) |
+| Особые способности (`cheater`) | [cheat-powers.md](cheat-powers.md) |
 | Как устроен Rust-бэкенд | [rust-backend.md](rust-backend.md) |
 | Понять устройство продукта | [architecture/overview.md](architecture/overview.md) |
 | Устройство legacy-монолита | [architecture/system-context.md](architecture/system-context.md) |

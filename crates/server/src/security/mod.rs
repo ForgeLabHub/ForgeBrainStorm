@@ -12,8 +12,10 @@
 
 pub mod csrf;
 pub mod headers;
+pub mod ip_ban;
 pub mod rbac;
 pub mod validation;
 
 pub use csrf::CsrfProtection;
 pub use headers::SecurityHeaders;
+pub use ip_ban::{ClientIp, IpBanGuard};

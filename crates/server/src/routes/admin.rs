@@ -811,6 +811,14 @@ async fn set_role(
             "Только владелец может управлять ролью владельца",
         ));
     }
+    // The ladder, not just the owner case: an admin may demote someone to
+    // player, never mint a cheater or another admin. Without this an ordinary
+    // admin could create hidden accounts that survive their own demotion.
+    if !auth.role.can_assign_role(role) {
+        return Err(AppError::Forbidden(
+            "Недостаточно прав для выдачи этой роли",
+        ));
+    }
     // Changing your own role is how an admin locks themselves out; the owner is
     // not exempt either.
     if input.user_id == auth.user_id && role != auth.role {

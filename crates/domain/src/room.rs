@@ -325,6 +325,11 @@ impl Room {
             p.answered = false;
             p.answer_index = None;
             p.answer_time = None;
+            // A new question means a new option list: the shuffled view and the
+            // rewind snapshot both describe the question that just ended.
+            p.option_order = None;
+            p.last_answer = None;
+            p.bonus_this_question = 0;
         }
     }
 

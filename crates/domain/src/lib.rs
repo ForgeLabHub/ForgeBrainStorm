@@ -26,7 +26,9 @@
 pub mod application;
 pub mod chat;
 pub mod cheat;
+pub mod cheat_rules;
 pub mod client;
+pub mod effects;
 pub mod mode;
 pub mod owner;
 pub mod permissions;

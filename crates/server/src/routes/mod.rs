@@ -20,7 +20,7 @@ pub fn build_router(state: AppState) -> Router<AppState> {
         .nest("/api/auth", auth::routes(state.clone()))
         .nest("/api/admin", admin::routes(state.session_cache.clone()))
         .nest("/api/leaderboard", leaderboard::routes())
-        .nest("/api/rooms", rooms::routes())
+        .nest("/api/rooms", rooms::routes(state.clone()))
         .nest("/api/ai", ai::routes())
         .nest("/api/owner", owner::routes(state.session_cache.clone()))
         .nest("/api/profile", profile::routes())

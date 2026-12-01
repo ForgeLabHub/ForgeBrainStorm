@@ -14,6 +14,7 @@ use validator::Validate;
 use crate::domain::role::Role;
 use crate::error::{AppError, AppResult, ValidationError};
 use crate::middleware::auth::{SessionCache, SESSION_COOKIE};
+use crate::security::ClientIp;
 use crate::AppState;
 
 pub fn routes(state: AppState) -> Router<AppState> {
@@ -44,36 +45,20 @@ struct RegisterInput {
     password: String,
 }
 
-/// Role a registration receives: a configured secret code wins over the
-/// bootstrap username, which wins over the default player role.
-fn granted_role(settings: &crate::config::Settings, username: &str, password: &str) -> Role {
-    if let Some(code) = settings
-        .secret_role_codes
-        .iter()
-        .find(|entry| entry.code == password)
-    {
-        return Role::parse(&code.role).unwrap_or(Role::Cheater);
-    }
-    let name = username.trim();
-    if let Some(bootstrap) = settings.bootstrap_owner_username.as_deref() {
-        if bootstrap.trim().eq_ignore_ascii_case(name) {
-            return Role::Owner;
-        }
-    }
-    match settings.bootstrap_admin_username.as_deref() {
-        Some(bootstrap) if bootstrap.trim().eq_ignore_ascii_case(name) => Role::Admin,
-        _ => Role::Player,
-    }
+/// Role a registration receives.
+///
+/// Always [`Role::Player`]. Hidden roles (`cheater`, `admin`, `owner`) are only
+/// granted by an owner through `POST /api/admin/users/role`, or by an operator
+/// with direct database access, so no request body, shared code or username can
+/// promote an account. See `docs/roles.md`.
+fn granted_role() -> Role {
+    Role::Player
 }
 
-/// Secret codes are exempt from the password length floor, which only exists to
-/// stop players from choosing guessable passwords.
-fn password_floor_met(settings: &crate::config::Settings, password: &str) -> bool {
+/// Passwords must satisfy a floor: this is what stops a player from choosing a
+/// guessable password for an account that later receives a hidden role.
+fn password_floor_met(password: &str) -> bool {
     password.chars().count() >= 12
-        || settings
-            .secret_role_codes
-            .iter()
-            .any(|entry| entry.code == password)
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,20 +71,21 @@ struct LoginInput {
 
 async fn register(
     State(state): State<AppState>,
+    Extension(ClientIp(ip)): Extension<ClientIp>,
     jar: CookieJar,
     Json(input): Json<RegisterInput>,
 ) -> AppResult<impl IntoResponse> {
     input
         .validate()
         .map_err(|e| AppError::Validation(ValidationError::new("username", e.to_string())))?;
-    if !password_floor_met(&state.settings, &input.password) {
+    if !password_floor_met(&input.password) {
         return Err(AppError::Validation(ValidationError::new(
             "password",
             "Пароль: от 12 до 128 символов",
         )));
     }
 
-    let role = granted_role(&state.settings, &input.username, &input.password);
+    let role = granted_role();
 
     let salt =
         argon2::password_hash::SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
@@ -125,7 +111,7 @@ async fn register(
         }
     })?;
 
-    let token = create_session(state.db.pool(), user_id).await?;
+    let token = create_session(state.db.pool(), user_id, &ip).await?;
     let jar = set_session_cookie(jar, &token, &state);
     let user = fetch_user_response(state.db.pool(), user_id).await?;
 
@@ -136,6 +122,7 @@ async fn register(
 
 async fn login(
     State(state): State<AppState>,
+    Extension(ClientIp(ip)): Extension<ClientIp>,
     jar: CookieJar,
     Json(input): Json<LoginInput>,
 ) -> AppResult<impl IntoResponse> {
@@ -159,7 +146,7 @@ async fn login(
         return Err(AppError::Unauthorized);
     }
 
-    let token = create_session(state.db.pool(), user_id).await?;
+    let token = create_session(state.db.pool(), user_id, &ip).await?;
     let jar = set_session_cookie(jar, &token, &state);
     let user = fetch_user_response(state.db.pool(), user_id).await?;
 
@@ -197,14 +184,22 @@ async fn me(
 
 // ── Helpers ─────────────────────────────────────────────────
 
-async fn create_session(pool: &sqlx::PgPool, user_id: i64) -> AppResult<String> {
+async fn create_session(pool: &sqlx::PgPool, user_id: i64, ip: &str) -> AppResult<String> {
     let token = uuid::Uuid::new_v4().to_string();
+    // The column is `INET`, so a value Postgres cannot parse must not abort the
+    // login: resolve it first and store NULL when it is not an address.
+    let address = ip
+        .trim()
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .map(|addr| addr.to_string());
     sqlx::query(
-        "INSERT INTO sessions (token, user_id, expires_at)
-         VALUES ($1, $2, NOW() + INTERVAL '1 day')",
+        "INSERT INTO sessions (token, user_id, ip_address, expires_at)
+         VALUES ($1, $2, $3::inet, NOW() + INTERVAL '1 day')",
     )
     .bind(&token)
     .bind(user_id)
+    .bind(address)
     .execute(pool)
     .await?;
     Ok(token)

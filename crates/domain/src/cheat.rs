@@ -5,6 +5,8 @@
 //! (stealing points, freezing the clock) are applied by the server and then
 //! announced, exactly like ordinary power-ups.
 
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
 
 /// Points moved from the current leader to the cheater by [`CheatPower::Steal`].
@@ -25,10 +27,22 @@ pub const OVERCLOCK_SECS: u64 = 15;
 pub const PHANTOM_SECS: u64 = 20;
 /// Seconds of curse effect.
 pub const CURSE_SECS: u64 = 15;
-/// Crown bonus multiplier.
-pub const CROWN_MULTIPLIER: f64 = 1.5;
-/// Nova bonus points.
+/// Points `Crown` pays when the caster beats the leader's answer time.
+pub const CROWN_BONUS: i64 = 50;
+/// Points `Magnet` pays per correct answer by another player.
+pub const MAGNET_BONUS: i64 = 10;
+/// Seconds `Magnet` pays for.
+pub const MAGNET_SECS: u64 = 20;
+/// Seconds `Nova` blinds everyone else for.
+pub const NOVA_BLIND_SECS: u64 = 5;
+/// Points `Nova` adds to the caster.
 pub const NOVA_BONUS: i64 = 100;
+/// Ceiling on points cheat powers may add inside one question.
+///
+/// The mode owns its scoring scale; a bonus power may top it up, never replace
+/// it. Without a cap a stack of Magnet payouts and a Nova on the same question
+/// would out-earn every honest answer in the game.
+pub const MAX_CHEAT_BONUS_PER_QUESTION: i64 = 150;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -220,6 +234,16 @@ impl CheatPower {
         )
     }
 
+    /// Position in [`Self::ALL`], used to index the cooldown table.
+    pub fn index(self) -> usize {
+        // `ALL` lists every variant, so `position` always finds one; the
+        // fallback keeps the function total without an `unwrap`.
+        Self::ALL
+            .iter()
+            .position(|power| *power == self)
+            .unwrap_or(0)
+    }
+
     /// Parse a wire name; `None` for an unknown power.
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|power| power.as_str() == value)
@@ -364,6 +388,10 @@ pub struct CheatPowers {
     reroll: u8,
     decoy: u8,
     nova: u8,
+    /// When each power becomes usable again, indexed by [`CheatPower::index`].
+    /// A power declares its own cooldown in [`CheatPower::cooldown`]; the table
+    /// is what makes the declaration real.
+    ready_at: [Option<Instant>; 24],
 }
 
 impl Default for CheatPowers {
@@ -402,6 +430,7 @@ impl CheatPowers {
             reroll: CheatPower::Reroll.budget(),
             decoy: CheatPower::Decoy.budget(),
             nova: CheatPower::Nova.budget(),
+            ready_at: [None; 24],
         }
     }
 
@@ -503,6 +532,38 @@ impl CheatPowers {
             CheatPower::Nova => &mut self.nova,
         };
         *slot = slot.saturating_add(1).min(power.budget());
+        // The cooldown belongs to the effect, not to the click: a refunded use
+        // must not lock the power for the next ten seconds.
+        self.ready_at[power.index()] = None;
+    }
+
+    /// Seconds left before `power` may be used again; 0 means "now".
+    ///
+    /// Rounded up to at least one second while it is running, so the client
+    /// never shows "ready" for a power the server would still refuse.
+    pub fn cooldown_left(&self, power: CheatPower, now: Instant) -> u64 {
+        match self.ready_at[power.index()] {
+            Some(ready) if ready > now => ready.saturating_duration_since(now).as_secs().max(1),
+            _ => 0,
+        }
+    }
+
+    /// Start the cooldown of `power` after a successful use.
+    pub fn mark_used(&mut self, power: CheatPower, now: Instant) {
+        let secs = power.cooldown();
+        self.ready_at[power.index()] = (secs > 0).then(|| now + Duration::from_secs(secs));
+    }
+
+    /// Cooldowns as wire data, for the caster's own panel.
+    pub fn cooldowns_json(&self, now: Instant) -> serde_json::Value {
+        let mut map = serde_json::Map::new();
+        for power in CheatPower::ALL {
+            let left = self.cooldown_left(power, now);
+            if left > 0 {
+                map.insert(power.as_str().to_owned(), left.into());
+            }
+        }
+        serde_json::Value::Object(map)
     }
 
     /// Refill every power, e.g. when a rematch starts.

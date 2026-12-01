@@ -18,7 +18,9 @@
 		EMOJI_PALETTE,
 		TARGET_POWERS,
 		type ChatMessage,
+		type ActiveEffect,
 		type CheatBudget,
+		type CheatCooldowns,
 		type CheatPowerKind,
 		type CheatTarget,
 		type EmojiThrow
@@ -106,6 +108,40 @@
 	let finalLeaderboard: any[] | null = $state(null);
 	let powerUps: PowerUpKind[] = $state([]);
 	let cheatBudget: CheatBudget | null = $state(null);
+	let cheatCooldowns: CheatCooldowns = $state({});
+	// Display → canonical option mapping handed out by `chaos`. `null` means the
+	// player sees the question as written, so an answer index needs no
+	// translation before it is sent.
+	let optionOrder: number[] | null = $state(null);
+	let effects: ActiveEffect[] = $state([]);
+	let crownArmed = $state(false);
+	let questionIndex = $state(0);
+
+	const EFFECT_LABELS: Record<string, string> = {
+		shield: 'Щит',
+		chaos: 'Хаос',
+		overclock: 'Разгон',
+		phantom: 'Скрытность',
+		curse: 'Сглаз',
+		magnet: 'Магнит'
+	};
+
+	/** Options in the order this player sees them. */
+	let displayOptions: string[] = $derived.by(() => {
+		const current: Question | null = question;
+		const order: number[] | null = optionOrder;
+		if (!current) return [];
+		if (!order) return current.options;
+		return order.map((canonical) => current.options[canonical] ?? '');
+	});
+
+	/** Canonical index → what this player calls it. */
+	function toDisplayIndex(canonical: number | null | undefined): number | null {
+		if (typeof canonical !== 'number') return null;
+		if (!optionOrder) return canonical;
+		const found = optionOrder.indexOf(canonical);
+		return found === -1 ? canonical : found;
+	}
 	let myId = $state('');
 	let chatMessages = $state<ChatMessage[]>([]);
 	let chatMuted = $state(false);
@@ -436,9 +472,54 @@
 			// The server sends the full budget; the panel hides what is at zero.
 			cheatBudget =
 				powers && typeof powers.peek === 'number' ? (powers as CheatBudget) : null;
+			cheatCooldowns =
+				data?.cooldowns && typeof data.cooldowns === 'object'
+					? (data.cooldowns as CheatCooldowns)
+					: {};
 		});
 		ws.on('cheat_reveal', (data: any) => {
-			cheatReveal = typeof data?.correct_index === 'number' ? data.correct_index : null;
+			// The index is canonical; show it where this player sees it.
+			cheatReveal = toDisplayIndex(Number(data?.correct_index));
+		});
+		ws.on('options_shuffled', (data: any) => {
+			// Only the current question matters: an order from a question that
+			// already ended would mislabel the options.
+			if (typeof data?.index === 'number' && data.index !== questionIndex) return;
+			optionOrder = Array.isArray(data?.order) ? (data.order as number[]) : null;
+		});
+		ws.on('effect_applied', (data: any) => {
+			const kind = String(data?.kind ?? '');
+			const labels: Record<string, string> = {
+				shield: 'Щит поднят: следующая способность соперника будет поглощена',
+				overclock: 'Разгон: ответы считаются быстрее',
+				magnet: 'Магнит: верные ответы соперников приносят вам очки',
+				phantom: 'Скрытность: ваши действия не объявляют'
+			};
+			if (labels[kind]) cheatNotice = labels[kind];
+		});
+		ws.on('shield_blocked', (data: any) => {
+			cheatNotice = `Щит поглотил «${data?.power ?? ''}» от ${data?.by ?? 'соперника'}`;
+			effects = effects.filter((effect) => effect.kind !== 'shield');
+		});
+		ws.on('cursed', () => {
+			cheatNotice = 'Проклятие: бонус за серию уменьшен';
+		});
+		ws.on('rewound', () => {
+			cheatNotice = 'Ответ отменён: можно ответить снова';
+			selectedAnswer = null;
+			hiddenOptions = [];
+		});
+		ws.on('crown_paid', (data: any) => {
+			cheatNotice = `Корона: +${data?.points ?? 0} очков`;
+		});
+		ws.on('magnet_paid', (data: any) => {
+			cheatNotice = `Магнит: +${data?.points ?? 0} очков за ответ ${data?.from ?? 'соперника'}`;
+		});
+		ws.on('nova_fired', (data: any) => {
+			cheatNotice = `Нова: +${data?.points ?? 0} очков, ослеплено — ${data?.blinded ?? 0}`;
+		});
+		ws.on('decoy_sent', (data: any) => {
+			cheatNotice = `Ложная цель: комната увидит «${data?.power ?? ''}» от ${data?.subject ?? ''}`;
 		});
 		ws.on('cheat_armed', () => {
 			cheatNotice = 'Следующий верный ответ даст двойные очки';
@@ -462,6 +543,36 @@
 			}
 			if (data?.power === 'jinx') {
 				cheatNotice = `${data.target} проклят: следующий ответ — 0 очков`;
+			}
+			// `decoy` is a fake notice about someone else: never surface it as
+			// the caster's own result.
+			if (data?.power === 'decoy') return;
+			if (data?.power === 'chaos' && typeof data.targets === 'number') {
+				cheatNotice = `Хаос: варианты перемешаны у ${data.targets} игроков`;
+			}
+			if (data?.power === 'blind') {
+				cheatNotice = `${data.target} ослеплён на ${data.seconds} с`;
+			}
+			if (data?.power === 'curse') {
+				cheatNotice = `${data.target} проклят: бонус за серию уменьшен`;
+			}
+			if (data?.power === 'swap') {
+				cheatNotice = `Обмен с ${data.target}: ${data.from} → ${data.to}`;
+			}
+			if (data?.power === 'shield') {
+				cheatNotice = `Щит активен ${data.seconds} с`;
+			}
+			if (data?.power === 'crown') {
+				cheatNotice = 'Корона заряжена: ждём ваш верный ответ';
+			}
+			if (data?.power === 'reroll') {
+				cheatNotice = 'Варианты перемешаны заново';
+			}
+			if (data?.power === 'nova') {
+				cheatNotice = `Нова: +${data.points} очков, остальные ослеплены`;
+			}
+			if (data?.power === 'portal') {
+				cheatNotice = `Портал: вы в команде «${data.team}»`;
 			}
 		});
 		ws.on('chat_history', (data: any) => {
@@ -521,6 +632,12 @@
 			if (typeof data?.blind_seconds === 'number' && data.blind_seconds > 0) {
 				blindSeconds = data.blind_seconds;
 			}
+			// Timed effects (shield, overclock, magnet, phantom, curse) arrive
+			// with the status so a reload cannot wash them away.
+			if (data?.effects && Array.isArray(data.effects.active)) {
+				effects = data.effects.active as ActiveEffect[];
+				crownArmed = Boolean(data.effects.crown_armed);
+			}
 		});
 		ws.on('chat_locked', (data: any) => {
 			chatLocked = Boolean(data?.locked);
@@ -560,7 +677,12 @@
 			infoNotice = data ?? null;
 		});
 		ws.on('options_hidden', (data: any) => {
-			hiddenOptions = Array.isArray(data?.indexes) ? data.indexes : [];
+			// The server speaks canonical indexes; the buttons are drawn in this
+			// player's order.
+			const raw: number[] = Array.isArray(data?.indexes) ? data.indexes : [];
+			hiddenOptions = raw
+				.map((index) => toDisplayIndex(index))
+				.filter((index): index is number => index !== null);
 		});
 		ws.on('power_up_used', (data: any) => {
 			// The server owns the clock; mirror its extension locally.
@@ -581,6 +703,10 @@
 			question = { ...data.question, time_limit: data.time_limit || 30 };
 			questionSource = typeof data.source === 'string' ? data.source : '';
 			timeLeft = data.time_limit || 30;
+			// A new option list means any shuffle from the previous question is
+			// meaningless.
+			optionOrder = null;
+			if (typeof data.index === 'number') questionIndex = data.index;
 			selectedAnswer = null;
 			hiddenOptions = [];
 			cheatReveal = null;
@@ -593,8 +719,11 @@
 		ws.on('question_result', (data: any) => {
 			gamePhase = 'result';
 			stopTimer();
-			const correctIndex =
+			// Scoring speaks canonical indexes; the option the player clicked is a
+			// display position.
+			const canonicalCorrect =
 				typeof data.correct_index === 'number' ? data.correct_index : (data.correctIndex ?? 0);
+			const correctIndex = toDisplayIndex(canonicalCorrect) ?? canonicalCorrect;
 			lastResult = {
 				kind:
 					selectedAnswer === null
@@ -1239,11 +1368,30 @@
 					{#if cheatBudget}
 						<CheatPanel
 							budget={cheatBudget}
+							cooldowns={cheatCooldowns}
 							targets={cheatTargets}
 							notice={cheatNotice}
 							canUse={gamePhase === 'playing' && !eliminated}
 							onUse={useCheatPower}
 						/>
+						{#if effects.length > 0 || crownArmed}
+							<div class="mt-2 flex flex-wrap gap-1.5">
+								{#each effects as effect (effect.kind)}
+									<span
+										class="rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300"
+									>
+										{EFFECT_LABELS[effect.kind] ?? effect.kind} · {effect.seconds} с
+									</span>
+								{/each}
+								{#if crownArmed}
+									<span
+										class="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300"
+									>
+										Корона заряжена
+									</span>
+								{/if}
+							</div>
+						{/if}
 					{/if}
 
 					<!-- Question -->
@@ -1269,7 +1417,7 @@
 
 					<!-- Options -->
 					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 {blindSeconds > 0 ? 'pointer-events-none blur-sm' : ''}">
-						{#each question.options as option, i}
+						{#each displayOptions as option, i}
 							{@const isSelected = selectedAnswer === i}
 							{@const isHidden = hiddenOptions.includes(i)}
 							<button

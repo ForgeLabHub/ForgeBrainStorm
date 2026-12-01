@@ -36,11 +36,33 @@ export type CheatPowerKind =
 	| 'leech'
 	| 'blind'
 	| 'swap'
-	| 'hint';
+	| 'hint'
+	| 'chaos'
+	| 'shield'
+	| 'rewind'
+	| 'magnet'
+	| 'portal'
+	| 'overclock'
+	| 'phantom'
+	| 'curse'
+	| 'crown'
+	| 'reroll'
+	| 'decoy'
+	| 'nova';
 
 export type CheatBudget = Record<CheatPowerKind, number>;
 
+/** Seconds left before each power is usable again (absent means ready now). */
+export type CheatCooldowns = Partial<Record<CheatPowerKind, number>>;
+
+/** Timed effects the server tracks for one player. */
+export type EffectKind = 'shield' | 'chaos' | 'overclock' | 'phantom' | 'curse' | 'magnet';
+
+export type ActiveEffect = { kind: EffectKind; seconds: number };
+
+export type PlayerEffects = { active: ActiveEffect[]; crown_armed: boolean };
+
 /** Powers that need a victim picked from the player list. */
-export const TARGET_POWERS: CheatPowerKind[] = ['hijack', 'mute', 'jinx', 'blind'];
+export const TARGET_POWERS: CheatPowerKind[] = ['hijack', 'mute', 'jinx', 'blind', 'curse'];
 
 export type CheatTarget = { id: string; name: string };
