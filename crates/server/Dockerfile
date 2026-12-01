@@ -13,21 +13,10 @@ FROM rust:1.89-slim AS builder
 WORKDIR /build
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 
-# Trim the workspace to the runtime crates only. The manifests of the legacy
-# crates (server, ai, storage, domain, protocol) pull in axum, sqlx and their
-# transitive dependencies, which the runtime never links; building this image
-# should not need the network for a single one of them. CI's `rust` job still
-# builds and tests the full workspace — this file only has to produce a working
-# server image.
-#
-# `sed` is already in the base image: a python heredoc would need the interpreter.
-RUN sed -i '/^members = \[/,/^\]/c\
-members = [\
-    "crates/json", "crates/permissions", "crates/powers", "crates/operator",\
-    "crates/game", "crates/proto", "crates/frontend", "crates/app", "xtask",\
-]' Cargo.toml \
-    && grep -A3 '^members' Cargo.toml
-
+# Every workspace member's manifest has to be present: cargo resolves the whole
+# graph even when it only builds one package. The lockfile then matches exactly
+# as committed, so no re-resolution (and no registry round-trip) is needed.
+COPY crates/server/Cargo.toml crates/server/Cargo.toml
 COPY crates/app/Cargo.toml crates/app/Cargo.toml
 COPY crates/frontend/Cargo.toml crates/frontend/Cargo.toml
 COPY crates/game/Cargo.toml crates/game/Cargo.toml
@@ -39,18 +28,22 @@ COPY crates/proto/Cargo.toml crates/proto/Cargo.toml
 COPY xtask/Cargo.toml xtask/Cargo.toml
 
 # Compile the dependency graph once against stub sources, so edits to the real
-# code do not invalidate ~400 crates.
+# code do not invalidate ~400 crates. Every member needs a target file, including
+# the legacy crates, because their manifests are workspace members.
 #
-# The lockfile still lists the legacy crates, but they are no longer workspace
-# members here, so cargo ignores them — and, more importantly, ignores their
-# dependencies.
+# The legacy crates keep these stubs: the image only ships the runtime, and
+# nothing in `forgebrain` links them.
 RUN set -eu; \
-    for crate in app frontend game json operator permissions powers proto; do \
+    for crate in ai domain protocol storage server app frontend game json \
+        operator permissions powers proto; do \
         mkdir -p "crates/$crate/src" && : > "crates/$crate/src/lib.rs"; \
+        if [ "$crate" = server ] || [ "$crate" = app ]; then \
+            echo "fn main() {}" > "crates/$crate/src/main.rs"; \
+        fi; \
     done; \
-    echo "fn main() {}" > crates/app/src/main.rs; \
-    mkdir -p xtask/src; \
+    mkdir -p xtask/src crates/server/benches; \
     echo "fn main() {}" > xtask/src/main.rs; \
+    echo "fn main() {}" > crates/server/benches/performance.rs; \
     cargo build --release --bin forgebrain
 
 # The real sources for the runtime. The legacy crates keep their stubs, so a
