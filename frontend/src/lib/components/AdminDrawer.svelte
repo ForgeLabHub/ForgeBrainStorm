@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, type AdminAiStatus } from '$lib/api';
+	import { api, type AdminAiStatus, type AdminPlayerInfo } from '$lib/api';
 	import { confirmAction } from '$lib/confirm';
 
 	type RoomPlayer = { name: string; score: number; spectator?: boolean };
@@ -43,6 +43,9 @@
 let correctTouched = $state(false);
 
 	let announceDraft = $state('');
+
+	let info = $state<AdminPlayerInfo | null>(null);
+	let infoName = $state('');
 
 	const MODES = [
 		{ value: 'classic', label: 'Классика' },
@@ -153,6 +156,30 @@ let correctTouched = $state(false);
 
 	async function makeHost(name: string) {
 		await run('host', () => api.adminTakeHost(code, name), `${name} теперь хост`);
+	}
+
+	async function inspect(name: string) {
+		infoName = name;
+		info = null;
+		failure = '';
+		try {
+			const response = await api.adminPlayerInfo(code, { username: name });
+			info = response.player;
+		} catch (error) {
+			failure = error instanceof Error ? error.message : 'Не получилось';
+		}
+	}
+
+	async function showInfoToPlayer() {
+		if (!infoName) return;
+		await run(
+			'info-show',
+			async () => {
+				const response = await api.adminPlayerInfo(code, { username: infoName }, true);
+				info = response.player;
+			},
+			`Данные отправлены игроку ${infoName}`
+		);
 	}
 
 	async function takeHost() {
@@ -334,6 +361,9 @@ let correctTouched = $state(false);
 									</p>
 								</div>
 								<div class="flex shrink-0 gap-1">
+									<button type="button" onclick={() => inspect(player.name)} disabled={busy !== ''} class="rounded-lg border border-violet-500/30 bg-violet-500/10 px-2 py-1 text-[11px] text-violet-200 transition hover:bg-violet-500/20 disabled:opacity-50">
+										Инфо
+									</button>
 									<button type="button" onclick={() => makeHost(player.name)} disabled={busy !== ''} class="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300 transition hover:bg-white/10 disabled:opacity-50">
 										Хост
 									</button>
@@ -346,6 +376,53 @@ let correctTouched = $state(false);
 					{:else}
 						<p class="text-xs text-slate-500">В комнате пока никого нет.</p>
 					{/each}
+					{#if info}
+						<div class="rounded-xl border border-violet-500/30 bg-violet-500/5 p-3">
+							<div class="flex items-start justify-between gap-2">
+								<div class="min-w-0">
+									<p class="truncate text-sm font-semibold text-white">{info.display_name}</p>
+									<p class="text-[11px] text-slate-400">
+										{info.username || 'гость'} · {info.is_host ? 'хост' : 'игрок'}{info.is_spectator ? ' · наблюдает' : ''}{info.is_disconnected ? ' · отключён' : ''}
+									</p>
+								</div>
+								<button type="button" onclick={() => (info = null)} class="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300 transition hover:bg-white/10">
+									Закрыть
+								</button>
+							</div>
+							<dl class="mt-3 space-y-1 text-[11px]">
+								{#each [
+									['IP', info.client.ip],
+									['Страна', info.client.country],
+									['Регион', info.client.region],
+									['Город', info.client.city],
+									['Язык', info.client.language],
+									['Клиент', info.client.user_agent],
+									['Подключён', info.client.connected_at],
+									['В комнате', `${info.joined_secs} с`]
+								] as [label, value] (label)}
+									{#if value}
+										<div class="flex gap-2">
+											<dt class="w-20 shrink-0 text-slate-500">{label}</dt>
+											<dd class="min-w-0 break-words text-slate-200">{value}</dd>
+										</div>
+									{/if}
+								{/each}
+							</dl>
+							{#if !info.client.ip && !info.client.country}
+								<p class="mt-2 text-[11px] text-slate-500">
+									Прокси не передал ни адреса, ни страны — сервер видит только то, что прислал клиент.
+								</p>
+							{/if}
+							<button
+								type="button"
+								onclick={showInfoToPlayer}
+								disabled={busy !== ''}
+								class="mt-3 w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-50"
+							>
+								Показать это игроку
+							</button>
+						</div>
+					{/if}
 				</div>
 			{/if}
 

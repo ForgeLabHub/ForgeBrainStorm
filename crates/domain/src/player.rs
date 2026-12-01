@@ -5,6 +5,7 @@ use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::cheat::CheatPowers;
+use crate::client::ClientInfo;
 use crate::mode::{GameMode, SURVIVAL_LIVES};
 use crate::power_up::PowerUp;
 
@@ -62,6 +63,9 @@ pub struct Player {
     /// This player's own socket. Private events (a hand, hidden options) must
     /// not go through the room broadcast or everyone would see them.
     pub outbox: Option<UnboundedSender<String>>,
+    /// Where this socket connected from. Filled in at join time; a reload
+    /// replaces it with the new connection's data.
+    pub client: ClientInfo,
 }
 
 /// State that must survive a page reload. A reload opens a new socket, and
@@ -135,6 +139,7 @@ impl Player {
             hijacked: false,
             blind_until: None,
             outbox: None,
+            client: ClientInfo::default(),
         }
     }
 

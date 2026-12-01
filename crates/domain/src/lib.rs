@@ -25,6 +25,7 @@
 
 pub mod chat;
 pub mod cheat;
+pub mod client;
 pub mod mode;
 pub mod player;
 pub mod power_up;
@@ -33,6 +34,7 @@ pub mod role;
 pub mod room;
 
 // Re-export commonly used types
+pub use client::ClientInfo;
 pub use mode::GameMode;
 pub use player::Player;
 pub use proposal::{Proposal, ProposalType};

@@ -99,6 +99,31 @@
 	let connectionQuality: 'excellent' | 'good' | 'poor' | 'lost' = $state('excellent');
 	let pingLatency = $state(0);
 
+	// Admin "show this player what we know" notice: a card the admin can push to
+	// exactly this socket.
+	type InfoNotice = {
+		title?: string;
+		message?: string;
+		room?: { code?: string; topic?: string };
+		sent_at?: string;
+		player?: {
+			display_name?: string;
+			is_host?: boolean;
+			is_spectator?: boolean;
+			joined_secs?: number;
+			client?: {
+				ip?: string | null;
+				country?: string | null;
+				region?: string | null;
+				city?: string | null;
+				user_agent?: string | null;
+				language?: string | null;
+				connected_at?: string | null;
+			};
+		};
+	};
+	let infoNotice = $state<InfoNotice | null>(null);
+
 	type Proposal = {
 		id: string;
 		proposer_sid: string;
@@ -453,6 +478,9 @@
 		});
 		ws.on('announcement', (data: any) => {
 			if (data?.message) cheatNotice = data.message;
+		});
+		ws.on('player_info_notice', (data: any) => {
+			infoNotice = data ?? null;
 		});
 		ws.on('options_hidden', (data: any) => {
 			hiddenOptions = Array.isArray(data?.indexes) ? data.indexes : [];
@@ -855,6 +883,48 @@
 					<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
 				</svg>
 				<span>Переподключение...</span>
+			</div>
+		</div>
+	{/if}
+	{#if infoNotice}
+		<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+			<div class="w-full max-w-md rounded-2xl border border-violet-500/30 bg-slate-900/95 p-5 shadow-2xl">
+				<div class="flex items-start justify-between gap-3">
+					<div>
+						<p class="text-[11px] font-semibold uppercase tracking-wide text-violet-300">От администратора</p>
+						<h2 class="mt-1 text-lg font-bold text-white">{infoNotice.title || 'Ваши данные в игре'}</h2>
+					</div>
+					<button type="button" onclick={() => (infoNotice = null)} class="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs text-slate-300 transition hover:bg-white/10">
+						Закрыть
+					</button>
+				</div>
+				<p class="mt-2 text-sm text-slate-400">
+					{infoNotice.message || 'Такую информацию о вас видит сервер.'}
+				</p>
+				<dl class="mt-4 space-y-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
+					{#each [
+						['Комната', infoNotice.room?.code],
+						['Тема', infoNotice.room?.topic],
+						['IP', infoNotice.player?.client?.ip],
+						['Страна', infoNotice.player?.client?.country],
+						['Регион', infoNotice.player?.client?.region],
+						['Город', infoNotice.player?.client?.city],
+						['Язык', infoNotice.player?.client?.language],
+						['Клиент', infoNotice.player?.client?.user_agent],
+						['Подключение', infoNotice.player?.client?.connected_at],
+						['В игре', typeof infoNotice.player?.joined_secs === 'number' ? `${infoNotice.player?.joined_secs} с` : null]
+					] as [label, value] (label)}
+						{#if value}
+							<div class="flex gap-2">
+								<dt class="w-24 shrink-0 text-slate-500">{label}</dt>
+								<dd class="min-w-0 break-words text-slate-200">{value}</dd>
+							</div>
+						{/if}
+					{/each}
+				</dl>
+				<p class="mt-3 text-[11px] leading-relaxed text-slate-500">
+					Адрес и клиент берутся из заголовков подключения. Если вы за прокси или VPN, видно будет адрес прокси.
+				</p>
 			</div>
 		</div>
 	{/if}

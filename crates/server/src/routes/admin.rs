@@ -38,6 +38,7 @@ pub fn routes(session_cache: SessionCache) -> Router<AppState> {
         .route("/rooms/chat_clear", post(clear_chat))
         .route("/rooms/ability", post(room_ability))
         .route("/rooms/host", post(take_host))
+        .route("/rooms/player_info", post(player_info))
         .route("/rooms/settings", post(update_room_settings))
         .route("/rooms/question", post(edit_question))
         .route("/rooms/next", post(next_question))
@@ -173,6 +174,110 @@ struct HostInput {
     code: String,
     /// Player to hand the room to. Without it the admin keeps the room.
     username: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PlayerInfoInput {
+    code: String,
+    /// Player to look up; guests have no id, so a display name works too.
+    username: Option<String>,
+    user_id: Option<i64>,
+    /// Push the same card to that player's own screen as a notice.
+    #[serde(default)]
+    notify: bool,
+}
+
+/// Connection details the admin can see about a player in a room.
+///
+/// Everything here comes from headers the browser and the proxy in front of it
+/// already send; nothing is looked up externally. The same payload is what the
+/// player receives when the admin chooses to show it to them.
+async fn player_info(
+    Extension(auth): Extension<AuthContext>,
+    State(state): State<AppState>,
+    Json(input): Json<PlayerInfoInput>,
+) -> AppResult<impl IntoResponse> {
+    let code = input.code.to_uppercase();
+    let Some(room) = state.rooms.get_arc(&code) else {
+        return Err(AppError::NotFound("Комната не найдена"));
+    };
+
+    let needle = input
+        .username
+        .as_deref()
+        .map(|name| name.trim().to_lowercase())
+        .filter(|name| !name.is_empty());
+
+    let (player_json, notice, outbox) = {
+        let room = room.read();
+        let player = room
+            .players
+            .values()
+            .find(|player| {
+                input.user_id.is_some_and(|id| player.user_id == Some(id))
+                    || needle
+                        .as_deref()
+                        .is_some_and(|name| player.display_name.to_lowercase() == name)
+            })
+            .ok_or(AppError::NotFound("Игрок не в комнате"))?;
+
+        let info = serde_json::json!({
+            "sid": player.sid,
+            "username": player.username,
+            "display_name": player.display_name,
+            "user_id": player.user_id,
+            "is_host": player.user_id == Some(room.host_user_id),
+            "is_spectator": player.is_spectator,
+            "is_cheat": player.is_cheat,
+            "is_disconnected": player.is_disconnected(),
+            "team": player.team,
+            "score": player.score,
+            "joined_secs": player.joined_at.elapsed().as_secs(),
+            "client": player.client,
+        });
+
+        let notice = serde_json::json!({
+            "type": "player_info_notice",
+            "data": {
+                "title": "Ваши данные в игре",
+                "message": "Администратор показал, какую информацию о вас видит сервер.",
+                "room": { "code": code, "topic": room.settings.topic },
+                "player": info,
+                "sent_at": chrono::Utc::now().to_rfc3339(),
+            },
+        })
+        .to_string();
+
+        (info, notice, player.outbox.clone())
+    };
+
+    let notify_sent = if input.notify {
+        outbox
+            .map(|outbox| outbox.send(notice).is_ok())
+            .unwrap_or(false)
+    } else {
+        false
+    };
+
+    audit::log(
+        state.db.pool(),
+        auth.user_id,
+        &auth.username,
+        if notify_sent {
+            "player_info_show"
+        } else {
+            "player_info_view"
+        },
+        &code,
+        player_json["display_name"].as_str().unwrap_or_default(),
+    )
+    .await?;
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "notify_sent": notify_sent,
+        "player": player_json,
+    })))
 }
 
 /// Hand the room to the admin or to a chosen player, mid-game included. The

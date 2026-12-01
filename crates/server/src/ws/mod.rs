@@ -217,6 +217,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         player.is_spectator |= spectator;
                         player.is_cheat = auth.role.is_cheater();
                         player.outbox = Some(out_tx.clone());
+                        player.client = auth.client.clone();
                         room.players.insert(sid.clone(), player);
                         room.touch();
 

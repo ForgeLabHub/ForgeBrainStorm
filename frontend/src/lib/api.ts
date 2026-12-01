@@ -284,6 +284,16 @@ method: 'POST',
 body: JSON.stringify({ code, username })
 }),
 
+adminPlayerInfo: (
+code: string,
+target: { user_id?: number; username?: string },
+notify = false
+) =>
+request<{ ok: boolean; notify_sent: boolean; player: AdminPlayerInfo }>(
+'/api/admin/rooms/player_info',
+{ method: 'POST', body: JSON.stringify({ code, ...target, notify }) }
+),
+
 adminRoomSettings: (
 code: string,
 settings: {
@@ -416,6 +426,31 @@ chat_locked: boolean;
 chat_messages: number;
 question_source: string;
 players: AdminRoomPlayer[];
+}
+
+export interface PlayerClientInfo {
+ip?: string | null;
+country?: string | null;
+region?: string | null;
+city?: string | null;
+user_agent?: string | null;
+language?: string | null;
+connected_at?: string | null;
+}
+
+export interface AdminPlayerInfo {
+sid: string;
+username: string;
+display_name: string;
+user_id: number | null;
+is_host: boolean;
+is_spectator: boolean;
+is_cheat: boolean;
+is_disconnected: boolean;
+team: number | null;
+score: number;
+joined_secs: number;
+client: PlayerClientInfo;
 }
 
 export interface AdminSession {

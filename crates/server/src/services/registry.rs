@@ -58,11 +58,16 @@ impl RoomRegistry {
         // Generate a unique code using atomic insert to prevent race conditions
         let mut attempts = 0;
         let max_attempts = 100;
-        
+
         loop {
             let code = gen_code();
-            let room = Room::new(code.clone(), host_user_id, host_name.to_string(), settings.clone());
-            
+            let room = Room::new(
+                code.clone(),
+                host_user_id,
+                host_name.to_string(),
+                settings.clone(),
+            );
+
             // Use entry API for atomic check-and-insert
             use dashmap::mapref::entry::Entry;
             match self.rooms.entry(code.clone()) {

@@ -401,6 +401,25 @@ async fn ws_auth_middleware(
     // Validate session and get user context
     let auth_context = state.session_cache.get_or_load(session_token).await?;
 
+    // Stamp the connection details here rather than in the session cache: the
+    // cache is shared between sockets and would hand out a stale address.
+    let mut auth_context = auth_context;
+    let peer_ip = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip().to_string());
+    let headers = req
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_string(), value.to_string()))
+        })
+        .collect::<Vec<_>>();
+    auth_context.client = forgebrain_domain::ClientInfo::from_headers(headers, peer_ip);
+
     // Inject AuthContext into request extensions
     req.extensions_mut().insert(auth_context);
 
