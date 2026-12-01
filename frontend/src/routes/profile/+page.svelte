@@ -209,10 +209,8 @@
 
 						<!-- Avatar Selection -->
 						<div>
-							<label class="mb-2 block text-sm font-medium text-slate-300">
-								Аватар
-							</label>
-							<div class="grid grid-cols-6 gap-3">
+							<p class="mb-2 block text-sm font-medium text-slate-300">Аватар</p>
+							<div class="grid grid-cols-6 gap-3" role="group" aria-label="Аватар">
 								{#each avatarPresets as preset}
 									<button
 										onclick={() => selectAvatar(preset)}
@@ -233,10 +231,8 @@
 
 						<!-- Theme Selection -->
 						<div>
-							<label class="mb-2 block text-sm font-medium text-slate-300">
-								Тема оформления
-							</label>
-							<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+							<p class="mb-2 block text-sm font-medium text-slate-300">Тема оформления</p>
+							<div class="grid grid-cols-2 gap-3 sm:grid-cols-3" role="group" aria-label="Тема оформления">
 								{#each Object.entries(themes) as [key, theme]}
 									<button
 										onclick={() => selectTheme(key as Theme)}

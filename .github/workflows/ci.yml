@@ -118,7 +118,7 @@ jobs:
         env:
           SECRET_KEY: ci-secret-key-that-is-long-enough-000
           ADMIN_SECRET_KEY: "ci-admin-secret-key-000"
-          CHEAT_TESTER_CODE: "19112009"
+          CHEAT_TESTER_CODE: "ci-cheat-code-000"
           DATA_DIR: /tmp/brainstorm-ci
         run: |
           python - <<'PY'

@@ -10,19 +10,23 @@
    */
   export let hoverable: boolean = false;
   export let clickable: boolean = false;
+
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      dispatch('click', event);
+    }
+  }
 </script>
 
-<div
-  class="card"
-  class:hoverable
-  class:clickable
-  on:click
-  role={clickable ? 'button' : undefined}
-  tabindex={clickable ? 0 : undefined}
-  on:keydown={clickable ? (e) => e.key === 'Enter' && dispatch('click', e) : undefined}
->
-  <slot />
-</div>
+{#if clickable}
+  <div class="card clickable" class:hoverable role="button" tabindex="0" on:click on:keydown={onKeydown}>
+    <slot />
+  </div>
+{:else}
+  <div class="card" class:hoverable>
+    <slot />
+  </div>
+{/if}
 
 <script context="module" lang="ts">
   import { createEventDispatcher } from 'svelte';

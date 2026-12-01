@@ -22,11 +22,11 @@
   export let size: 'sm' | 'md' | 'lg' = 'md';
 </script>
 
-<div class="input-wrapper">
+<label class="input-wrapper">
   {#if label}
-    <label class="input-label">
+    <span class="input-label">
       {label}
-    </label>
+    </span>
   {/if}
   
   <input
@@ -49,7 +49,7 @@
       {error}
     </p>
   {/if}
-</div>
+</label>
 
 <style>
   .input-wrapper {

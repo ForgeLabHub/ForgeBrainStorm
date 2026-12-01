@@ -29,8 +29,8 @@
 	let target = $state('');
 	let peek = $state<{ question: string; options: string[]; correct_index: number } | null>(null);
 
-	let topicDraft = $state(topic);
-	let modeDraft = $state(mode);
+	let topicDraft = $state('');
+	let modeDraft = $state('');
 	let difficultyDraft = $state('medium');
 	let countDraft = $state(10);
 	let timerDraft = $state(30);
@@ -39,7 +39,7 @@
 
 	let questionDraft = $state('');
 	let optionDrafts = $state<string[]>(['', '', '', '']);
-	let correctDraft = $state(0);
+	let correctDraft = $state<number | null>(null);
 let correctTouched = $state(false);
 
 	let announceDraft = $state('');
@@ -52,16 +52,33 @@ let correctTouched = $state(false);
 		{ value: 'sandbox', label: 'Песочница' }
 	];
 
+	// The drawer opens over a live game, so it reads the room's real settings:
+	// saving must never silently rewrite the room with guessed defaults.
 	$effect(() => {
-		topicDraft = topic;
-		modeDraft = mode;
+		void (async () => {
+			try {
+				const detail = await api.adminRoomDetail(code);
+				topicDraft = detail.topic;
+				modeDraft = detail.mode;
+				difficultyDraft = detail.difficulty;
+				countDraft = detail.question_count;
+				timerDraft = detail.timer_secs;
+				providerDraft = detail.ai_provider ?? '';
+				if (!peek && detail.correct_index !== null) {
+					correctDraft = detail.correct_index;
+				}
+			} catch {
+				topicDraft = topic;
+				modeDraft = mode;
+			}
+		})();
 	});
 
 	$effect(() => {
 		if (currentQuestion) {
 			questionDraft = currentQuestion.question;
 			optionDrafts = [...currentQuestion.options];
-			correctDraft = peek?.correct_index ?? 0;
+			correctDraft = peek?.correct_index ?? null;
 			correctTouched = false;
 		}
 	});
@@ -118,6 +135,7 @@ let correctTouched = $state(false);
 					correct_index: number;
 				};
 				peek = result;
+				correctDraft = result.correct_index;
 			}
 		}, 'Готово');
 	}
@@ -170,7 +188,7 @@ let correctTouched = $state(false);
 				api.adminEditQuestion(code, {
 					question: questionDraft,
 					options,
-					correct_index: correctTouched ? correctDraft : undefined
+					correct_index: correctTouched && correctDraft !== null ? correctDraft : undefined
 				}),
 			'Вопрос обновлён у всех'
 		);
@@ -394,11 +412,9 @@ let correctTouched = $state(false);
 										<input
 											type="radio"
 											name="admin-correct"
-											checked={correctDraft === index}
-											onchange={() => {
-											correctDraft = index;
-											correctTouched = true;
-										}}
+											bind:group={correctDraft}
+											value={index}
+											onchange={() => (correctTouched = true)}
 											aria-label="Верный вариант {index + 1}"
 										/>
 										<input
@@ -409,6 +425,7 @@ let correctTouched = $state(false);
 									</div>
 								{/each}
 							</div>
+							<p class="mt-1 text-[11px] text-slate-500">Отметьте верный вариант, только если меняете его — иначе останется прежний.</p>
 							<button type="button" onclick={saveQuestion} disabled={busy !== ''} class="mt-2 w-full rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-50">
 								Обновить вопрос у всех
 							</button>

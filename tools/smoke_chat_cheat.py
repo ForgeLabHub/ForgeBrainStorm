@@ -8,6 +8,8 @@ the Svelte client uses. Run with the dev server up:
 
 import asyncio
 import json
+import os
+import pathlib
 import sys
 import time
 
@@ -16,8 +18,29 @@ import websockets
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:5000").rstrip("/")
 WS = BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws"
-CHEAT_CODE = "1778"
-ADMIN_CODE = "19112009"
+
+
+def role_codes():
+    """Registration codes from SECRET_ROLE_CODES, so no secrets live in git."""
+    raw = os.environ.get("SECRET_ROLE_CODES", "")
+    if not raw:
+        env_file = pathlib.Path(__file__).resolve().parent.parent / ".env"
+        if env_file.exists():
+            for line in env_file.read_text().splitlines():
+                if line.startswith("SECRET_ROLE_CODES="):
+                    raw = line.split("=", 1)[1]
+                    break
+    codes = {}
+    for entry in raw.split(","):
+        if ":" in entry:
+            code, role = entry.split(":", 1)
+            codes.setdefault(role.strip(), code.strip())
+    return codes
+
+
+_CODES = role_codes()
+CHEAT_CODE = _CODES.get("cheater", "")
+ADMIN_CODE = _CODES.get("admin", "")
 STAMP = str(int(time.time()))[-6:]
 
 

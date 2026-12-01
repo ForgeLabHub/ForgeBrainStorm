@@ -8,10 +8,10 @@ const adapter = process.env.VERCEL ? adapterVercel() : adapterNode();
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
-preprocess: vitePreprocess(),
-kit: {
-adapter
-}
+	preprocess: vitePreprocess(),
+	kit: {
+		adapter
+	}
 };
 
 export default config;

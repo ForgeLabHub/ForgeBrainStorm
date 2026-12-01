@@ -27,7 +27,8 @@
 </script>
 
 <!-- svelte-ignore a11y-mouse-events-have-key-events -->
-<div 
+<span
+  role="group"
   class="tooltip-wrapper"
   on:mouseenter={show}
   on:mouseleave={hide}
@@ -46,7 +47,7 @@
       <div class="tooltip-arrow"></div>
     </div>
   {/if}
-</div>
+</span>
 
 <style>
   .tooltip-wrapper {

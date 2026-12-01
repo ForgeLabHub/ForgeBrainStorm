@@ -94,6 +94,7 @@
       class="modal modal-{size}" 
       bind:this={modalElement}
       role="dialog"
+      tabindex="-1"
       aria-modal="true"
       aria-labelledby="modal-title"
       on:keydown={trapFocus}

@@ -98,7 +98,7 @@ class="group relative block overflow-hidden rounded-2xl border border-white/5 bg
 >
 <div class="relative z-10">
 <div class="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-white/5 text-2xl">
-<svelte:component this={feature.component} size={24} />
+<feature.component size={24} />
 </div>
 <h3 class="mb-2 text-xl font-bold text-white">{feature.title}</h3>
 <p class="text-sm leading-relaxed text-slate-400">{feature.text}</p>

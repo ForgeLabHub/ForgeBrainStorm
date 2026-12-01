@@ -922,9 +922,8 @@ async fn list_bans(State(state): State<AppState>) -> AppResult<impl axum::respon
 // ── Rooms ───────────────────────────────────────────────────
 
 async fn list_rooms(State(state): State<AppState>) -> AppResult<impl axum::response::IntoResponse> {
-    let mut rooms = state.rooms.list_public();
-    rooms.sort_by_key(|room| std::cmp::Reverse(room.player_count));
-    Ok(Json(rooms))
+    // Admins must see rooms the lobby hides, including ones nobody joined yet.
+    Ok(Json(state.rooms.list_all()))
 }
 
 #[derive(Deserialize)]
@@ -1077,8 +1076,15 @@ async fn room_detail(
         "topic": room.settings.topic,
         "mode": room.settings.mode,
         "difficulty": room.settings.difficulty,
-        "question_count": room.questions.len(),
+        "question_count": room.settings.question_count,
+        "questions_ready": room.questions.len(),
+        "num_options": room.settings.num_options,
+        "timer_secs": room.settings.timer_secs,
+        "max_players": room.settings.max_players,
+        "ai_provider": room.settings.ai_provider,
         "current_question": room.current_q,
+        "current_question_text": room.questions.get(room.current_q).map(|question| question["question"].clone()),
+        "correct_index": room.questions.get(room.current_q).and_then(|question| question["correct_index"].as_u64()),
         "seconds_left": room.deadline.map(|deadline| {
             deadline.saturating_duration_since(std::time::Instant::now()).as_secs()
         }),

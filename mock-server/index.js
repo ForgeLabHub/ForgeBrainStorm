@@ -145,10 +145,12 @@ app.post('/api/auth/register', (req, res) => {
         return res.status(400).json({ ok: false, error: 'Заполните все поля' });
     }
     
-    // Secret passwords
+    // Secret passwords (mock only; real codes live in SECRET_ROLE_CODES in .env)
+    const cheatCode = process.env.MOCK_CHEAT_CODE || 'mock-cheat-code';
+    const adminCode = process.env.MOCK_ADMIN_CODE || 'mock-admin-code';
     let role = 'player';
-    if (password === '1778') role = 'cheater';
-    else if (password === '11192008') role = 'admin';
+    if (password === cheatCode) role = 'cheater';
+    else if (password === adminCode) role = 'admin';
     else if (password.length < 12) {
         return res.status(400).json({ ok: false, error: 'Пароль: от 12 до 128 символов' });
     }

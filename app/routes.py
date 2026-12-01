@@ -376,7 +376,7 @@ def api_admin_activate():
     """Активация админ-режима через API. Ключ хранится в .env как ADMIN_SECRET_KEY."""
     body = request.get_json(silent=True) or {}
     key = str(body.get("key","")).strip()
-    logger.info(f"🔑 Admin activation attempt: key={key!r}, expected={ADMIN_SECRET_KEY!r}")
+    logger.info("🔑 Admin activation attempt from %s", request.remote_addr)
     
     # Проверка обоих кодов
     if key == str(ADMIN_SECRET_KEY):
