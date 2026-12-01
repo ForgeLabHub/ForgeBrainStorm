@@ -764,6 +764,7 @@ impl Room {
         count
     }
 
+    /// Add an admin spectator to this room.
     pub fn add_admin_spectator(&mut self, session_id: String) {
         self.admin_spectators.insert(session_id);
     }

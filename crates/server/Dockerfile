@@ -38,12 +38,16 @@ COPY crates/powers/Cargo.toml crates/powers/Cargo.toml
 COPY crates/proto/Cargo.toml crates/proto/Cargo.toml
 COPY xtask/Cargo.toml xtask/Cargo.toml
 
-# Compile the dependency graph once against stub sources, so edits to the real
-# code do not invalidate ~400 crates. Every member needs a target file, including
-# the legacy crates, because their manifests are workspace members.
+# Warm the registry so a change to the runtime code does not re-download ~400
+# crates. `cargo fetch --locked` reads the lockfile and downloads what *all*
+# workspace members need, including the legacy crates the image never compiles —
+# which is what makes the line below sufficient once the real sources arrive.
 #
-# The legacy crates keep these stubs: the image only ships the runtime, and
-# nothing in `forgebrain` links them.
+# Deliberately not `cargo build` here. Building the binary from stubs would
+# compile `crates/app` and its siblings against the empty `lib.rs` files, and
+# those artefacts are then reused for the real sources (see the mtime note on
+# the final build step). Nothing between here and the final step compiles the
+# runtime crates.
 RUN set -eu; \
     for crate in ai domain protocol storage server app frontend game json \
         operator permissions powers proto; do \
@@ -55,7 +59,7 @@ RUN set -eu; \
     mkdir -p xtask/src crates/server/benches; \
     echo "fn main() {}" > xtask/src/main.rs; \
     echo "fn main() {}" > crates/server/benches/performance.rs; \
-    cargo build --release --bin forgebrain
+    cargo fetch --locked
 
 # The real sources for the runtime. The legacy crates keep their stubs, so a
 # cargo `--bin forgebrain` build never pulls their (heavy, unused) dependencies.
@@ -67,9 +71,13 @@ COPY crates/operator/src/ crates/operator/src/
 COPY crates/permissions/src/ crates/permissions/src/
 COPY crates/powers/src/ crates/powers/src/
 COPY crates/proto/src/ crates/proto/src/
-# `COPY` restores the sources' original mtimes, so cargo can consider the stub
-# artefacts fresh. Drop only this package's artefacts and rebuild for real.
-RUN touch crates/app/src/main.rs \
+# `COPY` restores each file's original mtime from the checkout, which is *older*
+# than the stub artefacts created above. Cargo compares mtimes, concludes the
+# real sources are older than the artefacts built from the stubs, and links a
+# stub `forgebrain` — the build says "Finished" in 0.01 s and every import is
+# unresolved at link time. Cleaning is not enough: the fresh mtimes are what
+# makes cargo recompile. Verified both ways in a scratch copy.
+RUN find crates -name '*.rs' -exec touch {} + \
     && cargo clean --release -p forgebrain-app \
     && cargo build --release --bin forgebrain
 
