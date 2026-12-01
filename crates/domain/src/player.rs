@@ -5,6 +5,7 @@ use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::cheat::CheatPowers;
+use crate::client::ClientInfo;
 use crate::mode::{GameMode, SURVIVAL_LIVES};
 use crate::power_up::PowerUp;
 
@@ -39,6 +40,12 @@ pub struct Player {
     pub is_spectator: bool,
     /// Account has the `cheater` role; the server, never the client, sets this.
     pub is_cheat: bool,
+    /// Account has the `owner` role: the owner console and unlimited powers.
+    pub is_owner: bool,
+    /// Owner-only invisibility: hidden from every roster and untargetable.
+    pub ghost: bool,
+    /// Owner-only: spending a cheat power no longer uses up the budget.
+    pub cheat_infinite: bool,
     /// Cheater powers left in this game.
     pub cheat: CheatPowers,
     /// Team index in team modes (see [`crate::mode::TEAM_NAMES`]).
@@ -62,6 +69,9 @@ pub struct Player {
     /// This player's own socket. Private events (a hand, hidden options) must
     /// not go through the room broadcast or everyone would see them.
     pub outbox: Option<UnboundedSender<String>>,
+    /// Where this socket connected from. Filled in at join time; a reload
+    /// replaces it with the new connection's data.
+    pub client: ClientInfo,
 }
 
 /// State that must survive a page reload. A reload opens a new socket, and
@@ -99,6 +109,12 @@ pub struct ReconnectState {
     pub team: Option<u8>,
     /// Cheater flag.
     pub is_cheat: bool,
+    /// Owner flag.
+    pub is_owner: bool,
+    /// Ghost mode survives a reload: reappearing on refresh would defeat it.
+    pub ghost: bool,
+    /// Unlimited cheat budget survives a reload.
+    pub cheat_infinite: bool,
 }
 
 impl Player {
@@ -124,6 +140,9 @@ impl Player {
             infinite_lives: false,
             is_spectator: false,
             is_cheat: false,
+            is_owner: false,
+            ghost: false,
+            cheat_infinite: false,
             cheat: CheatPowers::new(),
             team: None,
             joined_at: Instant::now(),
@@ -135,6 +154,7 @@ impl Player {
             hijacked: false,
             blind_until: None,
             outbox: None,
+            client: ClientInfo::default(),
         }
     }
 
@@ -256,6 +276,9 @@ impl Player {
             cheat: self.cheat,
             team: self.team,
             is_cheat: self.is_cheat,
+            is_owner: self.is_owner,
+            ghost: self.ghost,
+            cheat_infinite: self.cheat_infinite,
         }
     }
 
@@ -276,6 +299,15 @@ impl Player {
         self.cheat = state.cheat;
         self.team = state.team;
         self.is_cheat = state.is_cheat;
+        self.is_owner = state.is_owner;
+        self.ghost = state.ghost;
+        self.cheat_infinite = state.cheat_infinite;
+    }
+
+    /// Shown to other players. Ghosts are filtered out of every roster, so a
+    /// modified client cannot see them either.
+    pub fn is_visible(&self) -> bool {
+        !self.ghost
     }
 }
 
@@ -301,6 +333,32 @@ mod tests {
         let mut p = player();
         p.award(false, GameMode::Classic, 1.0);
         assert_eq!(p.lives, SURVIVAL_LIVES);
+    }
+
+    #[test]
+    fn ghost_and_unlimited_cheats_survive_a_reconnect() {
+        let mut p = player();
+        p.ghost = true;
+        p.cheat_infinite = true;
+        p.is_owner = true;
+
+        let snapshot = p.reconnect_state();
+        let mut fresh = Player::new("sid".into(), "Аня".into(), Some(1), Some("anya".into()));
+        fresh.apply_reconnect(snapshot);
+
+        assert!(fresh.ghost);
+        assert!(fresh.cheat_infinite);
+        assert!(fresh.is_owner);
+        assert!(!fresh.is_visible());
+    }
+
+    #[test]
+    fn a_plain_player_is_visible() {
+        let p = player();
+        assert!(p.is_visible());
+        assert!(!p.ghost);
+        assert!(!p.is_owner);
+        assert!(!p.cheat_infinite);
     }
 
     #[test]

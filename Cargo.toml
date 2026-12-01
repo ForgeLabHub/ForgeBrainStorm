@@ -51,8 +51,11 @@ tokio = { version = "1", features = ["full"] }
 futures = "0.3"
 
 # Database
-sqlx = { version = "0.8", features = [
+# Default features pull `any`, which drags in the MySQL and SQLite drivers
+# (and their CVE-flagged C deps) for a Postgres-only service.
+sqlx = { version = "0.8", default-features = false, features = [
   "runtime-tokio-rustls",
+  "macros",
   "postgres",
   "chrono",
   "uuid",

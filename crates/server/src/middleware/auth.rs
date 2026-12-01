@@ -14,6 +14,7 @@ use axum_extra::extract::CookieJar;
 use dashmap::DashMap;
 use sqlx::PgPool;
 
+use crate::domain::client::ClientInfo;
 use crate::domain::role::Role;
 use crate::error::{AppError, AppResult};
 
@@ -27,6 +28,9 @@ pub struct AuthContext {
     pub username: String,
     pub role: Role,
     pub session_token: String,
+    /// Where the connection came from. The session cache holds no such data:
+    /// it is stamped per socket in `ws_auth_middleware`.
+    pub client: ClientInfo,
 }
 
 impl AuthContext {
@@ -97,6 +101,7 @@ impl SessionCache {
             username: row.1,
             role: Role::parse(&row.2).unwrap_or_default(),
             session_token: token.to_string(),
+            client: ClientInfo::default(),
         };
 
         self.inner.insert(
@@ -149,6 +154,32 @@ pub async fn auth_middleware(
 }
 
 /// Middleware: validate that the account role is `admin`.
+/// Owner-only routes. The owner is the account that runs the deployment; the
+/// admin role deliberately does not reach these handlers.
+pub async fn owner_middleware(
+    jar: CookieJar,
+    mut request: Request,
+    next: Next,
+) -> AppResult<Response> {
+    let cache = request
+        .extensions()
+        .get::<SessionCache>()
+        .expect("SessionCache must be in extensions")
+        .clone();
+
+    let token = jar
+        .get(SESSION_COOKIE)
+        .map(|c| c.value().to_string())
+        .ok_or(AppError::Unauthorized)?;
+
+    let ctx = cache.get_or_load(&token).await?;
+    if !ctx.role.is_owner() {
+        return Err(AppError::Forbidden("Требуется доступ владельца"));
+    }
+    request.extensions_mut().insert(ctx);
+    Ok(next.run(request).await)
+}
+
 pub async fn admin_middleware(
     jar: CookieJar,
     mut request: Request,

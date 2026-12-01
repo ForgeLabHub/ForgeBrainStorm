@@ -1,0 +1,262 @@
+/* ============================================
+ * Color Themes
+ *
+ * Six themes: dark (default), light, midnight, sunset, forest, ocean.
+ * Each theme defines CSS variables which are applied via `[data-theme]`.
+ *
+ * The current theme is set by `themeStore` in `$lib/stores/theme.ts`
+ * and applied as an attribute on `<html>`.
+ *
+ * An inline script in `app.html` reads localStorage before first paint
+ * so the user never sees a flash of the wrong theme.
+ * ============================================ */
+
+/* Default (dark) — all variables declared here, themes override what they need. */
+:root,
+html[data-theme='dark'] {
+	--theme-bg: #0a0b1a;
+	--theme-bg-card: rgba(255, 255, 255, 0.02);
+	--theme-bg-elevated: rgba(255, 255, 255, 0.05);
+	--theme-bg-hover: rgba(255, 255, 255, 0.08);
+	--theme-bg-input: rgba(255, 255, 255, 0.04);
+
+	--theme-text: #f8fafc;
+	--theme-text-secondary: #94a3b8;
+	--theme-text-muted: #64748b;
+	--theme-text-inverse: #0a0b1a;
+
+	--theme-accent: #3b82f6;
+	--theme-accent-secondary: #8b5cf6;
+	--theme-accent-hover: #2563eb;
+
+	--theme-border: rgba(255, 255, 255, 0.1);
+	--theme-border-subtle: rgba(255, 255, 255, 0.05);
+	--theme-border-strong: rgba(255, 255, 255, 0.2);
+
+	--theme-glow-1: rgba(139, 92, 246, 0.1);
+	--theme-glow-2: rgba(59, 130, 246, 0.1);
+	--theme-glow-3: rgba(6, 182, 212, 0.1);
+
+	--theme-gradient-from: #3b82f6;
+	--theme-gradient-to: #8b5cf6;
+
+	--theme-success: #4ade80;
+	--theme-warning: #fbbf24;
+	--theme-error: #f87171;
+
+	--theme-scrollbar: rgba(255, 255, 255, 0.1);
+	--theme-scrollbar-hover: rgba(255, 255, 255, 0.2);
+	--theme-selection-bg: rgba(139, 92, 246, 0.3);
+
+	color-scheme: dark;
+}
+
+/* ============================================
+ * Light Theme
+ * ============================================ */
+
+html[data-theme='light'] {
+	--theme-bg: #f8fafc;
+	--theme-bg-card: #ffffff;
+	--theme-bg-elevated: #f1f5f9;
+	--theme-bg-hover: #e2e8f0;
+	--theme-bg-input: #f1f5f9;
+
+	--theme-text: #0f172a;
+	--theme-text-secondary: #475569;
+	--theme-text-muted: #94a3b8;
+	--theme-text-inverse: #f8fafc;
+
+	--theme-accent: #3b82f6;
+	--theme-accent-secondary: #8b5cf6;
+	--theme-accent-hover: #2563eb;
+
+	--theme-border: rgba(0, 0, 0, 0.1);
+	--theme-border-subtle: rgba(0, 0, 0, 0.05);
+	--theme-border-strong: rgba(0, 0, 0, 0.2);
+
+	--theme-glow-1: rgba(59, 130, 246, 0.06);
+	--theme-glow-2: rgba(139, 92, 246, 0.06);
+	--theme-glow-3: rgba(6, 182, 212, 0.06);
+
+	--theme-gradient-from: #3b82f6;
+	--theme-gradient-to: #8b5cf6;
+
+	--theme-success: #16a34a;
+	--theme-warning: #d97706;
+	--theme-error: #dc2626;
+
+	--theme-scrollbar: rgba(0, 0, 0, 0.1);
+	--theme-scrollbar-hover: rgba(0, 0, 0, 0.2);
+	--theme-selection-bg: rgba(59, 130, 246, 0.2);
+
+	color-scheme: light;
+}
+
+/* ============================================
+ * Midnight — deep indigo with violet accents
+ * ============================================ */
+
+html[data-theme='midnight'] {
+	--theme-bg: #0a0b1e;
+	--theme-bg-card: rgba(99, 102, 241, 0.04);
+	--theme-bg-elevated: rgba(99, 102, 241, 0.08);
+	--theme-bg-hover: rgba(99, 102, 241, 0.12);
+	--theme-bg-input: rgba(99, 102, 241, 0.06);
+
+	--theme-text: #e0e7ff;
+	--theme-text-secondary: #a5b4fc;
+	--theme-text-muted: #6366f1;
+	--theme-text-inverse: #1e1b4b;
+
+	--theme-accent: #8b5cf6;
+	--theme-accent-secondary: #a855f7;
+	--theme-accent-hover: #7c3aed;
+
+	--theme-border: rgba(129, 140, 248, 0.15);
+	--theme-border-subtle: rgba(129, 140, 248, 0.08);
+	--theme-border-strong: rgba(129, 140, 248, 0.25);
+
+	--theme-glow-1: rgba(139, 92, 246, 0.12);
+	--theme-glow-2: rgba(99, 102, 241, 0.12);
+	--theme-glow-3: rgba(168, 85, 247, 0.12);
+
+	--theme-gradient-from: #7c3aed;
+	--theme-gradient-to: #6366f1;
+
+	--theme-success: #4ade80;
+	--theme-warning: #fbbf24;
+	--theme-error: #f87171;
+
+	--theme-scrollbar: rgba(129, 140, 248, 0.15);
+	--theme-scrollbar-hover: rgba(129, 140, 248, 0.25);
+	--theme-selection-bg: rgba(139, 92, 246, 0.3);
+
+	color-scheme: dark;
+}
+
+/* ============================================
+ * Sunset — warm orange/red tones
+ * ============================================ */
+
+html[data-theme='sunset'] {
+	--theme-bg: linear-gradient(135deg, #431407 0%, #450a0a 100%);
+	--theme-bg-card: rgba(249, 115, 22, 0.06);
+	--theme-bg-elevated: rgba(249, 115, 22, 0.1);
+	--theme-bg-hover: rgba(249, 115, 22, 0.15);
+	--theme-bg-input: rgba(249, 115, 22, 0.08);
+
+	--theme-text: #fff7ed;
+	--theme-text-secondary: #fed7aa;
+	--theme-text-muted: #fb923c;
+	--theme-text-inverse: #431407;
+
+	--theme-accent: #f59e0b;
+	--theme-accent-secondary: #f97316;
+	--theme-accent-hover: #d97706;
+
+	--theme-border: rgba(249, 115, 22, 0.2);
+	--theme-border-subtle: rgba(249, 115, 22, 0.1);
+	--theme-border-strong: rgba(249, 115, 22, 0.3);
+
+	--theme-glow-1: rgba(249, 115, 22, 0.12);
+	--theme-glow-2: rgba(239, 68, 68, 0.12);
+	--theme-glow-3: rgba(245, 158, 11, 0.12);
+
+	--theme-gradient-from: #f97316;
+	--theme-gradient-to: #ef4444;
+
+	--theme-success: #4ade80;
+	--theme-warning: #fbbf24;
+	--theme-error: #fca5a5;
+
+	--theme-scrollbar: rgba(249, 115, 22, 0.15);
+	--theme-scrollbar-hover: rgba(249, 115, 22, 0.25);
+	--theme-selection-bg: rgba(249, 115, 22, 0.3);
+
+	color-scheme: dark;
+}
+
+/* ============================================
+ * Forest — deep emerald/green tones
+ * ============================================ */
+
+html[data-theme='forest'] {
+	--theme-bg: linear-gradient(135deg, #022c22 0%, #064e3b 100%);
+	--theme-bg-card: rgba(16, 185, 129, 0.06);
+	--theme-bg-elevated: rgba(16, 185, 129, 0.1);
+	--theme-bg-hover: rgba(16, 185, 129, 0.15);
+	--theme-bg-input: rgba(16, 185, 129, 0.08);
+
+	--theme-text: #ecfdf5;
+	--theme-text-secondary: #a7f3d0;
+	--theme-text-muted: #34d399;
+	--theme-text-inverse: #022c22;
+
+	--theme-accent: #10b981;
+	--theme-accent-secondary: #14b8a6;
+	--theme-accent-hover: #059669;
+
+	--theme-border: rgba(16, 185, 129, 0.2);
+	--theme-border-subtle: rgba(16, 185, 129, 0.1);
+	--theme-border-strong: rgba(16, 185, 129, 0.3);
+
+	--theme-glow-1: rgba(16, 185, 129, 0.12);
+	--theme-glow-2: rgba(20, 184, 166, 0.12);
+	--theme-glow-3: rgba(52, 211, 153, 0.12);
+
+	--theme-gradient-from: #10b981;
+	--theme-gradient-to: #14b8a6;
+
+	--theme-success: #4ade80;
+	--theme-warning: #fbbf24;
+	--theme-error: #f87171;
+
+	--theme-scrollbar: rgba(16, 185, 129, 0.15);
+	--theme-scrollbar-hover: rgba(16, 185, 129, 0.25);
+	--theme-selection-bg: rgba(16, 185, 129, 0.3);
+
+	color-scheme: dark;
+}
+
+/* ============================================
+ * Ocean — deep blue/cyan tones
+ * ============================================ */
+
+html[data-theme='ocean'] {
+	--theme-bg: linear-gradient(135deg, #082f49 0%, #164e63 100%);
+	--theme-bg-card: rgba(6, 182, 212, 0.06);
+	--theme-bg-elevated: rgba(6, 182, 212, 0.1);
+	--theme-bg-hover: rgba(6, 182, 212, 0.15);
+	--theme-bg-input: rgba(6, 182, 212, 0.08);
+
+	--theme-text: #ecfeff;
+	--theme-text-secondary: #a5f3fc;
+	--theme-text-muted: #22d3ee;
+	--theme-text-inverse: #082f49;
+
+	--theme-accent: #06b6d4;
+	--theme-accent-secondary: #0ea5e9;
+	--theme-accent-hover: #0891b2;
+
+	--theme-border: rgba(6, 182, 212, 0.2);
+	--theme-border-subtle: rgba(6, 182, 212, 0.1);
+	--theme-border-strong: rgba(6, 182, 212, 0.3);
+
+	--theme-glow-1: rgba(6, 182, 212, 0.12);
+	--theme-glow-2: rgba(14, 165, 233, 0.12);
+	--theme-glow-3: rgba(34, 211, 238, 0.12);
+
+	--theme-gradient-from: #06b6d4;
+	--theme-gradient-to: #0ea5e9;
+
+	--theme-success: #4ade80;
+	--theme-warning: #fbbf24;
+	--theme-error: #f87171;
+
+	--theme-scrollbar: rgba(6, 182, 212, 0.15);
+	--theme-scrollbar-hover: rgba(6, 182, 212, 0.25);
+	--theme-selection-bg: rgba(6, 182, 212, 0.3);
+
+	color-scheme: dark;
+}

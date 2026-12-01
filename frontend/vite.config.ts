@@ -12,11 +12,15 @@ export default defineConfig({
 		proxy: {
 			'/api': {
 				target: 'http://localhost:5000',
-				changeOrigin: true
+				changeOrigin: true,
+				// The dev server is the only peer the backend sees otherwise, so the
+				// admin player card would report the proxy address for everyone.
+				xfwd: true
 			},
 			'/ws': {
 				target: 'ws://localhost:5000',
-				ws: true
+				ws: true,
+				xfwd: true
 			},
 			// Probes live at the root of the API, not under /api: the runtime and
 			// deploy/ health checks ask for them there.

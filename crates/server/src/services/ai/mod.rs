@@ -153,6 +153,22 @@ pub trait AiProvider: Send + Sync {
         question: &str,
         correct_answer: &str,
     ) -> Result<String, AiError>;
+
+    /// Free-form chat completion, used by the owner console.
+    ///
+    /// Providers that only know how to make questions keep the default and
+    /// simply report themselves unavailable, so the router can fall through.
+    async fn complete(
+        &self,
+        _system: &str,
+        _user: &str,
+        _max_tokens: usize,
+    ) -> Result<String, AiError> {
+        Err(AiError::Unavailable(format!(
+            "{} does not support free-form completions",
+            self.name()
+        )))
+    }
 }
 
 /// AI errors.

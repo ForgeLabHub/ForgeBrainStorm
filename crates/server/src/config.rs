@@ -104,6 +104,11 @@ pub struct Settings {
     #[serde(default)]
     pub bootstrap_admin_username: Option<String>,
 
+    /// `BOOTSTRAP_OWNER_USERNAME`: the account that runs the deployment. It
+    /// outranks `BOOTSTRAP_ADMIN_USERNAME` when both name the same account.
+    #[serde(default)]
+    pub bootstrap_owner_username: Option<String>,
+
     /// Secret passwords that grant a role at registration, as `code:role`
     /// pairs. Operator-supplied through `SECRET_ROLE_CODES`, never committed.
     #[serde(default)]
@@ -115,7 +120,7 @@ pub struct Settings {
 pub struct SecretRoleCode {
     /// Password the player types instead of a normal one.
     pub code: String,
-    /// Role it grants: `admin` or `cheater`.
+    /// Role it grants: `cheater`, `admin` or `owner`.
     pub role: String,
 }
 
@@ -126,7 +131,7 @@ impl SecretRoleCode {
             .filter_map(|entry| {
                 let (code, role) = entry.trim().split_once(':')?;
                 let (code, role) = (code.trim(), role.trim().to_ascii_lowercase());
-                if code.is_empty() || !matches!(role.as_str(), "admin" | "cheater") {
+                if code.is_empty() || !matches!(role.as_str(), "cheater" | "admin" | "owner") {
                     return None;
                 }
                 Some(Self {
@@ -267,6 +272,9 @@ impl Settings {
         if let Some(v) = var("BOOTSTRAP_ADMIN_USERNAME") {
             self.bootstrap_admin_username = Some(v);
         }
+        if let Some(v) = var("BOOTSTRAP_OWNER_USERNAME") {
+            self.bootstrap_owner_username = Some(v);
+        }
         if let Some(v) = var("CORS_ORIGINS") {
             self.cors_origins = v
                 .split(',')
@@ -388,6 +396,7 @@ mod tests {
             max_players: 30,
             disconnect_grace_secs: 30,
             bootstrap_admin_username: None,
+            bootstrap_owner_username: None,
             secret_role_codes: Vec::new(),
         }
     }

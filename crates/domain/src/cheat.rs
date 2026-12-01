@@ -15,11 +15,26 @@ pub const CHEAT_FREEZE_SECS: u64 = 10;
 pub const LEECH_POINTS: i64 = 25;
 /// Seconds a blinded player cannot answer.
 pub const BLIND_SECS: u64 = 10;
+/// Seconds of chaos effect (shuffled options).
+pub const CHAOS_SECS: u64 = 15;
+/// Seconds of shield protection.
+pub const SHIELD_SECS: u64 = 20;
+/// Seconds of overclock speed bonus.
+pub const OVERCLOCK_SECS: u64 = 15;
+/// Seconds of phantom invisibility.
+pub const PHANTOM_SECS: u64 = 20;
+/// Seconds of curse effect.
+pub const CURSE_SECS: u64 = 15;
+/// Crown bonus multiplier.
+pub const CROWN_MULTIPLIER: f64 = 1.5;
+/// Nova bonus points.
+pub const NOVA_BONUS: i64 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 /// A private ability available to the `cheater` role.
 pub enum CheatPower {
+    // === Original 12 Powers ===
     /// Reveal the correct option to the cheater only.
     Peek,
     /// Add [`CHEAT_FREEZE_SECS`] to the round clock for everyone.
@@ -49,11 +64,37 @@ pub enum CheatPower {
     /// Remove two wrong options for the cheater only, like the ordinary
     /// power-up but without spending the hand.
     Hint,
+
+    // === New 12 Powers ===
+    /// Shuffle answer options for all other players for [`CHAOS_SECS`].
+    Chaos,
+    /// Protect from one incoming cheat ability for [`SHIELD_SECS`].
+    Shield,
+    /// Undo last answer and get points back (once per question).
+    Rewind,
+    /// Gain bonus points when other players answer correctly.
+    Magnet,
+    /// Switch teams in team mode (if allowed).
+    Portal,
+    /// Increase speed bonus multiplier for [`OVERCLOCK_SECS`].
+    Overclock,
+    /// Hide actions from notifications for [`PHANTOM_SECS`].
+    Phantom,
+    /// Reduce streak bonus for target player for [`CURSE_SECS`].
+    Curse,
+    /// Bonus for beating leader's answer speed.
+    Crown,
+    /// Re-roll answer options or get a fresh question.
+    Reroll,
+    /// Create fake visual action without real effect.
+    Decoy,
+    /// Massive bonus with additional game effect.
+    Nova,
 }
 
 impl CheatPower {
     /// Every power, in the order the client renders the palette.
-    pub const ALL: [CheatPower; 12] = [
+    pub const ALL: [CheatPower; 24] = [
         CheatPower::Peek,
         CheatPower::Freeze,
         CheatPower::Steal,
@@ -66,6 +107,19 @@ impl CheatPower {
         CheatPower::Blind,
         CheatPower::Swap,
         CheatPower::Hint,
+        // New powers
+        CheatPower::Chaos,
+        CheatPower::Shield,
+        CheatPower::Rewind,
+        CheatPower::Magnet,
+        CheatPower::Portal,
+        CheatPower::Overclock,
+        CheatPower::Phantom,
+        CheatPower::Curse,
+        CheatPower::Crown,
+        CheatPower::Reroll,
+        CheatPower::Decoy,
+        CheatPower::Nova,
     ];
 
     /// Wire name sent to the client and used by `cheat_power`.
@@ -83,6 +137,50 @@ impl CheatPower {
             CheatPower::Blind => "blind",
             CheatPower::Swap => "swap",
             CheatPower::Hint => "hint",
+            // New powers
+            CheatPower::Chaos => "chaos",
+            CheatPower::Shield => "shield",
+            CheatPower::Rewind => "rewind",
+            CheatPower::Magnet => "magnet",
+            CheatPower::Portal => "portal",
+            CheatPower::Overclock => "overclock",
+            CheatPower::Phantom => "phantom",
+            CheatPower::Curse => "curse",
+            CheatPower::Crown => "crown",
+            CheatPower::Reroll => "reroll",
+            CheatPower::Decoy => "decoy",
+            CheatPower::Nova => "nova",
+        }
+    }
+
+    /// Category for organizing powers in UI.
+    pub fn category(self) -> &'static str {
+        match self {
+            // Attack
+            CheatPower::Steal
+            | CheatPower::Leech
+            | CheatPower::Blind
+            | CheatPower::Mute
+            | CheatPower::Jinx
+            | CheatPower::Curse
+            | CheatPower::Chaos
+            | CheatPower::Nova => "attack",
+            // Defense
+            CheatPower::Shield | CheatPower::Phantom | CheatPower::Decoy => "defense",
+            // Manipulation
+            CheatPower::Hijack
+            | CheatPower::Swap
+            | CheatPower::Portal
+            | CheatPower::Rewrite
+            | CheatPower::Rewind => "manipulation",
+            // Information
+            CheatPower::Peek | CheatPower::Hint | CheatPower::Crown => "information",
+            // Utility
+            CheatPower::Freeze
+            | CheatPower::Double
+            | CheatPower::Overclock
+            | CheatPower::Magnet
+            | CheatPower::Reroll => "utility",
         }
     }
 
@@ -90,13 +188,15 @@ impl CheatPower {
     pub fn needs_target(self) -> bool {
         matches!(
             self,
-            CheatPower::Hijack | CheatPower::Mute | CheatPower::Jinx | CheatPower::Blind
+            CheatPower::Hijack
+                | CheatPower::Mute
+                | CheatPower::Jinx
+                | CheatPower::Blind
+                | CheatPower::Curse
         )
     }
 
-    /// Powers that only make sense while a question is live. Spending one of
-    /// these between questions would be a silent no-op, so the handler rejects
-    /// it instead of burning the budget.
+    /// Powers that only make sense while a question is live.
     pub fn needs_question(self) -> bool {
         matches!(
             self,
@@ -106,6 +206,17 @@ impl CheatPower {
                 | CheatPower::Rewrite
                 | CheatPower::Blind
                 | CheatPower::Hint
+                | CheatPower::Chaos
+                | CheatPower::Shield
+                | CheatPower::Rewind
+                | CheatPower::Overclock
+                | CheatPower::Crown
+                | CheatPower::Reroll
+                | CheatPower::Decoy
+                | CheatPower::Nova
+                | CheatPower::Magnet
+                | CheatPower::Phantom
+                | CheatPower::Curse
         )
     }
 
@@ -117,6 +228,7 @@ impl CheatPower {
     /// Uses granted at the start of every game.
     pub fn budget(self) -> u8 {
         match self {
+            // Original powers
             CheatPower::Peek => 3,
             CheatPower::Freeze => 2,
             CheatPower::Steal => 1,
@@ -129,6 +241,96 @@ impl CheatPower {
             CheatPower::Blind => 2,
             CheatPower::Swap => 1,
             CheatPower::Hint => 2,
+            // New powers - balanced budgets
+            CheatPower::Chaos => 2,
+            CheatPower::Shield => 2,
+            CheatPower::Rewind => 1,
+            CheatPower::Magnet => 1,
+            CheatPower::Portal => 1,
+            CheatPower::Overclock => 2,
+            CheatPower::Phantom => 2,
+            CheatPower::Curse => 2,
+            CheatPower::Crown => 1,
+            CheatPower::Reroll => 2,
+            CheatPower::Decoy => 3,
+            CheatPower::Nova => 1,
+        }
+    }
+
+    /// Cooldown in seconds after using this power.
+    pub fn cooldown(self) -> u64 {
+        match self {
+            // No cooldown for informational/utility
+            CheatPower::Peek | CheatPower::Hint | CheatPower::Decoy => 0,
+            // Short cooldown
+            CheatPower::Freeze
+            | CheatPower::Double
+            | CheatPower::Rewind
+            | CheatPower::Overclock
+            | CheatPower::Reroll => 5,
+            // Medium cooldown
+            CheatPower::Steal
+            | CheatPower::Mute
+            | CheatPower::Jinx
+            | CheatPower::Blind
+            | CheatPower::Swap
+            | CheatPower::Chaos
+            | CheatPower::Shield
+            | CheatPower::Magnet
+            | CheatPower::Curse => 10,
+            // Long cooldown for powerful abilities
+            CheatPower::Hijack
+            | CheatPower::Rewrite
+            | CheatPower::Leech
+            | CheatPower::Portal
+            | CheatPower::Phantom
+            | CheatPower::Crown
+            | CheatPower::Nova => 15,
+        }
+    }
+
+    /// Duration of the effect in seconds (if applicable).
+    pub fn duration(self) -> Option<u64> {
+        match self {
+            CheatPower::Freeze => Some(CHEAT_FREEZE_SECS),
+            CheatPower::Blind => Some(BLIND_SECS),
+            CheatPower::Chaos => Some(CHAOS_SECS),
+            CheatPower::Shield => Some(SHIELD_SECS),
+            CheatPower::Overclock => Some(OVERCLOCK_SECS),
+            CheatPower::Phantom => Some(PHANTOM_SECS),
+            CheatPower::Curse => Some(CURSE_SECS),
+            _ => None,
+        }
+    }
+
+    /// Description for UI display.
+    pub fn description(self) -> &'static str {
+        match self {
+            CheatPower::Peek => "Подсмотреть правильный ответ",
+            CheatPower::Freeze => "Добавить время к таймеру",
+            CheatPower::Steal => "Украсть очки у лидера",
+            CheatPower::Double => "Удвоить очки за следующий ответ",
+            CheatPower::Hijack => "Перехватить контроль над игроком",
+            CheatPower::Rewrite => "Заменить текущий вопрос",
+            CheatPower::Mute => "Заглушить игрока в чате",
+            CheatPower::Jinx => "Проклясть: следующий ответ = 0 очков",
+            CheatPower::Leech => "Высосать очки у всех игроков",
+            CheatPower::Blind => "Ослепить игрока: он не видит варианты",
+            CheatPower::Swap => "Обменяться очками с лидером",
+            CheatPower::Hint => "Убрать 2 неправильных варианта",
+            // New powers
+            CheatPower::Chaos => "Перемешать варианты ответов у всех",
+            CheatPower::Shield => "Защита от одной способности",
+            CheatPower::Rewind => "Отменить последний ответ",
+            CheatPower::Magnet => "Бонус за правильные ответы других",
+            CheatPower::Portal => "Перейти в другую команду",
+            CheatPower::Overclock => "Увеличить бонус за скорость",
+            CheatPower::Phantom => "Скрыть свои действия от уведомлений",
+            CheatPower::Curse => "Снизить бонус за серию у соперника",
+            CheatPower::Crown => "Бонус за опережение лидера по скорости",
+            CheatPower::Reroll => "Перемешать варианты или новый вопрос",
+            CheatPower::Decoy => "Создать ложное визуальное действие",
+            CheatPower::Nova => "Мощный бонус с дополнительным эффектом",
         }
     }
 }
@@ -136,6 +338,7 @@ impl CheatPower {
 /// Remaining uses of each cheater power for one player in one game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheatPowers {
+    // Original 12 powers
     peek: u8,
     freeze: u8,
     steal: u8,
@@ -148,6 +351,19 @@ pub struct CheatPowers {
     blind: u8,
     swap: u8,
     hint: u8,
+    // New 12 powers
+    chaos: u8,
+    shield: u8,
+    rewind: u8,
+    magnet: u8,
+    portal: u8,
+    overclock: u8,
+    phantom: u8,
+    curse: u8,
+    crown: u8,
+    reroll: u8,
+    decoy: u8,
+    nova: u8,
 }
 
 impl Default for CheatPowers {
@@ -160,6 +376,7 @@ impl CheatPowers {
     /// Fresh hand: every power at its full budget.
     pub fn new() -> Self {
         Self {
+            // Original powers
             peek: CheatPower::Peek.budget(),
             freeze: CheatPower::Freeze.budget(),
             steal: CheatPower::Steal.budget(),
@@ -172,6 +389,19 @@ impl CheatPowers {
             blind: CheatPower::Blind.budget(),
             swap: CheatPower::Swap.budget(),
             hint: CheatPower::Hint.budget(),
+            // New powers
+            chaos: CheatPower::Chaos.budget(),
+            shield: CheatPower::Shield.budget(),
+            rewind: CheatPower::Rewind.budget(),
+            magnet: CheatPower::Magnet.budget(),
+            portal: CheatPower::Portal.budget(),
+            overclock: CheatPower::Overclock.budget(),
+            phantom: CheatPower::Phantom.budget(),
+            curse: CheatPower::Curse.budget(),
+            crown: CheatPower::Crown.budget(),
+            reroll: CheatPower::Reroll.budget(),
+            decoy: CheatPower::Decoy.budget(),
+            nova: CheatPower::Nova.budget(),
         }
     }
 
@@ -190,6 +420,19 @@ impl CheatPowers {
             CheatPower::Blind => self.blind,
             CheatPower::Swap => self.swap,
             CheatPower::Hint => self.hint,
+            // New powers
+            CheatPower::Chaos => self.chaos,
+            CheatPower::Shield => self.shield,
+            CheatPower::Rewind => self.rewind,
+            CheatPower::Magnet => self.magnet,
+            CheatPower::Portal => self.portal,
+            CheatPower::Overclock => self.overclock,
+            CheatPower::Phantom => self.phantom,
+            CheatPower::Curse => self.curse,
+            CheatPower::Crown => self.crown,
+            CheatPower::Reroll => self.reroll,
+            CheatPower::Decoy => self.decoy,
+            CheatPower::Nova => self.nova,
         }
     }
 
@@ -208,6 +451,19 @@ impl CheatPowers {
             CheatPower::Blind => &mut self.blind,
             CheatPower::Swap => &mut self.swap,
             CheatPower::Hint => &mut self.hint,
+            // New powers
+            CheatPower::Chaos => &mut self.chaos,
+            CheatPower::Shield => &mut self.shield,
+            CheatPower::Rewind => &mut self.rewind,
+            CheatPower::Magnet => &mut self.magnet,
+            CheatPower::Portal => &mut self.portal,
+            CheatPower::Overclock => &mut self.overclock,
+            CheatPower::Phantom => &mut self.phantom,
+            CheatPower::Curse => &mut self.curse,
+            CheatPower::Crown => &mut self.crown,
+            CheatPower::Reroll => &mut self.reroll,
+            CheatPower::Decoy => &mut self.decoy,
+            CheatPower::Nova => &mut self.nova,
         };
         if *slot == 0 {
             return false;
@@ -232,6 +488,19 @@ impl CheatPowers {
             CheatPower::Blind => &mut self.blind,
             CheatPower::Swap => &mut self.swap,
             CheatPower::Hint => &mut self.hint,
+            // New powers
+            CheatPower::Chaos => &mut self.chaos,
+            CheatPower::Shield => &mut self.shield,
+            CheatPower::Rewind => &mut self.rewind,
+            CheatPower::Magnet => &mut self.magnet,
+            CheatPower::Portal => &mut self.portal,
+            CheatPower::Overclock => &mut self.overclock,
+            CheatPower::Phantom => &mut self.phantom,
+            CheatPower::Curse => &mut self.curse,
+            CheatPower::Crown => &mut self.crown,
+            CheatPower::Reroll => &mut self.reroll,
+            CheatPower::Decoy => &mut self.decoy,
+            CheatPower::Nova => &mut self.nova,
         };
         *slot = slot.saturating_add(1).min(power.budget());
     }
@@ -305,7 +574,11 @@ mod tests {
         for power in CheatPower::ALL {
             let expected = matches!(
                 power,
-                CheatPower::Hijack | CheatPower::Mute | CheatPower::Jinx | CheatPower::Blind
+                CheatPower::Hijack
+                    | CheatPower::Mute
+                    | CheatPower::Jinx
+                    | CheatPower::Blind
+                    | CheatPower::Curse
             );
             assert_eq!(power.needs_target(), expected, "{power:?}");
         }
@@ -322,6 +595,7 @@ mod tests {
                     | CheatPower::Jinx
                     | CheatPower::Leech
                     | CheatPower::Swap
+                    | CheatPower::Portal
             );
             assert_eq!(power.needs_question(), expected, "{power:?}");
         }

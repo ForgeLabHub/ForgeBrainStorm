@@ -108,6 +108,10 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
     let mut room_arc: Option<Arc<RwLock<Room>>> = None;
     let mut forwarder: Option<JoinHandle<()>> = None;
     let ping_task: Option<JoinHandle<()>>;
+    // Owner console: the plan the model proposed, waiting for a confirmation.
+    // It lives on the socket, so a reload simply drops it.
+    let mut pending_plan: Option<(u64, crate::owner::ai::Plan)> = None;
+    let mut plan_seq: u64 = 0;
 
     let metrics = Metrics::global();
     metrics.ws_connections_active.inc();
@@ -159,6 +163,232 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 debug!(user_id = auth.user_id, "Received pong");
                 continue;
             }
+            // ── Owner console ───────────────────────────────────
+            "owner_config" => {
+                let Some(room) = room_arc.clone() else {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Сначала войдите в комнату"}}),
+                    );
+                    continue;
+                };
+                if !auth.role.is_owner() {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Только владелец может это менять", "code": "owner_only"}}),
+                    );
+                    continue;
+                }
+                let data = message["data"].clone();
+                let (state_event, ghosts) = {
+                    let mut room = room.write();
+                    let Some(player) = room.players.get_mut(&sid) else {
+                        continue;
+                    };
+                    if let Some(value) = data["ghost"].as_bool() {
+                        player.ghost = value;
+                    }
+                    if let Some(value) = data["infinite_cheats"].as_bool() {
+                        player.cheat_infinite = value;
+                    }
+                    if let Some(value) = data["cheat"].as_bool() {
+                        player.is_cheat = value;
+                    }
+                    let event = json!({
+                        "type": "owner_state",
+                        "data": {
+                            "ghost": player.ghost,
+                            "infinite_cheats": player.cheat_infinite,
+                            "cheat": player.is_cheat,
+                        }
+                    });
+                    room.touch();
+                    crate::ws::broadcast_players(&room);
+                    (event, ghosts_list(&room))
+                };
+                send_json(&out_tx, state_event);
+                // The ghost roster follows the toggle, including the empty case
+                // so a console that just left ghost mode drops the stale list.
+                send_json(
+                    &out_tx,
+                    json!({"type": "ghosts_updated", "data": {"players": ghosts}}),
+                );
+            }
+
+            "owner_action" => {
+                let Some(room) = room_arc.clone() else {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Сначала войдите в комнату"}}),
+                    );
+                    continue;
+                };
+                if !auth.role.is_owner() {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Только владелец может это делать", "code": "owner_only"}}),
+                    );
+                    continue;
+                }
+                let code = room.read().code.clone();
+                let step = crate::owner::Step {
+                    tool: message["data"]["tool"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    args: message["data"]["args"].clone(),
+                    note: "direct".to_string(),
+                };
+                let summary = step.summary();
+                let outcome = crate::owner::execute(&state, &code, &step).await;
+                let audit_result = match &outcome {
+                    Ok(value) => format!("ok {value}"),
+                    Err(error) => format!("error {error}"),
+                };
+                let _ = crate::services::audit::log(
+                    state.db.pool(),
+                    auth.user_id,
+                    &auth.username,
+                    "owner_action",
+                    &format!("{code}/{}", step.tool),
+                    &audit_result,
+                )
+                .await;
+                match outcome {
+                    Ok(value) => send_json(
+                        &out_tx,
+                        json!({"type": "owner_action_result", "data": {
+                            "tool": step.tool,
+                            "summary": summary,
+                            "ok": true,
+                            "result": value,
+                        }}),
+                    ),
+                    Err(error) => send_json(
+                        &out_tx,
+                        json!({"type": "owner_action_result", "data": {
+                            "tool": step.tool,
+                            "summary": summary,
+                            "ok": false,
+                            "error": error,
+                        }}),
+                    ),
+                }
+            }
+
+            "owner_ai_prompt" => {
+                let Some(room) = room_arc.clone() else {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Сначала войдите в комнату"}}),
+                    );
+                    continue;
+                };
+                if !auth.role.is_owner() {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {"message": "Только владелец может говорить с ИИ", "code": "owner_only"}}),
+                    );
+                    continue;
+                }
+                let text = message["data"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                let code = room.read().code.clone();
+                send_json(
+                    &out_tx,
+                    json!({"type": "owner_ai_thinking", "data": {"prompt": text}}),
+                );
+                match crate::owner::ai::plan(&state, &code, &text).await {
+                    Ok(plan) => {
+                        if plan.steps.is_empty() {
+                            send_json(
+                                &out_tx,
+                                json!({"type": "owner_ai_answer", "data": {"reply": plan.reply}}),
+                            );
+                            continue;
+                        }
+                        plan_seq += 1;
+                        let payload = plan.to_json(plan_seq);
+                        pending_plan = Some((plan_seq, plan));
+                        send_json(&out_tx, json!({"type": "owner_ai_plan", "data": payload}));
+                    }
+                    Err(error) => send_json(
+                        &out_tx,
+                        json!({"type": "owner_ai_error", "data": {"message": error}}),
+                    ),
+                }
+            }
+
+            "owner_ai_confirm" => {
+                if !auth.role.is_owner() {
+                    continue;
+                }
+                let Some(room) = room_arc.clone() else {
+                    continue;
+                };
+                let Some((plan_id, plan)) = pending_plan.take() else {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "owner_ai_error", "data": {"message": "Нет плана для подтверждения"}}),
+                    );
+                    continue;
+                };
+                if let Some(wanted) = message["data"]["id"].as_u64() {
+                    if wanted != plan_id {
+                        send_json(
+                            &out_tx,
+                            json!({"type": "owner_ai_error", "data": {"message": "Этот план уже неактуален"}}),
+                        );
+                        continue;
+                    }
+                }
+                let code = room.read().code.clone();
+                let mut results = Vec::with_capacity(plan.steps.len());
+                for step in &plan.steps {
+                    let summary = step.summary();
+                    let outcome = crate::owner::execute(&state, &code, step).await;
+                    let audit_result = match &outcome {
+                        Ok(value) => format!("ok {value}"),
+                        Err(error) => format!("error {error}"),
+                    };
+                    let _ = crate::services::audit::log(
+                        state.db.pool(),
+                        auth.user_id,
+                        &auth.username,
+                        "owner_ai_step",
+                        &format!("{code}/{}", step.tool),
+                        &audit_result,
+                    )
+                    .await;
+                    results.push(match outcome {
+                        Ok(value) => json!({
+                            "tool": step.tool, "summary": summary, "ok": true, "result": value,
+                        }),
+                        Err(error) => json!({
+                            "tool": step.tool, "summary": summary, "ok": false, "error": error,
+                        }),
+                    });
+                }
+                send_json(
+                    &out_tx,
+                    json!({"type": "owner_ai_result", "data": {
+                        "id": plan_id,
+                        "reply": plan.reply,
+                        "results": results,
+                    }}),
+                );
+            }
+
+            "owner_ai_cancel" => {
+                if !auth.role.is_owner() {
+                    continue;
+                }
+                pending_plan = None;
+                send_json(&out_tx, json!({"type": "owner_ai_cancelled", "data": {}}));
+            }
+
             "join_room" => {
                 let code = message["data"]["code"]
                     .as_str()
@@ -200,7 +430,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     // `max_players` used to be advertised and never enforced. A
                     // full lobby now turns people away, but a game in progress
                     // still lets them watch instead of bouncing them.
-                    let spectator = connected >= room.settings.max_players;
+                    // The owner is never turned away: the point of the console is
+                    // to be able to step into a full room mid-game.
+                    let spectator = connected >= room.settings.max_players && !auth.role.is_owner();
                     if spectator && room.state == RoomState::Waiting {
                         None
                     } else {
@@ -215,8 +447,10 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                             player.apply_reconnect(state);
                         }
                         player.is_spectator |= spectator;
-                        player.is_cheat = auth.role.is_cheater();
+                        player.is_cheat = auth.role.can_cheat();
+                        player.is_owner = auth.role.is_owner();
                         player.outbox = Some(out_tx.clone());
+                        player.client = auth.client.clone();
                         room.players.insert(sid.clone(), player);
                         room.touch();
 
@@ -310,6 +544,32 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         &out_tx,
                         json!({"type": "cheat_state", "data": {"powers": budget}}),
                     );
+                }
+                // Owners get their console state back after a reload, and the
+                // ghost roster nobody else is allowed to receive.
+                if auth.role.is_owner() {
+                    let (toggles, ghosts) = {
+                        let room = room.read();
+                        let toggles = room
+                            .players
+                            .get(&sid)
+                            .map(|player| {
+                                json!({
+                                    "ghost": player.ghost,
+                                    "infinite_cheats": player.cheat_infinite,
+                                    "cheat": player.is_cheat,
+                                })
+                            })
+                            .unwrap_or_else(|| json!({}));
+                        (toggles, ghosts_list(&room))
+                    };
+                    send_json(&out_tx, json!({"type": "owner_state", "data": toggles}));
+                    if !ghosts.is_empty() {
+                        send_json(
+                            &out_tx,
+                            json!({"type": "ghosts_updated", "data": {"players": ghosts}}),
+                        );
+                    }
                 }
                 // A reload keeps the curses: the client needs them to explain
                 // why a correct answer scored nothing or why the buttons are
@@ -542,6 +802,16 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 let Some((from, muted, locked)) = chat_sender(&room, &sid) else {
                     continue;
                 };
+                if chat_sender_is_ghost(&room, &sid) {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {
+                            "message": "В режиме призрака вас не видно — и писать в чат тоже",
+                            "code": "ghost_silent"
+                        }}),
+                    );
+                    continue;
+                }
                 if locked {
                     send_json(
                         &out_tx,
@@ -584,6 +854,17 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 };
 
                 let emoji = message["data"]["emoji"].as_str().unwrap_or_default();
+                if chat_sender_is_ghost(&room, &sid) {
+                    send_json(
+                        &out_tx,
+                        json!({"type": "error", "data": {
+                            "message": "В режиме призрака вас не видно — и эмодзи тоже",
+                            "code": "ghost_silent"
+                        }}),
+                    );
+                    continue;
+                }
+
                 let target = message["data"]["target"].as_str().map(str::to_owned);
                 let Some((from, muted, locked)) = chat_sender(&room, &sid) else {
                     continue;
@@ -662,7 +943,10 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     let allowed = room
                         .players
                         .get(&sid)
-                        .map(|player| player.is_cheat && player.cheat.remaining(power) > 0)
+                        .map(|player| {
+                            player.is_cheat
+                                && (player.cheat_infinite || player.cheat.remaining(power) > 0)
+                        })
                         .unwrap_or(false);
                     if !allowed {
                         send_json(
@@ -732,7 +1016,10 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         .map(|player| player.display_name.clone())
                         .unwrap_or_default();
                     if let Some(player) = room.players.get_mut(&sid) {
-                        player.cheat.spend(power);
+                        // The owner's palette is unlimited: nothing is spent.
+                        if !player.cheat_infinite {
+                            player.cheat.spend(power);
+                        }
                     }
 
                     // Every arm reports whether it actually changed something.
@@ -1009,6 +1296,20 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                                 true
                             }
                         }
+                        // Declared by the domain palette but not wired into the
+                        // server yet: report it and refund rather than pretend.
+                        CheatPower::Chaos
+                        | CheatPower::Shield
+                        | CheatPower::Rewind
+                        | CheatPower::Magnet
+                        | CheatPower::Portal
+                        | CheatPower::Overclock
+                        | CheatPower::Phantom
+                        | CheatPower::Curse
+                        | CheatPower::Crown
+                        | CheatPower::Reroll
+                        | CheatPower::Decoy
+                        | CheatPower::Nova => false,
                     };
 
                     if !applied {
@@ -1451,7 +1752,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
             "admin_spectate_join" => {
                 // Admin spectator joins a room to observe without participating.
                 // Only admins can use this message type.
-                if !auth.role.is_admin() {
+                if !auth.role.can_administer() {
                     send_json(
                         &out_tx,
                         json!({"type": "error", "data": {"message": "Только администраторы могут наблюдать за комнатами"}}),
@@ -1674,6 +1975,18 @@ fn cheat_no_effect_message(power: CheatPower) -> &'static str {
         CheatPower::Hijack => "Взять этого игрока не удалось",
         CheatPower::Rewrite => "Вопрос не заменён",
         CheatPower::Freeze | CheatPower::Peek | CheatPower::Hint => "Сейчас это не сработает",
+        CheatPower::Chaos
+        | CheatPower::Shield
+        | CheatPower::Rewind
+        | CheatPower::Magnet
+        | CheatPower::Portal
+        | CheatPower::Overclock
+        | CheatPower::Phantom
+        | CheatPower::Curse
+        | CheatPower::Crown
+        | CheatPower::Reroll
+        | CheatPower::Decoy
+        | CheatPower::Nova => "Эта способность ещё не подключена на сервере",
     }
 }
 
@@ -1686,6 +1999,15 @@ fn send_chat_error(out: &mpsc::UnboundedSender<String>, error: ChatError) {
 
 /// Name and mute flag of the socket's player; `None` when the socket has not
 /// joined a room (or was removed from it).
+/// A ghost is invisible, so it must not leave chat or emoji behind.
+fn chat_sender_is_ghost(room: &Arc<RwLock<Room>>, sid: &str) -> bool {
+    room.read()
+        .players
+        .get(sid)
+        .map(|player| player.ghost)
+        .unwrap_or(false)
+}
+
 fn chat_sender(room: &Arc<RwLock<Room>>, sid: &str) -> Option<(String, bool, bool)> {
     let room = room.read();
     room.players
@@ -1910,29 +2232,76 @@ fn apply_proposal(room: &mut Room, proposal: &Proposal) -> Value {
     }
 }
 
-pub(crate) fn players_event(room: &Room) -> String {
-    let players: Vec<Value> = room
+/// One roster entry. Ghosts carry `ghost: true` so only the owner's own client
+/// ever renders that marker.
+fn player_entry(room: &Room, player: &Player) -> Value {
+    json!({
+        "id": player.sid,
+        "name": player.display_name,
+        "score": player.score,
+        "lives": player.lives,
+        "infinite_lives": player.infinite_lives,
+        "team": player.team,
+        "streak": player.streak,
+        "eliminated": player.is_spectator,
+        "disconnected": player.is_disconnected(),
+        "is_host": player.user_id == Some(room.host_user_id),
+        "muted": player.muted,
+        "hijacked": player.hijacked,
+        "is_ready": true,
+        "owner": player.is_owner,
+        "ghost": player.ghost,
+    })
+}
+
+/// Roster every player may see: ghosts are dropped on the server, so a patched
+/// client cannot learn about them either.
+pub(crate) fn players_list(room: &Room) -> Vec<Value> {
+    let mut players: Vec<Value> = room
         .players
         .values()
-        .map(|player| {
-            json!({
-                "id": player.sid,
-                "name": player.display_name,
-                "score": player.score,
-                "lives": player.lives,
-                "infinite_lives": player.infinite_lives,
-                "team": player.team,
-                "streak": player.streak,
-                "eliminated": player.is_spectator,
-                "disconnected": player.is_disconnected(),
-                "is_host": player.user_id == Some(room.host_user_id),
-                "muted": player.muted,
-                "hijacked": player.hijacked,
-                "is_ready": true,
-            })
-        })
+        .filter(|player| player.is_visible())
+        .map(|player| player_entry(room, player))
         .collect();
-    json!({"type": "players_updated", "data": {"players": players}}).to_string()
+    players.sort_by_key(|player| std::cmp::Reverse(player["score"].as_i64().unwrap_or(0)));
+    players
+}
+
+/// Roster with ghosts included, for owner sockets only.
+pub(crate) fn ghosts_list(room: &Room) -> Vec<Value> {
+    room.players
+        .values()
+        .filter(|player| !player.is_visible())
+        .map(|player| player_entry(room, player))
+        .collect()
+}
+
+/// The roster everyone may see. Ghosts travel separately, so a `players_updated`
+/// arriving after a `ghosts_updated` cannot erase them from the owner's screen.
+///
+/// Building this event also pushes the ghost channel to owner sockets, which is
+/// why every call site must broadcast the returned string: the two always leave
+/// together, and only owners ever receive the second one.
+pub(crate) fn players_event(room: &Room) -> String {
+    notify_ghost_owners(room);
+    json!({"type": "players_updated", "data": {"players": players_list(room)}}).to_string()
+}
+
+fn notify_ghost_owners(room: &Room) {
+    let ghosts = ghosts_list(room);
+    if ghosts.is_empty() {
+        return;
+    }
+    let event = json!({"type": "ghosts_updated", "data": {"players": ghosts}}).to_string();
+    for player in room.players.values().filter(|player| player.is_owner) {
+        if let Some(outbox) = player.outbox.as_ref() {
+            let _ = outbox.send(event.clone());
+        }
+    }
+}
+
+pub(crate) fn broadcast_players(room: &Room) {
+    let _ = room.tx.send(players_event(room));
 }
 
 pub(crate) fn question_event(room: &Room) -> Option<String> {
@@ -2090,6 +2459,24 @@ pub(crate) async fn skip_question(state: &AppState, code: &str) -> Result<(), &'
         return Err("Комната не найдена");
     };
     let token = room.read().question_token;
+    reveal_and_advance(room, token, Some(state.db.pool().clone())).await;
+    Ok(())
+}
+
+/// Owner "end the game now": jump past the last question and let the normal
+/// finish path reveal scores, persist them and broadcast `game_over`.
+pub(crate) async fn finish_game(state: &AppState, code: &str) -> Result<(), &'static str> {
+    let Some(room) = state.rooms.get_arc(code) else {
+        return Err("Комната не найдена");
+    };
+    let token = {
+        let mut room = room.write();
+        if room.state != RoomState::Playing {
+            return Err("Игра не идёт");
+        }
+        room.current_q = room.questions.len();
+        room.question_token
+    };
     reveal_and_advance(room, token, Some(state.db.pool().clone())).await;
     Ok(())
 }
