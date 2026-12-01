@@ -61,6 +61,10 @@ RUN set -eu; \
     echo "fn main() {}" > crates/server/benches/performance.rs; \
     cargo fetch --locked
 
+# The wasm client embeds the power icons from `web/public/icons/` with
+# `include_str!`, so those files must exist before the frontend is compiled.
+COPY web/ web/
+
 # The real sources for the runtime. The legacy crates keep their stubs, so a
 # cargo `--bin forgebrain` build never pulls their (heavy, unused) dependencies.
 COPY crates/app/src/ crates/app/src/
