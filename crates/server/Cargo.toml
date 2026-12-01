@@ -41,12 +41,12 @@ forgebrain-ai = { path = "../ai" }
 
 # Server-only dependencies.
 dotenvy = "0.15"
-prometheus = { version = "0.13", features = ["process"] }
+prometheus = { version = "0.14", features = ["process"] }
 figment = { version = "0.10", features = ["toml", "env"] }
 argon2 = "0.5"
 password-hash = "0.5"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-validator = { version = "0.18", features = ["derive"] }
+validator = { version = "0.20", features = ["derive"] }
 hmac = "0.12"
 regex = "1.10"
 time = "0.3"
