@@ -89,7 +89,10 @@ RUN rustup target add wasm32-unknown-unknown \
     && cargo build --release -p forgebrain-frontend --target wasm32-unknown-unknown
 
 # ── Runtime ───────────────────────────────────────────────────
-FROM debian:bookworm-slim AS runtime
+# The runtime libc has to match the builder's. `rust:1.89-slim` is built on
+# trixie (glibc 2.41), so bookworm's 2.36 cannot load the binary at all:
+# "version `GLIBC_2.39' not found". Keep this tag in step with the builder.
+FROM debian:trixie-slim AS runtime
 
 ENV FORGEBRAIN_PORT=8080 \
     FORGEBRAIN_ROOT=/srv/forgebrain
