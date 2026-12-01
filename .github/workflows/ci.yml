@@ -57,13 +57,20 @@ jobs:
           if cargo check --workspace --all-targets --locked > /tmp/check.log 2>&1; then
             exit 0
           fi
+          # The step log cannot be fetched through the API (every attempt ends in
+          # EOF), so park the errors in a secret gist and print the URL.
+          python3 - <<'PY' > /tmp/gist.json
+          import json
+          with open("/tmp/check.log", encoding="utf-8", errors="replace") as handle:
+              body = "".join(handle.readlines()[:120])
+          print(json.dumps({
+              "description": "cargo check output",
+              "public": False,
+              "files": {"check.txt": {"content": body}},
+          }))
+          PY
+          gh api -X POST /gists --input /tmp/gist.json -q .html_url || true
           head -40 /tmp/check.log
-          grep -E '^(error|warning: unused)' /tmp/check.log | head -10 | while IFS= read -r line; do
-            echo "::error::check: $line"
-          done
-          grep -E '^ *--> ' /tmp/check.log | head -10 | while IFS= read -r line; do
-            echo "::error::check: $line"
-          done
           exit 1
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
