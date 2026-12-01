@@ -1,3 +1,4 @@
+@import './lib/design-system/themes.css';
 @import './lib/design-system/tokens.css';
 @import './lib/design-system/mobile.css';
 
@@ -5,14 +6,21 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================
+ * Legacy CSS variables — kept for components
+ * that still reference them. They now shadow
+ * the theme variables so a single source of
+ * truth controls every colour.
+ * ============================================ */
+
 :root {
-	--background: #0a0b1a;
-	--foreground: #f8fafc;
-	--primary: #3b82f6;
-	--primary-foreground: #ffffff;
-	--accent: #8b5cf6;
-	--muted: #1e2035;
-	--border: #2a2d45;
+	--background: var(--theme-bg);
+	--foreground: var(--theme-text);
+	--primary: var(--theme-accent);
+	--primary-foreground: var(--theme-text-inverse);
+	--accent: var(--theme-accent-secondary);
+	--muted: var(--theme-bg-card);
+	--border: var(--theme-border);
 }
 
 * {
@@ -22,18 +30,28 @@
 html {
 	scroll-behavior: smooth;
 	-webkit-text-size-adjust: 100%;
+	/* Smooth transitions when switching themes. */
+	transition:
+		background-color 300ms ease,
+		color 300ms ease;
 }
 
 body {
-	background-color: var(--background);
-	color: var(--foreground);
+	/* `background` must be declared separately because `--theme-bg` may be
+	   a gradient (sunset / forest / ocean), which `background-color` can't render. */
+	background: var(--theme-bg);
+	background-color: var(--theme-bg);
+	color: var(--theme-text);
 	font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 	overflow-x: hidden;
+	transition:
+		background 300ms ease,
+		color 300ms ease;
 }
 
-/* Custom scrollbar */
+/* Custom scrollbar — adapts to theme. */
 ::-webkit-scrollbar {
 	width: 6px;
 	height: 6px;
@@ -44,12 +62,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-	background: rgba(255, 255, 255, 0.1);
+	background: var(--theme-scrollbar);
 	border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-	background: rgba(255, 255, 255, 0.2);
+	background: var(--theme-scrollbar-hover);
 }
 
 /* Glassmorphism utility */
