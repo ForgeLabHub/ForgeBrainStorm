@@ -794,10 +794,27 @@ async fn set_role(
 ) -> AppResult<impl axum::response::IntoResponse> {
     let role = Role::parse(&input.role)
         .ok_or_else(|| AppError::Validation(ValidationError::new("role", "Неизвестная роль")))?;
-    if input.user_id == auth.user_id && role != Role::Admin {
+
+    let current: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
+        .bind(input.user_id)
+        .fetch_optional(state.db.pool())
+        .await?;
+    let current = current.ok_or_else(|| AppError::NotFound("Пользователь не найден"))?;
+
+    // Only the owner may hand out the owner role, and nobody else may touch an
+    // owner account: otherwise any admin could demote the person who runs the
+    // deployment.
+    if !auth.role.is_owner()
+        && (role.is_owner() || Role::parse(&current).is_some_and(Role::is_owner))
+    {
         return Err(AppError::Forbidden(
-            "Нельзя снять роль администратора с себя",
+            "Только владелец может управлять ролью владельца",
         ));
+    }
+    // Changing your own role is how an admin locks themselves out; the owner is
+    // not exempt either.
+    if input.user_id == auth.user_id && role != auth.role {
+        return Err(AppError::Forbidden("Нельзя изменить свою собственную роль"));
     }
 
     let target: Option<String> =

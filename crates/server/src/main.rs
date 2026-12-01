@@ -10,6 +10,7 @@ mod domain;
 mod error;
 mod metrics;
 mod middleware;
+mod owner;
 mod routes;
 mod sandbox;
 mod security;
@@ -53,6 +54,8 @@ pub struct AppState {
     pub status_manager: Arc<StatusManager>,
     pub metrics_collector: Arc<MetricsCollector>,
     pub watchdog: Arc<tokio::sync::RwLock<Watchdog>>,
+    /// Owner console file access, confined to the repository checkout.
+    pub vault: Arc<crate::owner::files::Vault>,
 }
 
 /// Database handle wrapper.
@@ -200,6 +203,7 @@ async fn main() -> anyhow::Result<()> {
         status_manager: status_manager.clone(),
         metrics_collector: metrics_collector.clone(),
         watchdog: watchdog.clone(),
+        vault: Arc::new(crate::owner::files::Vault::from_env()),
     };
 
     // Build router.

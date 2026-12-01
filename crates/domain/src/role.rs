@@ -5,11 +5,15 @@
 //! existing administrator (`POST /api/admin/users/role`), by the deployment's
 //! `BOOTSTRAP_ADMIN_USERNAME`, or by special passwords known only to the system
 //! operators (these are intentionally undocumented for security reasons).
+//!
+//! Roles form a ladder: `player < cheater < admin < owner`. Each step keeps
+//! what the step below it can do, which is why the capability helpers
+//! (`can_administer`, `can_cheat`) exist instead of matching variants by hand.
 
 use serde::{Deserialize, Serialize};
 
 /// Role stored in `users.role` and sent to the client as `role`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// Ordinary player.
@@ -19,6 +23,9 @@ pub enum Role {
     Cheater,
     /// Can open the admin panel and act on other accounts.
     Admin,
+    /// Runs the deployment: every admin and cheater ability, plus the owner
+    /// console (AI actions, ghost mode, live code edits).
+    Owner,
 }
 
 impl Role {
@@ -28,6 +35,7 @@ impl Role {
             Role::Player => "player",
             Role::Cheater => "cheater",
             Role::Admin => "admin",
+            Role::Owner => "owner",
         }
     }
 
@@ -37,7 +45,21 @@ impl Role {
             "player" => Some(Role::Player),
             "cheater" => Some(Role::Cheater),
             "admin" => Some(Role::Admin),
+            "owner" => Some(Role::Owner),
             _ => None,
+        }
+    }
+
+    /// Every role, weakest first.
+    pub const ALL: [Role; 4] = [Role::Player, Role::Cheater, Role::Admin, Role::Owner];
+
+    /// Human label for the UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Player => "Игрок",
+            Role::Cheater => "Читер",
+            Role::Admin => "Админ",
+            Role::Owner => "Владелец",
         }
     }
 
@@ -51,9 +73,19 @@ impl Role {
         matches!(self, Role::Cheater)
     }
 
+    /// True for the deployment owner.
+    pub fn is_owner(self) -> bool {
+        matches!(self, Role::Owner)
+    }
+
     /// Can open the admin panel and act on other accounts.
     pub fn can_administer(self) -> bool {
-        self.is_admin()
+        matches!(self, Role::Admin | Role::Owner)
+    }
+
+    /// Has the cheater palette. The owner keeps it without the budget limits.
+    pub fn can_cheat(self) -> bool {
+        matches!(self, Role::Cheater | Role::Owner)
     }
 }
 
@@ -63,7 +95,7 @@ mod tests {
 
     #[test]
     fn wire_names_round_trip() {
-        for role in [Role::Player, Role::Cheater, Role::Admin] {
+        for role in Role::ALL {
             assert_eq!(Role::parse(role.as_str()), Some(role));
         }
     }
@@ -75,9 +107,24 @@ mod tests {
     }
 
     #[test]
-    fn only_admin_can_administer() {
+    fn only_admin_and_owner_can_administer() {
         assert!(Role::Admin.can_administer());
+        assert!(Role::Owner.can_administer());
         assert!(!Role::Cheater.can_administer());
         assert!(!Role::Player.can_administer());
+    }
+
+    #[test]
+    fn owner_keeps_the_cheater_palette() {
+        assert!(Role::Cheater.can_cheat());
+        assert!(Role::Owner.can_cheat());
+        assert!(!Role::Admin.can_cheat());
+    }
+
+    #[test]
+    fn the_ladder_is_ordered() {
+        assert!(Role::Player < Role::Cheater);
+        assert!(Role::Cheater < Role::Admin);
+        assert!(Role::Admin < Role::Owner);
     }
 }

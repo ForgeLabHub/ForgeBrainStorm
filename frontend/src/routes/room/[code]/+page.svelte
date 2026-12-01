@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { confirmAction } from '$lib/confirm';
 	import AdminDrawer from '$lib/components/AdminDrawer.svelte';
+	import OwnerDrawer from '$lib/components/OwnerDrawer.svelte';
+	import type { OwnerGhost, OwnerLogEntry, OwnerToggle } from '$lib/owner';
 	import { currentUser } from '$lib/stores/auth';
 	import { modeLabel } from '$lib/ui';
 	import Icon, { type IconName } from '$lib/Icon.svelte';
@@ -66,7 +68,31 @@
 	let questionSource = $state('');
 	let isHost = $state(false);
 	let adminOpen = $state(false);
-	let isAdmin = $derived($currentUser?.role === 'admin');
+	let isAdmin = $derived($currentUser?.role === 'admin' || $currentUser?.role === 'owner');
+	let isOwner = $derived($currentUser?.role === 'owner');
+	let ownerOpen = $state(false);
+	let ownerToggles = $state<OwnerToggle>({ ghost: false, infinite_cheats: false, cheat: false });
+	let ownerGhosts = $state<OwnerGhost[]>([]);
+	let ownerLog = $state<OwnerLogEntry[]>([]);
+	let ownerBusy = $state(false);
+
+	/** Owner console messages ride the same socket as everything else. */
+	function ownerSend(type: string, data: Record<string, unknown> = {}) {
+		ws.send(type, data);
+		if (type === 'owner_ai_prompt') {
+			ownerBusy = true;
+			ownerLog = [...ownerLog, { kind: 'prompt', text: String(data.text ?? '') }];
+		}
+	}
+
+	/** Swap the trailing "thinking" line for the model's answer. */
+	function ownerSettle(entry: OwnerLogEntry) {
+		const withoutThinking = ownerLog.filter(
+			(item, index) => !(item.kind === 'thinking' && index === ownerLog.length - 1)
+		);
+		ownerLog = [...withoutThinking, entry];
+		ownerBusy = false;
+	}
 	let myName = $state('');
 	let spectating = $state(false);
 	let copied = $state(false);
@@ -90,6 +116,8 @@
 	let throwSeq = 0;
 	let cheatReveal: number | null = $state(null);
 	let cheatNotice = $state('');
+	let announcement = $state('');
+	let announcementTimer: ReturnType<typeof setTimeout> | undefined;
 	let hiddenOptions: number[] = $state([]);
 	let eliminated = $state(false);
 	let modeTitle = $state('');
@@ -287,6 +315,51 @@
 				}));
 			}
 		});
+		// ── Owner console ───────────────────────────────────
+		ws.on('owner_state', (data: any) => {
+			ownerToggles = {
+				ghost: Boolean(data?.ghost),
+				infinite_cheats: Boolean(data?.infinite_cheats),
+				cheat: Boolean(data?.cheat)
+			};
+		});
+		// Ghosts travel on their own channel: only owner sockets receive it.
+		ws.on('ghosts_updated', (data: any) => {
+			ownerGhosts = Array.isArray(data?.players) ? data.players : [];
+		});
+		ws.on('owner_ai_thinking', () => {
+			ownerBusy = true;
+			ownerLog = [...ownerLog, { kind: 'thinking' }];
+		});
+		ws.on('owner_ai_answer', (data: any) => {
+			ownerSettle({ kind: 'answer', text: String(data?.reply ?? '') });
+		});
+		ws.on('owner_ai_plan', (data: any) => {
+			if (!data?.steps?.length) return;
+			ownerSettle({ kind: 'plan', plan: data });
+		});
+		ws.on('owner_ai_result', (data: any) => {
+			const results = Array.isArray(data?.results) ? data.results : [];
+			const lines = results.map((item: any) =>
+				item.ok ? `✓ ${item.summary}` : `✗ ${item.summary}: ${item.error}`
+			);
+			ownerLog = [
+				...ownerLog,
+				{ kind: 'result', text: lines.join('\n') || 'Готово', ok: results.every((item: any) => item.ok) }
+			];
+			ownerBusy = false;
+		});
+		ws.on('owner_ai_error', (data: any) => {
+			ownerSettle({ kind: 'error', text: String(data?.message ?? 'Ошибка') });
+		});
+		ws.on('owner_ai_cancelled', () => {
+			ownerLog = [...ownerLog, { kind: 'answer', text: 'План отменён' }];
+		});
+		ws.on('owner_action_result', (data: any) => {
+			const text = data?.ok ? `✓ ${data.summary}` : `✗ ${data.summary}: ${data?.error}`;
+			ownerLog = [...ownerLog, { kind: 'action', text, ok: Boolean(data?.ok) }];
+		});
+
 		ws.on('player_joined', (data: any) => {
 			if (data?.player) {
 				const playerName = data.player.name ?? data.player.username;
@@ -477,7 +550,11 @@
 			if (typeof data?.mode === 'string' && data.mode) mode = data.mode;
 		});
 		ws.on('announcement', (data: any) => {
-			if (data?.message) cheatNotice = data.message;
+			if (!data?.message) return;
+			cheatNotice = data.message;
+			announcement = data.message;
+			clearTimeout(announcementTimer);
+			announcementTimer = setTimeout(() => (announcement = ''), 10_000);
 		});
 		ws.on('player_info_notice', (data: any) => {
 			infoNotice = data ?? null;
@@ -825,7 +902,17 @@
 				>
 					Покинуть
 				</button>
-				{#if isAdmin}
+												{#if isOwner}
+									<button
+										type="button"
+										onclick={() => (ownerOpen = true)}
+										title="ИИ, способности и файлы — всё, что может владелец"
+										class="min-h-11 rounded-xl border border-amber-400/40 bg-amber-400/15 px-4 text-sm font-semibold text-amber-200 transition hover:bg-amber-400/25 active:scale-[.99]"
+									>
+										Владелец
+									</button>
+								{/if}
+								{#if isAdmin}
 					<button
 						type="button"
 						onclick={() => (adminOpen = true)}
@@ -884,6 +971,15 @@
 				</svg>
 				<span>Переподключение...</span>
 			</div>
+		</div>
+	{/if}
+	{#if announcement}
+		<div
+			role="status"
+			class="fixed top-20 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/20 px-5 py-3 text-sm font-semibold text-amber-100 shadow-lg backdrop-blur-sm"
+		>
+			<span class="text-[11px] font-bold uppercase tracking-wide text-amber-300">Объявление</span>
+			<span class="break-words">{announcement}</span>
 		</div>
 	{/if}
 	{#if infoNotice}
@@ -1418,6 +1514,19 @@
 		mode={mode}
 		currentQuestion={question}
 		onclose={() => (adminOpen = false)}
+	/>
+{/if}
+
+{#if isOwner}
+	<OwnerDrawer
+		code={roomCode}
+		open={ownerOpen}
+		toggles={ownerToggles}
+		ghosts={ownerGhosts}
+		log={ownerLog}
+		busy={ownerBusy}
+		onclose={() => (ownerOpen = false)}
+		onsend={ownerSend}
 	/>
 {/if}
 </div>

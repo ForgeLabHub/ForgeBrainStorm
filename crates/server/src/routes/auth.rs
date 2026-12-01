@@ -52,14 +52,16 @@ fn granted_role(settings: &crate::config::Settings, username: &str, password: &s
         .iter()
         .find(|entry| entry.code == password)
     {
-        return if code.role == "admin" {
-            Role::Admin
-        } else {
-            Role::Cheater
-        };
+        return Role::parse(&code.role).unwrap_or(Role::Cheater);
+    }
+    let name = username.trim();
+    if let Some(bootstrap) = settings.bootstrap_owner_username.as_deref() {
+        if bootstrap.trim().eq_ignore_ascii_case(name) {
+            return Role::Owner;
+        }
     }
     match settings.bootstrap_admin_username.as_deref() {
-        Some(bootstrap) if bootstrap.trim().eq_ignore_ascii_case(username.trim()) => Role::Admin,
+        Some(bootstrap) if bootstrap.trim().eq_ignore_ascii_case(name) => Role::Admin,
         _ => Role::Player,
     }
 }

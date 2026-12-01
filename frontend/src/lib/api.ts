@@ -4,7 +4,7 @@
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
-export type Role = 'player' | 'cheater' | 'admin';
+export type Role = 'player' | 'cheater' | 'admin' | 'owner';
 
 export interface User {
 username: string;
@@ -213,6 +213,39 @@ method: 'POST',
 body: JSON.stringify({ user_id: userId, role }),
 }),
 
+// Owner console (role `owner` only)
+ownerStatus: () =>
+request<{ ok: boolean; code_edit: boolean; root: string }>('/api/owner/status'),
+
+ownerFiles: (path = '') =>
+request<OwnerListing>(`/api/owner/files?path=${encodeURIComponent(path)}`),
+
+ownerRead: (path: string) =>
+request<OwnerFile>(`/api/owner/files?path=${encodeURIComponent(path)}`),
+
+ownerWrite: (path: string, content: string) =>
+request<{ path: string; bytes: number; backup: string | null }>('/api/owner/files', {
+method: 'POST',
+body: JSON.stringify({ path, content }),
+}),
+
+ownerPatch: (path: string, search: string, replace: string) =>
+request<{ path: string; bytes: number; backup: string | null; replaced_at: number }>(
+'/api/owner/files/patch',
+{
+method: 'POST',
+body: JSON.stringify({ path, search, replace }),
+},
+),
+
+ownerBackups: () => request<{ backups: OwnerBackup[] }>('/api/owner/backups'),
+
+ownerRestore: (backup: string) =>
+request<{ restored: string }>('/api/owner/backups/restore', {
+method: 'POST',
+body: JSON.stringify({ backup }),
+}),
+
 adminResetUser: (userId: number) =>
 request<ApiBase>('/api/admin/users/reset', {
 method: 'POST',
@@ -365,6 +398,30 @@ active_bans: number;
 live_sessions: number;
 live_rooms: number;
 live_players: number;
+}
+
+export interface OwnerEntry {
+name: string;
+dir: boolean;
+size: number;
+}
+
+export interface OwnerListing {
+path: string;
+kind: 'dir' | 'file';
+entries?: OwnerEntry[];
+}
+
+export interface OwnerFile {
+path: string;
+size: number;
+content: string;
+}
+
+export interface OwnerBackup {
+id: string;
+path: string;
+saved_at: string;
 }
 
 export interface AdminUser {

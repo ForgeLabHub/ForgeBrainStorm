@@ -107,7 +107,7 @@
         >
           Создать
         </a>
-        {#if userRole === 'admin'}
+        {#if userRole === 'admin' || userRole === 'owner'}
           <a
             href="/admin"
             class="rounded-xl border border-amber/40 bg-amber/10 px-4 py-2 text-sm font-medium text-amber transition-all hover:bg-amber/20"
@@ -206,7 +206,7 @@
           >
             Создать комнату
           </a>
-          {#if userRole === 'admin'}
+          {#if userRole === 'admin' || userRole === 'owner'}
             <a
               href="/admin"
               onclick={closeMobileMenu}
