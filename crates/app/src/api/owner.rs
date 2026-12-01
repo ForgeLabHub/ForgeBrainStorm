@@ -598,17 +598,7 @@ pub fn ai_call(
     match decision {
         Decision::AwaitApproval(approval) => {
             let approval = *approval;
-            app.store.approvals.push(crate::store::ApprovalRow {
-                id: approval.id.clone(),
-                tool: approval.tool.clone(),
-                digest: approval.digest.clone(),
-                arguments: approval.arguments.clone(),
-                summary: approval.summary.clone(),
-                status: "pending".into(),
-                created_at: now,
-                expires_at: approval.expires_at,
-                ai_session: session_id.clone(),
-            });
+            queue_approval(app, &approval, now, &session_id);
             note_call(
                 app,
                 &session_id,
@@ -676,6 +666,32 @@ pub fn ai_call(
             }
         }
     }
+}
+
+/// Put a pending approval on the owner's review queue.
+///
+/// Every path that answers "this needs approval" has to queue it, otherwise the
+/// caller receives an id that nothing can ever approve.
+fn queue_approval(
+    app: &mut App,
+    approval: &forgebrain_operator::Approval,
+    now: i64,
+    session_id: &str,
+) {
+    if app.store.approvals.iter().any(|row| row.id == approval.id) {
+        return;
+    }
+    app.store.approvals.push(crate::store::ApprovalRow {
+        id: approval.id.clone(),
+        tool: approval.tool.clone(),
+        digest: approval.digest.clone(),
+        arguments: approval.arguments.clone(),
+        summary: approval.summary.clone(),
+        status: "pending".into(),
+        created_at: now,
+        expires_at: approval.expires_at,
+        ai_session: session_id.to_string(),
+    });
 }
 
 fn approval_to_value(approval: &forgebrain_operator::Approval) -> Value {
@@ -1917,7 +1933,21 @@ pub fn mcp(app: &mut App, request: &Request, auth: Option<&Auth>) -> Result<Resp
                     })),
                     Err(error) => Ok(rpc_error(-32000, &error.message())),
                 },
-                Ok(Decision::AwaitApproval(approval)) => Ok(reply(obj! {
+                Ok(Decision::AwaitApproval(approval)) => {
+                    let approval = *approval;
+                    queue_approval(app, &approval, now, "");
+                    app.store.audit(AuditEntry {
+                        actor: auth.user_id,
+                        actor_name: &auth.username,
+                        action: "owner.ai.call",
+                        target_kind: "tool",
+                        target: &name,
+                        result: "ok",
+                        reason: "approval required",
+                        diff: obj! { "approval" => approval.id.clone(), "transport" => "mcp" },
+                    });
+                    let _ = app.store.save();
+                    Ok(reply(obj! {
                     "content" => Value::Array(vec![obj! {
                         "type" => "text",
                         "text" => format!(
@@ -1929,7 +1959,8 @@ pub fn mcp(app: &mut App, request: &Request, auth: Option<&Auth>) -> Result<Resp
                     "approvalRequired" => true,
                     "approvalId" => approval.id.clone(),
                     "digest" => digest_arguments(&name, &arguments),
-                })),
+                    }))
+                }
                 Err(error) => Ok(rpc_error(-32602, &error.message())),
             }
         }

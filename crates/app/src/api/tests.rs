@@ -736,6 +736,143 @@ fn world_pause_stops_every_room_and_resume_starts_them_again() {
     assert!(!owner.app.world_paused);
 }
 
+#[test]
+fn creating_a_room_records_it_on_the_account() {
+    let mut host = player();
+    let (status, body) = host.json("POST", "/api/rooms", obj! { "topic" => "тест" });
+    assert_eq!(status, 200);
+    let code = body.get("code").as_str().unwrap_or_default().to_string();
+    assert!(!code.is_empty());
+    let (status, me) = host.json("GET", "/api/me", Value::Null);
+    assert_eq!(status, 200);
+    assert_eq!(me.get("room").as_str(), Some(code.as_str()));
+}
+
+#[test]
+fn an_abandoned_room_does_not_lock_the_host_out_of_creating_another() {
+    let mut host = player();
+    let (status, body) = host.json("POST", "/api/rooms", obj! { "topic" => "первая" });
+    assert_eq!(status, 200);
+    let first = body.get("code").as_str().unwrap_or_default().to_string();
+
+    // Nobody is seated in it, so it is abandoned rather than live.
+    let (status, body) = host.json("POST", "/api/rooms", obj! { "topic" => "вторая" });
+    assert_eq!(status, 200, "{body:?}");
+    assert_ne!(body.get("code").as_str().unwrap_or_default(), first);
+}
+
+#[test]
+fn a_host_seated_in_a_live_room_is_told_which_room_blocks_it() {
+    let mut host = player();
+    let (status, body) = host.json("POST", "/api/rooms", obj! { "topic" => "живая" });
+    assert_eq!(status, 200);
+    let code = body.get("code").as_str().unwrap_or_default().to_string();
+
+    // Seat the host, as the socket does when the lobby fills.
+    let room = host
+        .app
+        .rooms
+        .get_mut(&code)
+        .expect("the room that was just created");
+    let events = room
+        .attach("sid-1", Some(host.user_id), "ann", true)
+        .expect("the host takes a seat");
+    assert!(!events.is_empty());
+
+    let (status, body) = host.json("POST", "/api/rooms", obj! { "topic" => "третья" });
+    assert_eq!(status, 409);
+    let message = body
+        .get("error")
+        .get("message")
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        message.contains(&code),
+        "the refusal has to name the room, got {message:?}"
+    );
+}
+
+#[test]
+fn maintenance_mode_closes_the_api_but_keeps_the_way_in_open() {
+    // One world, two accounts: `ann` becomes the owner, `bob` stays a player.
+    let mut owner = player();
+    let mut bob = Client::guest(app());
+    hand_over(&mut owner, &mut bob);
+    assert_eq!(bob.register("bob", "longenough1"), 200);
+    hand_over(&mut bob, &mut owner);
+
+    // Promote the test account to the owner tier the way the code path does.
+    owner.tier = Tier::Owner;
+    owner
+        .app
+        .store
+        .user_mut(owner.user_id)
+        .expect("account")
+        .tier = Tier::Owner;
+
+    // The flag is stored as a boolean even when a console sends a string.
+    let (status, body) = owner.json(
+        "POST",
+        "/api/owner/config",
+        obj! { "key" => "maintenance", "value" => "true" },
+    );
+    assert_eq!(status, 200, "{body:?}");
+    assert_eq!(
+        owner.app.store.config.get("maintenance"),
+        Some(&Value::Bool(true))
+    );
+
+    // A player is turned away, while the health check and the version stay
+    // reachable so an operator can still see the service is up.
+    hand_over(&mut owner, &mut bob);
+    let (status, body) = bob.json("GET", "/api/rooms", Value::Null);
+    assert_eq!(status, 503, "{body:?}");
+    assert_eq!(body.get("error").get("code").as_str(), Some("maintenance"));
+    assert_eq!(bob.status("GET", "/api/health", Value::Null), 200);
+    assert_eq!(bob.status("GET", "/api/version", Value::Null), 200);
+    hand_over(&mut bob, &mut owner);
+
+    // Admin and above keep working, so the switch can be turned back off.
+    assert_eq!(owner.status("GET", "/api/admin/users", Value::Null), 200);
+    let (status, _) = owner.json(
+        "POST",
+        "/api/owner/config",
+        obj! { "key" => "maintenance", "value" => false },
+    );
+    assert_eq!(status, 200);
+    hand_over(&mut owner, &mut bob);
+    assert_eq!(bob.status("GET", "/api/rooms", Value::Null), 200);
+}
+
+#[test]
+fn a_config_flag_written_as_text_still_reads_as_a_boolean() {
+    let mut app = app();
+    assert_eq!(
+        app.set_config("maintenance", Value::from("true")),
+        Some(Value::Bool(false))
+    );
+    assert_eq!(
+        app.store.config.get("maintenance"),
+        Some(&Value::Bool(true))
+    );
+    app.set_config("chat_enabled", Value::from("off"));
+    assert_eq!(
+        app.store.config.get("chat_enabled"),
+        Some(&Value::Bool(false))
+    );
+    app.set_config("rate_limit_per_minute", Value::from("120"));
+    assert_eq!(
+        app.store.config.get("rate_limit_per_minute"),
+        Some(&Value::from(120))
+    );
+    // An unparseable limit falls back to the default instead of disabling it.
+    app.set_config("rate_limit_per_minute", Value::from("много"));
+    assert_eq!(
+        app.store.config.get("rate_limit_per_minute"),
+        Some(&Value::from(240))
+    );
+}
+
 // ── AI operator and approvals ─────────────────────────────
 
 #[test]

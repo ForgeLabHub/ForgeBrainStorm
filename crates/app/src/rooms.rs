@@ -80,6 +80,13 @@ impl Room {
         }
     }
 
+    /// Whether an account still has a live socket in this room.
+    pub fn is_present(&self, user_id: i64) -> bool {
+        self.members
+            .values()
+            .any(|member| member.connected && member.user_id == Some(user_id))
+    }
+
     /// Register a socket and seat it in the session.
     pub fn attach(
         &mut self,
