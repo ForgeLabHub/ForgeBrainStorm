@@ -112,7 +112,7 @@ cd frontend && (nohup npm run dev -- --port 12000 --host 0.0.0.0 > ../.run/front
 
 Наружу смотрят хосты вида `https://work-1-<id>.prod-runtime.all-hands.dev/` (порт 12000).
 Логин админа: любой аккаунт, зарегистрированный с паролем-кодом из
-`SECRET_ROLE_CODES` (`.env`, роль `admin`); читер — код с ролью `cheater`.
+роли выдаёт владелец в `/admin` (см. `docs/roles.md`); регистрация всегда даёт `player`.
 
 ## 5. Проверка (обязательна перед любым «готово»)
 

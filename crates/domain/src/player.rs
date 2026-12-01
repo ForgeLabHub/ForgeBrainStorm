@@ -6,6 +6,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::cheat::CheatPowers;
 use crate::client::ClientInfo;
+use crate::effects::{Effects, OVERCLOCK_FACTOR};
 use crate::mode::{GameMode, SURVIVAL_LIVES};
 use crate::power_up::PowerUp;
 
@@ -66,30 +67,44 @@ pub struct Player {
     pub hijacked: bool,
     /// Until when a cheater's `blind` keeps this player from answering.
     pub blind_until: Option<Instant>,
-    /// Shield: protects from one incoming cheat ability.
-    pub shield_active: bool,
-    /// Magnet: gains bonus points when others answer correctly.
-    pub magnet_active: bool,
-    /// Decoy: next answer doesn't count (misleads others).
-    pub decoy_active: bool,
-    /// Chaos: exempt from option shuffling until this time.
-    pub chaos_exempt_until: Option<Instant>,
-    /// Overclock: speed bonus multiplier increased until this time.
-    pub overclock_until: Option<Instant>,
-    /// Phantom: actions hidden from notifications until this time.
-    pub phantom_until: Option<Instant>,
-    /// Curse: streak bonus reduced until this time.
-    pub curse_until: Option<Instant>,
-    /// Last answer points (for rewind).
-    pub last_answer_points: Option<i64>,
-    /// Last answer time in milliseconds (for crown).
-    pub last_answer_time_ms: Option<u64>,
+    /// Timed effects of the new powers (shield, chaos, overclock, …).
+    pub effects: Effects,
+    /// Display order of the current question's options: `order[display]` is the
+    /// canonical index. Set per player by `chaos`, cleared with every question.
+    /// The server keeps the canonical index, so only this mapping changes.
+    pub option_order: Option<Vec<usize>>,
+    /// Points added by cheat powers for the current question, capped so a
+    /// power cannot out-earn the mode's own scoring.
+    pub bonus_this_question: i64,
+    /// State before this player's last answer, so `rewind` can put it back.
+    pub last_answer: Option<AnswerSnapshot>,
     /// This player's own socket. Private events (a hand, hidden options) must
     /// not go through the room broadcast or everyone would see them.
     pub outbox: Option<UnboundedSender<String>>,
     /// Where this socket connected from. Filled in at join time; a reload
     /// replaces it with the new connection's data.
     pub client: ClientInfo,
+}
+
+/// State of one player immediately before their last answer.
+///
+/// `rewind` restores this so the question can be answered again; it never
+/// records a *positive* payout, because repeating a correct answer would pay
+/// the same question twice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnswerSnapshot {
+    /// Answer the player had recorded before, if any.
+    pub index: Option<usize>,
+    /// Score before the answer.
+    pub score: i64,
+    /// Streak before the answer.
+    pub streak: u32,
+    /// Correct answers before this one.
+    pub total_correct: u32,
+    /// Lives before the answer.
+    pub lives: u8,
+    /// Points the answer earned; `rewind` only undoes a zero.
+    pub points: i64,
 }
 
 /// State that must survive a page reload. A reload opens a new socket, and
@@ -133,6 +148,14 @@ pub struct ReconnectState {
     pub ghost: bool,
     /// Unlimited cheat budget survives a reload.
     pub cheat_infinite: bool,
+    /// Timed effects survive a reload: lifting a shield by refreshing the page
+    /// would be free invulnerability.
+    pub effects: Effects,
+    /// Shuffled option order survives a reload, otherwise a reload would undo
+    /// the shuffle the player was given.
+    pub option_order: Option<Vec<usize>>,
+    /// Last-answer snapshot survives a reload, so `rewind` still works.
+    pub last_answer: Option<AnswerSnapshot>,
 }
 
 impl Player {
@@ -171,15 +194,10 @@ impl Player {
             jinxed: false,
             hijacked: false,
             blind_until: None,
-            shield_active: false,
-            magnet_active: false,
-            decoy_active: false,
-            chaos_exempt_until: None,
-            overclock_until: None,
-            phantom_until: None,
-            curse_until: None,
-            last_answer_points: None,
-            last_answer_time_ms: None,
+            effects: Effects::default(),
+            option_order: None,
+            bonus_this_question: 0,
+            last_answer: None,
             outbox: None,
             client: ClientInfo::default(),
         }
@@ -213,7 +231,6 @@ impl Player {
 
     /// True while a `blind` power is in force. The deadline lives on the
     /// server, so a client that ignores the event still cannot answer.
-    /// True while a `blind` power is in force.
     pub fn is_blind(&self) -> bool {
         self.blind_until.is_some_and(|until| until > Instant::now())
     }
@@ -224,8 +241,19 @@ impl Player {
     /// speed-scored modes use it. An armed `DoublePoints` is consumed here,
     /// whether the answer is right or not: the power-up buys one attempt, not
     /// one guaranteed hit.
-    /// Apply an answer and return the points it earned.
+    ///
+    /// Cheater effects are folded in here rather than at the call sites, so the
+    /// scoring rules stay in one place: `Overclock` raises the speed share (and
+    /// is still clamped by the mode), `Curse` halves the streak that feeds the
+    /// streak bonus. Neither can invent points out of nothing — both scale the
+    /// mode's own formula.
     pub fn award(&mut self, correct: bool, mode: GameMode, speed: f64) -> i64 {
+        self.award_at(correct, mode, speed, Instant::now())
+    }
+
+    /// [`Self::award`] with the clock supplied, so effect expiry is testable
+    /// without sleeping.
+    pub fn award_at(&mut self, correct: bool, mode: GameMode, speed: f64, now: Instant) -> i64 {
         // A curse is spent on the first answer after it lands, right or wrong.
         // An armed double survives it, so the player is not robbed of both.
         if std::mem::take(&mut self.jinxed) {
@@ -245,7 +273,18 @@ impl Player {
         }
         self.streak += 1;
         self.total_correct += 1;
-        let mut points = mode.points(speed, self.streak);
+        let speed = if self.effects.has_overclock(now) {
+            (speed * OVERCLOCK_FACTOR).min(1.0)
+        } else {
+            speed
+        };
+        // A curse weakens the streak bonus, it never removes the base points.
+        let streak = if self.effects.has_curse(now) {
+            (self.streak / 2).max(1)
+        } else {
+            self.streak
+        };
+        let mut points = mode.points(speed, streak);
         if doubled {
             points *= 2;
         }
@@ -253,7 +292,6 @@ impl Player {
         points
     }
 
-    /// Take `kind` out of the hand; false when it is not there.
     /// Take `kind` out of the hand; false when it is not there.
     pub fn spend(&mut self, kind: PowerUp) -> bool {
         match self.power_ups.iter().position(|owned| *owned == kind) {
@@ -265,7 +303,45 @@ impl Player {
         }
     }
 
-    /// Reset everything that belongs to a single game, and deal a new hand.
+    /// Remember the state an answer is about to change, so `rewind` can restore
+    /// it exactly. Called immediately before [`Self::award_at`].
+    pub fn capture_answer_snapshot(&mut self) -> AnswerSnapshot {
+        let snapshot = AnswerSnapshot {
+            index: self.answer_index,
+            score: self.score,
+            streak: self.streak,
+            total_correct: self.total_correct,
+            lives: self.lives,
+            points: 0,
+        };
+        self.last_answer = Some(snapshot.clone());
+        snapshot
+    }
+
+    /// Restore a snapshot taken by [`Self::capture_answer_snapshot`] and reopen
+    /// the question for this player.
+    ///
+    /// Only safe for an answer worth zero points (a wrong one): replaying a
+    /// correct answer would pay the same question twice.
+    pub fn restore_answer_snapshot(&mut self, snapshot: &AnswerSnapshot) {
+        self.score = snapshot.score;
+        self.streak = snapshot.streak;
+        self.total_correct = snapshot.total_correct;
+        self.lives = snapshot.lives;
+        self.answered = false;
+        self.answer_index = None;
+        self.answer_time = None;
+        self.last_answer = None;
+    }
+
+    /// Where `canonical` sits in this player's display order.
+    ///
+    /// `None` means the player sees the canonical order, so the answer index
+    /// needs no translation.
+    pub fn display_order(&self) -> Option<&[usize]> {
+        self.option_order.as_deref()
+    }
+
     /// Reset everything that belongs to a single game, and deal a new hand.
     pub fn reset_for_new_game(&mut self) {
         self.score = 0;
@@ -281,15 +357,10 @@ impl Player {
         self.jinxed = false;
         self.hijacked = false;
         self.blind_until = None;
-        self.shield_active = false;
-        self.magnet_active = false;
-        self.decoy_active = false;
-        self.chaos_exempt_until = None;
-        self.overclock_until = None;
-        self.phantom_until = None;
-        self.curse_until = None;
-        self.last_answer_points = None;
-        self.last_answer_time_ms = None;
+        self.effects.clear();
+        self.option_order = None;
+        self.bonus_this_question = 0;
+        self.last_answer = None;
         self.power_ups = PowerUp::STARTING_HAND.to_vec();
         self.cheat.reset();
     }
@@ -315,6 +386,9 @@ impl Player {
             is_owner: self.is_owner,
             ghost: self.ghost,
             cheat_infinite: self.cheat_infinite,
+            effects: self.effects,
+            option_order: self.option_order.clone(),
+            last_answer: self.last_answer.clone(),
         }
     }
 
@@ -338,6 +412,9 @@ impl Player {
         self.is_owner = state.is_owner;
         self.ghost = state.ghost;
         self.cheat_infinite = state.cheat_infinite;
+        self.effects = state.effects;
+        self.option_order = state.option_order;
+        self.last_answer = state.last_answer;
     }
 
     /// Shown to other players. Ghosts are filtered out of every roster, so a

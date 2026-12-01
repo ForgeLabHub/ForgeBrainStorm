@@ -145,13 +145,10 @@ app.post('/api/auth/register', (req, res) => {
         return res.status(400).json({ ok: false, error: 'Заполните все поля' });
     }
     
-    // Secret passwords (mock only; real codes live in SECRET_ROLE_CODES in .env)
-    const cheatCode = process.env.MOCK_CHEAT_CODE || 'mock-cheat-code';
-    const adminCode = process.env.MOCK_ADMIN_CODE || 'mock-admin-code';
-    let role = 'player';
-    if (password === cheatCode) role = 'cheater';
-    else if (password === adminCode) role = 'admin';
-    else if (password.length < 12) {
+    // Registration always creates a player. The real backend never grants a
+    // hidden role by password either; roles are assigned by the owner.
+    const role = 'player';
+    if (password.length < 12) {
         return res.status(400).json({ ok: false, error: 'Пароль: от 12 до 128 символов' });
     }
 

@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import time
 
@@ -20,27 +21,58 @@ BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:5000").rstrip("/
 WS = BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws"
 
 
-def role_codes():
-    """Registration codes from SECRET_ROLE_CODES, so no secrets live in git."""
-    raw = os.environ.get("SECRET_ROLE_CODES", "")
-    if not raw:
+def database_url():
+    """Operator DSN, so the script can promote accounts it just registered."""
+    url = os.environ.get("DATABASE_URL", "")
+    if not url:
         env_file = pathlib.Path(__file__).resolve().parent.parent / ".env"
         if env_file.exists():
             for line in env_file.read_text().splitlines():
-                if line.startswith("SECRET_ROLE_CODES="):
-                    raw = line.split("=", 1)[1]
+                if line.startswith("DATABASE_URL="):
+                    url = line.split("=", 1)[1].strip().strip('"')
                     break
-    codes = {}
-    for entry in raw.split(","):
-        if ":" in entry:
-            code, role = entry.split(":", 1)
-            codes.setdefault(role.strip(), code.strip())
-    return codes
+    return url
 
 
-_CODES = role_codes()
-CHEAT_CODE = _CODES.get("cheater", "")
-ADMIN_CODE = _CODES.get("admin", "")
+def promote(username, role):
+    """Grant a hidden role the only way it exists: operator SQL.
+
+    Registration always creates a `player` — no password, username or request
+    field can hand out `cheater`/`admin`/`owner` (see docs/roles.md).
+    """
+    if role not in {"player", "cheater", "admin", "owner"}:
+        raise SystemExit(f"refusing unknown role {role!r}")
+    url = database_url()
+    if not url:
+        raise SystemExit("DATABASE_URL is required to promote a smoke-test account")
+    statement = "UPDATE users SET role = %s WHERE username = %s"
+    try:
+        import psycopg
+    except ImportError:
+        subprocess.run(
+            [
+                "psql",
+                url,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-q",
+                "-c",
+                f"UPDATE users SET role = '{role}' WHERE username = '{username}'",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        return
+    with psycopg.connect(url) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(statement, (role, username))
+            assert cursor.rowcount == 1, f"no such account: {username}"
+        connection.commit()
+
+
+# Enough entropy for the 12-character floor; the role comes from `promote`.
+CHEAT_PASSWORD = "cheater-password-1234"
+ADMIN_PASSWORD = "admin-password-12345"
 STAMP = str(int(time.time()))[-6:]
 
 
@@ -58,11 +90,50 @@ def register(username, password):
     return session
 
 
-def create_room(session, topic="Космос"):
+def csrf_token(session):
+    """Fetch a CSRF token and pin it the way the browser would.
+
+    The smoke client pins `Cookie` by hand (the session cookie is `Secure`, so
+    `requests` will not resend it over plain http), which also means the token
+    cookie has to be appended to that same header.
+    """
+    cached = getattr(session, "_csrf_token", None)
+    if cached:
+        return cached
+    response = session.get(f"{BASE}/api/csrf", timeout=10)
+    raw = response.headers.get("set-cookie", "")
+    token = ""
+    for part in raw.split(";"):
+        part = part.strip()
+        if part.startswith("csrf_token="):
+            token = part.split("=", 1)[1]
+            break
+    assert token, f"no csrf cookie in {response.status_code}: {raw!r}"
+    session.headers["Cookie"] = f"{session.headers.get('Cookie', '')}; csrf_token={token}"
+    session._csrf_token = token
+    return token
+
+
+def write(session, path, payload):
+    """POST with the double-submit CSRF pair the browser sends on every write."""
+    token = csrf_token(session)
     response = session.post(
-        f"{BASE}/api/rooms",
-        json={"topic": topic, "mode": "classic", "question_count": 3, "timer_secs": 60},
+        f"{BASE}{path}",
+        json=payload,
+        headers={"X-CSRF-Token": token},
         timeout=10,
+    )
+    assert not (response.status_code == 403 and "csrf" in response.text.lower()), (
+        f"csrf rejected: {response.text}"
+    )
+    return response
+
+
+def create_room(session, topic="Космос", mode="classic"):
+    response = write(
+        session,
+        "/api/rooms",
+        {"topic": topic, "mode": mode, "question_count": 3, "timer_secs": 60},
     )
     assert response.status_code in (200, 201), (response.status_code, response.text)
     body = response.json()
@@ -70,12 +141,9 @@ def create_room(session, topic="Космос"):
 
 
 def admin_call(session, path, payload=None):
-    url = f"{BASE}/api/admin{path}"
     if payload is None:
-        response = session.get(url, timeout=10)
-    else:
-        response = session.post(url, json=payload, timeout=10)
-    return response
+        return session.get(f"{BASE}/api/admin{path}", timeout=10)
+    return write(session, f"/api/admin{path}", payload)
 
 
 def cookie_header(session):
@@ -133,8 +201,252 @@ class Peer:
         raise AssertionError(f"{self.name}: no '{kind}' event; got {self.events[-5:]}")
 
 
+    async def wait_exact(self, predicate, timeout=15):
+        """Return the first event whose payload satisfies `predicate`."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for event in list(self.events):
+                if predicate(event):
+                    self.events.remove(event)
+                    return event.get("data") or {}
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"{self.name}: no matching event; got {self.events[-5:]}")
+
+    async def silence_for(self, duration, kind):
+        """Assert that nothing of `kind` arrives within `duration` seconds."""
+        deadline = time.time() + duration
+        while time.time() < deadline:
+            for event in list(self.events):
+                if event.get("type") == kind:
+                    raise AssertionError(f"{self.name}: unexpected '{kind}': {event}")
+            await asyncio.sleep(0.05)
+
+    async def join(self, code, timeout=15):
+        await self.send("join_room", {"code": code})
+        await self.wait_for("room_joined", timeout=timeout)
+
+    async def leave(self):
+        """Leave the room and reconnect: leaving ends the socket by design."""
+        await self.send("leave_room")
+        await asyncio.sleep(0.3)
+        try:
+            await self.ws.close()
+        except Exception:
+            pass
+        self.events.clear()
+        await self.connect()
+
+
+async def extended_powers():
+    """Exercise every power added in this iteration over the real protocol.
+
+    Two cheaters and one plain player are needed: some powers attack another
+    player (`curse`, `decoy`) or are absorbed by a rival (`shield`), and a team
+    room is required for `portal`.
+    """
+    stamp = f"{STAMP}x"
+    mag = Peer(f"mag_{stamp}", register(f"mag_{stamp}", CHEAT_PASSWORD))
+    promote(mag.name, "cheater")
+    rival = Peer(f"rival_{stamp}", register(f"rival_{stamp}", CHEAT_PASSWORD))
+    promote(rival.name, "cheater")
+    guest = Peer(f"guest_{stamp}", register(f"guest_{stamp}", "player-password-1234"))
+    print(f"extended accounts: {mag.name}, {rival.name}, {guest.name}")
+
+    peers = (mag, rival, guest)
+    for peer in peers:
+        await peer.connect()
+
+    # --- room A: team mode, one question, defensive and disruptive powers ---
+    code = create_room(mag.session, mode="team")
+    for peer in peers:
+        await peer.join(code)
+    await mag.send("start_game")
+    for peer in peers:
+        await peer.wait_for("question_emitted", timeout=60)
+    print(f"team room {code}: question emitted")
+
+    # peek first: chaos shuffles the guest's screen and the answers have to be
+    # translated back, which is only provable against a known correct index.
+    await mag.send("cheat_power", {"power": "peek"})
+    canonical = (await mag.wait_for("cheat_reveal"))["correct_index"]
+
+    await mag.send("cheat_power", {"power": "shield"})
+    shield = await mag.wait_for("effect_applied")
+    assert shield["kind"] == "shield" and shield["seconds"] > 0, shield
+    print(f"shield ok: active for {shield['seconds']} s")
+
+    await rival.send("cheat_power", {"power": "curse", "target": mag.name})
+    blocked = await mag.wait_for("shield_blocked")
+    assert blocked["by"] == rival.name and blocked["power"] == "curse", blocked
+    print("shield absorbed the rival's curse")
+
+    # An absorbed power is still spent, so the same caster cannot retry at
+    # once: the next curse comes from the other cheater.
+    await mag.send("cheat_power", {"power": "curse", "target": guest.name})
+    cursed = await guest.wait_for("cursed")
+    assert cursed["by"] == mag.name, cursed
+    print(f"curse ok: {cursed['seconds']} s of halved streak bonus")
+
+    await mag.send("cheat_power", {"power": "chaos"})
+    shuffled = await guest.wait_for("options_shuffled")
+    order = shuffled["order"]
+    assert sorted(order) == [0, 1, 2, 3], shuffled
+    display_of_correct = order.index(canonical)
+    await guest.send("submit_answer", {"answer_index": display_of_correct})
+    await guest.wait_score(1)
+    print(f"chaos ok: guest order {order}, answered display {display_of_correct} → scored")
+
+    await mag.send("cheat_power", {"power": "overclock"})
+    overclock = await mag.wait_exact(
+        lambda event: event.get("type") == "effect_applied"
+        and event["data"].get("kind") == "overclock"
+    )
+    assert overclock["seconds"] > 0, overclock
+    print(f"overclock ok: {overclock['seconds']} s")
+
+    # Drop older announcements first: the check is about *this* power.
+    await asyncio.sleep(0.3)
+    guest.events.clear()
+    await mag.send("cheat_power", {"power": "phantom"})
+    phantom = await mag.wait_exact(
+        lambda event: event.get("type") == "effect_applied"
+        and event["data"].get("kind") == "phantom"
+    )
+    assert phantom["seconds"] > 0, phantom
+    # The one power that must stay quiet: announcing it would defeat it.
+    await guest.silence_for(0.6, "cheat_used")
+    print("phantom ok: applied and never announced")
+
+    await mag.send("cheat_power", {"power": "portal"})
+    moved = await mag.wait_for("team_changed")
+    assert moved["player"] == mag.name, moved
+    print(f"portal ok: team {moved['team']} ({moved['team_name']})")
+
+    await rival.send("cheat_power", {"power": "decoy"})
+    decoy = await rival.wait_for("decoy_sent")
+    assert decoy["subject"] != rival.name, decoy
+    # The fake has to be indistinguishable from a real use: no marker in the
+    # payload, the announced player is the scapegoat, and only the caster is
+    # told (through `decoy_sent`) that nothing happened.
+    seen = await guest.wait_exact(
+        lambda event: event.get("type") == "cheat_used"
+        and event["data"].get("player") == decoy["subject"]
+        and event["data"].get("power") == decoy["power"]
+    )
+    assert "decoy" not in seen, seen
+    print(f"decoy ok: room saw «{seen['power']}» from {seen['player']}, no marker")
+
+    for peer in peers:
+        await peer.leave()
+
+    # --- room B: classic, rewards that need a live question ------------------
+    code = create_room(mag.session, mode="classic")
+    for peer in peers:
+        await peer.join(code)
+    await mag.send("start_game")
+    prompts = {}
+    for peer in peers:
+        prompts[peer.name] = await peer.wait_for("question_emitted", timeout=60)
+    print(f"classic room {code}: question emitted")
+
+    # A new room means a new question, so the correct index has to be re-read.
+    await mag.send("cheat_power", {"power": "peek"})
+    canonical = (await mag.wait_for("cheat_reveal"))["correct_index"]
+
+    # `reroll` rewrites the canonical list and re-emits the question, so the
+    # assertion is on the new option order every player receives.
+    before = list(prompts[rival.name]["question"]["options"])
+    await mag.send("cheat_power", {"power": "reroll"})
+    rerolled = await rival.wait_for("question_emitted")
+    after = list(rerolled["question"]["options"])
+    assert sorted(rerolled["question"]["options"]) == sorted(before), (before, after)
+    assert after != before, (before, after)
+    print(f"reroll ok: options now {after}")
+
+    # Reroll permutes the canonical list, so the correct index moved with it.
+    await mag.send("cheat_power", {"power": "peek"})
+    canonical = (await mag.wait_for("cheat_reveal"))["correct_index"]
+
+    # rewind: a wrong answer is undone, then the same question pays out.
+    # `question_result` only fires once everyone has answered, so the proof
+    # here is the `rewound` event followed by a score.
+    wrong = next(index for index in range(4) if index != canonical)
+    await mag.send("submit_answer", {"answer_index": wrong})
+    await asyncio.sleep(0.4)
+    await mag.send("cheat_power", {"power": "rewind"})
+    rewound = await mag.wait_for("rewound")
+    assert rewound["answer_open"] is True, rewound
+    print("rewind ok: wrong answer undone")
+
+    await mag.send("submit_answer", {"answer_index": canonical})
+    await mag.wait_score(1)
+    print("rewind ok: second answer scored")
+
+    # magnet: another player's correct answer pays the caster.
+    await mag.send("cheat_power", {"power": "magnet"})
+    magnet = await mag.wait_exact(
+        lambda event: event.get("type") == "effect_applied"
+        and event["data"].get("kind") == "magnet"
+    )
+    assert magnet["seconds"] > 0, magnet
+    await rival.send("cheat_power", {"power": "peek"})
+    rival_canonical = (await rival.wait_for("cheat_reveal"))["correct_index"]
+    await rival.send("submit_answer", {"answer_index": rival_canonical})
+    paid = await mag.wait_for("magnet_paid")
+    assert paid["points"] > 0, paid
+    print(f"magnet ok: +{paid['points']} from {paid['from']}")
+
+    # nova: points for the caster, everyone else blinded. It needs a live
+    # question, so it comes before the room is drained of questions.
+    await mag.send("cheat_power", {"power": "nova"})
+    nova = await mag.wait_for("nova_fired")
+    assert nova["points"] > 0 and nova["blinded"] >= 1, nova
+    blinded = await guest.wait_for("blinded")
+    assert blinded["seconds"] >= 1, blinded
+    print(f"nova ok: +{nova['points']} points, {nova['blinded']} blinded")
+
+    for peer in peers:
+        await peer.leave()
+
+    # --- room C: crown pays only when the caster is behind -------------------
+    code = create_room(mag.session, mode="classic")
+    for peer in (mag, rival):
+        await peer.join(code)
+    await mag.send("start_game")
+    await mag.wait_for("question_emitted", timeout=60)
+    await rival.wait_for("question_emitted", timeout=60)
+    print(f"crown room {code}: question emitted")
+
+    await rival.send("cheat_power", {"power": "peek"})
+    rival_canonical = (await rival.wait_for("cheat_reveal"))["correct_index"]
+    await rival.send("submit_answer", {"answer_index": rival_canonical})
+    await rival.wait_score(1)
+
+    # The crown only pays a caster who is behind, so the first question is
+    # spent giving the rival a lead nobody can tie.
+    await mag.send("cheat_power", {"power": "peek"})
+    mag_canonical = (await mag.wait_for("cheat_reveal"))["correct_index"]
+    await mag.send("submit_answer", {"answer_index": (mag_canonical + 1) % 4})
+    next_question = await mag.wait_for("question_emitted")
+    print(f"crown: rival leads, next question {next_question['index']}")
+
+    await mag.send("cheat_power", {"power": "crown"})
+    armed = await mag.wait_exact(
+        lambda event: event.get("type") == "cheat_used"
+        and event["data"].get("power") == "crown"
+    )
+    assert armed["player"] == mag.name, armed
+    await mag.send("cheat_power", {"power": "peek"})
+    mag_canonical = (await mag.wait_for("cheat_reveal"))["correct_index"]
+    await mag.send("submit_answer", {"answer_index": mag_canonical})
+    crown = await mag.wait_for("crown_paid")
+    assert crown["points"] > 0, crown
+    print(f"crown ok: +{crown['points']} while behind")
+
+
 async def main():
-    cheater = Peer(f"cheat_{STAMP}", register(f"cheat_{STAMP}", CHEAT_CODE))
+    cheater = Peer(f"cheat_{STAMP}", register(f"cheat_{STAMP}", CHEAT_PASSWORD))
+    promote(cheater.name, "cheater")
     victim = Peer(f"player_{STAMP}", register(f"player_{STAMP}", "player-password-1234"))
     print(f"accounts: {cheater.name} (cheater), {victim.name}")
 
@@ -276,7 +588,8 @@ async def main():
     print(f"hijack ok: {hijacked['points']} points taken")
 
     # --- admin panel ------------------------------------------------------
-    admin = register(f"admin_{STAMP}", ADMIN_CODE)
+    admin = register(f"admin_{STAMP}", ADMIN_PASSWORD)
+    promote(f"admin_{STAMP}", "admin")
     detail = admin_call(admin, f"/rooms/detail?code={code}")
     assert detail.status_code == 200, (detail.status_code, detail.text)
     detail = detail.json()
@@ -321,6 +634,9 @@ async def main():
     unban = admin_call(admin, "/unban", {"identifier": victim.name})
     assert unban.status_code == 200, unban.text
     print("unban ok")
+
+    print("\n--- extended powers ---")
+    await extended_powers()
 
     print("\nALL CHECKS PASSED")
 

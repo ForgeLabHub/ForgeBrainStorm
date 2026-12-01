@@ -169,6 +169,36 @@ button:not(:disabled):active {
 	animation: pulseGlow 2s ease-in-out infinite;
 }
 
+/* ============================================
+ * Semantic text colours
+ *
+ * The dark themes have pastel accents that read well on a near-black
+ * background; on the light theme the same tints wash out against white. These
+ * utilities keep one meaning per class and let the active theme pick the value,
+ * so a component never has to know which theme is running.
+ * ============================================ */
+@layer utilities {
+        .text-accent {
+                color: color-mix(in srgb, var(--theme-accent) 78%, var(--theme-text));
+        }
+
+        .text-accent-2 {
+                color: color-mix(in srgb, var(--theme-accent-secondary) 78%, var(--theme-text));
+        }
+
+        .text-success {
+                color: color-mix(in srgb, var(--theme-success) 88%, var(--theme-text));
+        }
+
+        .text-warn {
+                color: color-mix(in srgb, var(--theme-warning) 88%, var(--theme-text));
+        }
+
+        .text-danger {
+                color: color-mix(in srgb, var(--theme-error) 88%, var(--theme-text));
+        }
+}
+
 /* Selection color */
 ::selection {
 	background: rgba(139, 92, 246, 0.3);

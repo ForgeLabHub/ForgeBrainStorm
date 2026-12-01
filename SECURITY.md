@@ -37,13 +37,18 @@ BrainStorm is a self-hosted application. A few design decisions matter for deplo
   behind a trusted proxy, otherwise client IPs (and therefore rate limits) are spoofable.
 - **Cookies** — set `SESSION_COOKIE_SECURE=true` when serving over HTTPS.
 - **CORS** — set `CORS_ORIGINS` to explicit origins in production instead of `*`.
-- **Rate limiting** — auth and room-creation endpoints are rate limited in-process. For
-  multi-worker deployments back this with Redis (see [ROADMAP.md](ROADMAP.md)).
+- **Rate limiting** — the credential endpoints and room-code lookups are rate limited
+  in-process. For multi-worker deployments back this with Redis (see [ROADMAP.md](ROADMAP.md)).
+- **Bans** — a ban row of kind `user` is checked on every session load, and a row of
+  kind `ip` is enforced by a guard in front of every route, so an address ban is not
+  just bookkeeping.
 - **Cheat/admin mode** — no privilege lives in the client: the role is stored in
   `users.role`, `/api/admin/*` sits behind `admin_middleware`, and cheat powers are granted
-  and spent by the server. Role-granting password codes are not in the source: the
-  operator lists them in `SECRET_ROLE_CODES` (`.env`, gitignored) as `code:role`
-  pairs, and the server compares them at registration.
+  and spent by the server. Registration always creates a `player`: hidden roles are
+  assigned by the owner through `POST /api/admin/users/role`, or by an operator with
+  database access (see [docs/roles.md](docs/roles.md)). No shared code, username or
+  request field can promote an account, and the role ladder caps what each role may
+  hand out.
 - **Password storage** — Argon2id hashes with a per-password salt.
 
 If you find a gap in any of the above, please report it as described above.

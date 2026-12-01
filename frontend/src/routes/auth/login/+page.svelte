@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
+	import { api, describeError } from '$lib/api';
 	import { goto } from '$app/navigation';
 
 	let username = $state('');
@@ -30,7 +30,7 @@
 				error = response.error || 'Неверные учётные данные';
 			}
 		} catch (e) {
-			error = 'Ошибка соединения с сервером';
+			error = describeError(e, 'Не удалось войти. Попробуйте снова.');
 		} finally {
 			loading = false;
 		}
