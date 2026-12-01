@@ -60,3 +60,12 @@ mock-server/package-lock.json
 .env
 .env.local
 .env.production
+
+# Секреты и credentials — значения живут только в .env (вне git)
+*.pem
+*.key
+*.cert
+secrets/
+credentials/
+.env.*
+!.env.example

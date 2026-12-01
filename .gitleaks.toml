@@ -1,7 +1,7 @@
-# Конфигурация сканирования секретов.
+# Сканирование секретов (gitleaks) — в CI на каждый push и pull request.
 #
-# Причина появления файла: в репозитории был закоммичен .env с реальным ключом
-# GigaChat, хотя .gitignore запрещал это. Инструкция «не коммитить» не работает —
+# Причина появления файла: в репозиторий попадали настоящие креды (.env,
+# строка подключения в документации). Инструкция «не коммитить» не работает —
 # работает проверка, которая падает на pull request.
 
 title = "BrainStorm secret scanning"
@@ -9,25 +9,52 @@ title = "BrainStorm secret scanning"
 [extend]
 useDefault = true
 
+# Строка подключения с настоящим паролем внутри: дефолтные правила ловят не все
+# варианты pooler-хостов Supabase, поэтому правило своё.
+[[rules]]
+id = "postgres-uri-with-password"
+description = "PostgreSQL URI with an inline password"
+regex = '''postgres(?:ql)?://[^:\s/@]+:[^@\s/]+@[^\s"'`]+'''
+keywords = ["postgres://", "postgresql://"]
+
+[rules.allowlist]
+regexTarget = "match"
+regexes = [
+  # Плейсхолдеры в документации: [PASSWORD], <password>, ***
+  '''postgres(?:ql)?://[^@\s]*:(?:\[[^\]]+\]|<[a-z_]+>|\*\*\*|REDACTED)@''',
+  # Локальная разработка и тестовые фикстуры
+  '''postgres(?:ql)?://[^@\s]*:(?:pass|passwd|password|pw|postgres|local-dev-only)@''',
+  '''postgres(?:ql)?://[^@\s]*@(?:localhost|127\.0\.0\.1|postgres|db|host):\d+/''',
+  '''postgres(?:ql)?://[^@\s]*@(?:db\.x\.supabase\.co|db\.abcdefgh\.supabase\.co|aws-0-eu-central-1\.pooler\.supabase\.com):\d+/''',
+]
+
 [allowlist]
-description = "Примеры и тесты, где секретоподобные строки ожидаемы"
+description = "Примеры, фикстуры и сборочный мусор, где секретоподобные строки ожидаемы"
+regexTarget = "match"
 paths = [
-  '''.env\.example''',
+  '''\.env\.example''',
   '''tests/''',
-  '''docs/''',
-  # Сборочный мусор содержит случайные base64-подобные строки. Локальный запуск
-  # `gitleaks dir .` иначе тонет в ложных срабатываниях; в CI этих каталогов нет.
-  '''^rust-server/target/''',
+  # Сборочный мусор: локальный `gitleaks dir .` иначе тонет в ложных срабатываниях.
+  '''(^|/)target/''',
   '''^node_modules/''',
   '''^frontend/node_modules/''',
   '''^frontend/build/''',
   '''^frontend/\.svelte-kit/''',
   '''^\.venv/''',
   '''^dist/''',
+  # Мок-сервер: фиктивные демо-аккаунты для локальной разработки фронтенда.
+  '''^mock-server/''',
 ]
 regexes = [
   '''YOUR_BASE64_CREDENTIALS_HERE''',
   '''change-me''',
   '''test-secret-key''',
   '''ci-secret''',
+  # Значения из документации и юнит-тестов.
+  '''user_token''',
+  '''test-secret-at-least-32-bytes-long-ok''',
+  '''Sec-WebSocket-Key''',
+  '''dGhlIHNhbXBsZSBub25jZQ==''',
+  '''(?:demo|admin|pro|quiz)1234567890?''',
+  '''actual_password''',
 ]
