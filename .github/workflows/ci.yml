@@ -53,7 +53,18 @@ jobs:
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Check all targets
-        run: cargo check --workspace --all-targets --locked
+        run: |
+          if cargo check --workspace --all-targets --locked > /tmp/check.log 2>&1; then
+            exit 0
+          fi
+          head -40 /tmp/check.log
+          grep -E '^(error|warning: unused)' /tmp/check.log | head -10 | while IFS= read -r line; do
+            echo "::error::check: $line"
+          done
+          grep -E '^ *--> ' /tmp/check.log | head -10 | while IFS= read -r line; do
+            echo "::error::check: $line"
+          done
+          exit 1
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
