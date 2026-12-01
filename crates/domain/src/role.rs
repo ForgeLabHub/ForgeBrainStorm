@@ -1,14 +1,33 @@
-//! Account roles.
+//! Account roles and permissions.
 //!
 //! A role belongs to the account (`users.role`), not to the session, so signing
 //! in again never promotes or demotes anybody. Privilege is granted by an
 //! existing administrator (`POST /api/admin/users/role`), by the deployment's
 //! `BOOTSTRAP_ADMIN_USERNAME`, or by special passwords known only to the system
 //! operators (these are intentionally undocumented for security reasons).
+//!
+//! Role hierarchy: Player < Cheater < Admin < Owner
+//! Cheater, Admin, and Owner are hidden roles - regular players don't see them.
 
 use serde::{Deserialize, Serialize};
 
 /// Role stored in `users.role` and sent to the client as `role`.
+/// 
+/// # Hierarchy
+/// 
+/// - `Player`: Regular player with no special privileges
+/// - `Cheater`: Hidden role with 24 cheat powers in games
+/// - `Admin`: Hidden role with administrative privileges
+/// - `Owner`: Highest level with full system control
+/// 
+/// # Hidden Roles
+/// 
+/// Cheater, Admin, and Owner are hidden from regular players.
+/// They should not be revealed in:
+/// - Public profiles
+/// - Leaderboards
+/// - Player lists
+/// - Public API responses
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -16,9 +35,14 @@ pub enum Role {
     #[default]
     Player,
     /// Player with private in-game abilities (see [`crate::cheat`]).
+    /// Hidden from regular players.
     Cheater,
     /// Can open the admin panel and act on other accounts.
+    /// Hidden from regular players.
     Admin,
+    /// Highest level: full system control, all Admin + Cheater powers + Owner-specific abilities.
+    /// Hidden from everyone except other Owners.
+    Owner,
 }
 
 impl Role {
@@ -28,6 +52,7 @@ impl Role {
             Role::Player => "player",
             Role::Cheater => "cheater",
             Role::Admin => "admin",
+            Role::Owner => "owner",
         }
     }
 
@@ -37,23 +62,92 @@ impl Role {
             "player" => Some(Role::Player),
             "cheater" => Some(Role::Cheater),
             "admin" => Some(Role::Admin),
+            "owner" => Some(Role::Owner),
             _ => None,
         }
     }
 
-    /// True for administrators.
+    /// True for administrators and owners.
     pub fn is_admin(self) -> bool {
-        matches!(self, Role::Admin)
+        matches!(self, Role::Admin | Role::Owner)
     }
 
-    /// True for cheaters.
+    /// True for cheaters (including Admin and Owner who inherit Cheater powers).
     pub fn is_cheater(self) -> bool {
-        matches!(self, Role::Cheater)
+        matches!(self, Role::Cheater | Role::Admin | Role::Owner)
+    }
+
+    /// True for owners only.
+    pub fn is_owner(self) -> bool {
+        matches!(self, Role::Owner)
     }
 
     /// Can open the admin panel and act on other accounts.
     pub fn can_administer(self) -> bool {
         self.is_admin()
+    }
+
+    /// Check if this role is hidden from regular players.
+    pub fn is_hidden(self) -> bool {
+        matches!(self, Role::Cheater | Role::Admin | Role::Owner)
+    }
+
+    /// Check if this role inherits permissions from another role.
+    /// Owner > Admin > Cheater > Player
+    pub fn inherits(self, other: Role) -> bool {
+        self >= other
+    }
+
+    /// Check if this role can assign the target role.
+    pub fn can_assign_role(self, target_role: Role) -> bool {
+        match self {
+            Role::Player | Role::Cheater => false,
+            Role::Admin => target_role == Role::Player, // Admin can only reset to Player
+            Role::Owner => true, // Owner can assign any role
+        }
+    }
+
+    /// Check if this role can approve applications for hidden roles.
+    pub fn can_approve_applications(self) -> bool {
+        self == Role::Owner
+    }
+
+    /// Check if this role can use ghost mode.
+    pub fn can_use_ghost_mode(self) -> bool {
+        self == Role::Owner
+    }
+
+    /// Role level for comparison (higher = more privileged).
+    pub fn level(self) -> u8 {
+        match self {
+            Role::Player => 0,
+            Role::Cheater => 1,
+            Role::Admin => 2,
+            Role::Owner => 3,
+        }
+    }
+
+    /// Description for UI (for hidden roles, only shown to those with access).
+    pub fn description(self) -> &'static str {
+        match self {
+            Role::Player => "Обычный игрок",
+            Role::Cheater => "Игрок с чит-способностями (скрытая роль)",
+            Role::Admin => "Администратор (скрытая роль)",
+            Role::Owner => "Владелец системы (скрытая роль)",
+        }
+    }
+}
+
+// Implement Ord for Role to support hierarchy comparison
+impl Ord for Role {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.level().cmp(&other.level())
+    }
+}
+
+impl PartialOrd for Role {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -63,7 +157,7 @@ mod tests {
 
     #[test]
     fn wire_names_round_trip() {
-        for role in [Role::Player, Role::Cheater, Role::Admin] {
+        for role in [Role::Player, Role::Cheater, Role::Admin, Role::Owner] {
             assert_eq!(Role::parse(role.as_str()), Some(role));
         }
     }
@@ -72,12 +166,76 @@ mod tests {
     fn unknown_role_is_rejected() {
         assert_eq!(Role::parse("root"), None);
         assert_eq!(Role::parse(""), None);
+        assert_eq!(Role::parse("superadmin"), None);
     }
 
     #[test]
-    fn only_admin_can_administer() {
+    fn only_admin_and_owner_can_administer() {
         assert!(Role::Admin.can_administer());
+        assert!(Role::Owner.can_administer());
         assert!(!Role::Cheater.can_administer());
         assert!(!Role::Player.can_administer());
+    }
+
+    #[test]
+    fn hidden_roles() {
+        assert!(!Role::Player.is_hidden());
+        assert!(Role::Cheater.is_hidden());
+        assert!(Role::Admin.is_hidden());
+        assert!(Role::Owner.is_hidden());
+    }
+
+    #[test]
+    fn role_hierarchy() {
+        assert!(Role::Owner > Role::Admin);
+        assert!(Role::Admin > Role::Cheater);
+        assert!(Role::Cheater > Role::Player);
+        
+        assert!(Role::Owner.inherits(Role::Admin));
+        assert!(Role::Owner.inherits(Role::Cheater));
+        assert!(Role::Owner.inherits(Role::Player));
+        
+        assert!(Role::Admin.inherits(Role::Player));
+        assert!(!Role::Player.inherits(Role::Cheater));
+    }
+
+    #[test]
+    fn cheater_inheritance() {
+        // Owner and Admin inherit Cheater powers
+        assert!(Role::Owner.is_cheater());
+        assert!(Role::Admin.is_cheater());
+        assert!(Role::Cheater.is_cheater());
+        assert!(!Role::Player.is_cheater());
+    }
+
+    #[test]
+    fn role_assignment_permissions() {
+        // Owner can assign any role
+        assert!(Role::Owner.can_assign_role(Role::Player));
+        assert!(Role::Owner.can_assign_role(Role::Cheater));
+        assert!(Role::Owner.can_assign_role(Role::Admin));
+        assert!(Role::Owner.can_assign_role(Role::Owner));
+        
+        // Admin can only reset to Player
+        assert!(Role::Admin.can_assign_role(Role::Player));
+        assert!(!Role::Admin.can_assign_role(Role::Cheater));
+        assert!(!Role::Admin.can_assign_role(Role::Admin));
+        assert!(!Role::Admin.can_assign_role(Role::Owner));
+        
+        // Cheater and Player cannot assign roles
+        assert!(!Role::Cheater.can_assign_role(Role::Player));
+        assert!(!Role::Player.can_assign_role(Role::Player));
+    }
+
+    #[test]
+    fn owner_specific_permissions() {
+        assert!(Role::Owner.can_approve_applications());
+        assert!(Role::Owner.can_use_ghost_mode());
+        
+        assert!(!Role::Admin.can_approve_applications());
+        assert!(!Role::Admin.can_use_ghost_mode());
+        
+        assert!(!Role::Cheater.can_approve_applications());
+        assert!(!Role::Player.can_approve_applications());
     }
 }
