@@ -1,11 +1,11 @@
 //! Owner routes: Owner Control Center API.
-//! 
+//!
 //! All routes require Owner role (except some stats that Admin can see).
-//! 
+//!
 //! Dashboard:
 //!   GET  /api/owner/dashboard          — System stats
 //!   GET  /api/owner/dashboard/errors   — Recent errors
-//! 
+//!
 //! Applications:
 //!   GET    /api/owner/applications              — List all applications
 //!   GET    /api/owner/applications/stats         — Application statistics
@@ -13,7 +13,7 @@
 //!   POST   /api/owner/applications/:id/approve   — Approve application
 //!   POST   /api/owner/applications/:id/reject    — Reject application
 //!   POST   /api/owner/applications/:id/revoke    — Revoke approved role
-//! 
+//!
 //! Rooms (Owner control):
 //!   GET    /api/owner/rooms            — List all rooms
 //!   GET    /api/owner/rooms/:id        — Room details
@@ -23,12 +23,12 @@
 //!   POST   /api/owner/rooms/:id/resume — Resume game
 //!   POST   /api/owner/rooms/:id/kick   — Kick player
 //!   POST   /api/owner/rooms/:id/end    — End game
-//! 
+//!
 //! Users:
 //!   GET    /api/owner/users            — List users
 //!   GET    /api/owner/users/:id        — User details
 //!   POST   /api/owner/users/:id/assign-role  — Assign hidden role
-//! 
+//!
 //! System:
 //!   GET    /api/owner/system/config    — System configuration
 //!   GET    /api/owner/system/logs      — System logs
@@ -42,7 +42,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use forgebrainstorm_domain::{Permission, permissions};
+use forgebrainstorm_domain::{permissions, Permission};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
@@ -94,17 +94,17 @@ async fn get_dashboard(
     auth: AuthContext,
 ) -> AppResult<Json<DashboardResponse>> {
     let user = auth.require_user()?;
-    
+
     // Owner or Admin can view dashboard
     if user.role != "owner" && user.role != "admin" {
         return Err(AppError::Forbidden(
             "Only Owner and Admin can view dashboard".to_string(),
         ));
     }
-    
+
     let stats = owner_dashboard::get_stats(&state).await?;
     let server = owner_dashboard::get_server_status(&state).await?;
-    
+
     Ok(Json(DashboardResponse { stats, server }))
 }
 
@@ -126,19 +126,19 @@ async fn get_dashboard_errors(
     Query(query): Query<ErrorsQuery>,
 ) -> AppResult<Json<DashboardErrorsResponse>> {
     let user = auth.require_user()?;
-    
+
     if user.role != "owner" && user.role != "admin" {
         return Err(AppError::Forbidden(
             "Only Owner and Admin can view errors".to_string(),
         ));
     }
-    
+
     let limit = query.limit.unwrap_or(50).min(100);
     let offset = query.offset.unwrap_or(0);
-    
+
     let errors = owner_dashboard::get_recent_errors(&state.pool, limit, offset).await?;
     let total = errors.len();
-    
+
     Ok(Json(DashboardErrorsResponse { errors, total }))
 }
 
@@ -166,14 +166,14 @@ async fn list_applications(
     Query(query): Query<ApplicationsQuery>,
 ) -> AppResult<Json<ApplicationsResponse>> {
     let user = auth.require_user()?;
-    
+
     // Only Owner can list all applications
     if user.role != "owner" {
         return Err(AppError::Forbidden(
             "Only Owner can list all applications".to_string(),
         ));
     }
-    
+
     let status = query.status.as_deref().map(|s| match s {
         "pending" => applications::ApplicationStatusFilter::Pending,
         "approved" => applications::ApplicationStatusFilter::Approved,
@@ -182,7 +182,7 @@ async fn list_applications(
         "revoked" => applications::ApplicationStatusFilter::Revoked,
         _ => applications::ApplicationStatusFilter::All,
     });
-    
+
     let filter = applications::ApplicationFilter {
         status,
         application_type: query.application_type,
@@ -190,10 +190,10 @@ async fn list_applications(
         offset: query.offset,
         ..Default::default()
     };
-    
+
     let apps = applications::list(&state.pool, filter).await?;
     let total = apps.len();
-    
+
     Ok(Json(ApplicationsResponse {
         applications: apps,
         total,
@@ -205,13 +205,13 @@ async fn get_application_stats(
     auth: AuthContext,
 ) -> AppResult<Json<applications::ApplicationStatsRow>> {
     let user = auth.require_user()?;
-    
+
     if user.role != "owner" {
         return Err(AppError::Forbidden(
             "Only Owner can view application stats".to_string(),
         ));
     }
-    
+
     let stats = applications::stats(&state.pool).await?;
     Ok(Json(stats))
 }
@@ -222,17 +222,17 @@ async fn get_application(
     Path(id): Path<String>,
 ) -> AppResult<Json<applications::ApplicationRow>> {
     let user = auth.require_user()?;
-    
+
     if user.role != "owner" {
         return Err(AppError::Forbidden(
             "Only Owner can view application details".to_string(),
         ));
     }
-    
+
     let app = applications::get(&state.pool, &id)
         .await?
         .ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
-    
+
     Ok(Json(app))
 }
 
@@ -248,10 +248,10 @@ async fn approve_application(
     Json(body): Json<ApproveRequest>,
 ) -> AppResult<Json<applications::ApplicationRow>> {
     let user = auth.require_owner()?;
-    
+
     let notes = body.notes.as_deref();
     let app = applications::approve(&state.pool, &id, user.user_id, &user.username, notes).await?;
-    
+
     Ok(Json(app))
 }
 
@@ -267,10 +267,10 @@ async fn reject_application(
     Json(body): Json<RejectRequest>,
 ) -> AppResult<Json<applications::ApplicationRow>> {
     let user = auth.require_owner()?;
-    
+
     let notes = body.notes.as_deref();
     let app = applications::reject(&state.pool, &id, user.user_id, &user.username, notes).await?;
-    
+
     Ok(Json(app))
 }
 
@@ -286,10 +286,10 @@ async fn revoke_application(
     Json(body): Json<RevokeRequest>,
 ) -> AppResult<Json<applications::ApplicationRow>> {
     let user = auth.require_owner()?;
-    
+
     let notes = body.notes.as_deref();
     let app = applications::revoke(&state.pool, &id, user.user_id, &user.username, notes).await?;
-    
+
     Ok(Json(app))
 }
 
@@ -316,19 +316,19 @@ async fn list_rooms(
     Query(query): Query<RoomsQuery>,
 ) -> AppResult<Json<RoomsResponse>> {
     let user = auth.require_user()?;
-    
+
     if user.role != "owner" && user.role != "admin" {
         return Err(AppError::Forbidden(
             "Only Owner and Admin can list rooms".to_string(),
         ));
     }
-    
+
     let limit = query.limit.unwrap_or(50).min(100);
     let offset = query.offset.unwrap_or(0);
-    
+
     let rooms = owner_dashboard::list_rooms(&state.pool, &state.rooms, limit, offset).await?;
     let total = rooms.len();
-    
+
     Ok(Json(RoomsResponse { rooms, total }))
 }
 
@@ -343,15 +343,15 @@ async fn get_room(
     Path(id): Path<String>,
 ) -> AppResult<Json<RoomDetailResponse>> {
     let user = auth.require_user()?;
-    
+
     if user.role != "owner" && user.role != "admin" {
         return Err(AppError::Forbidden(
             "Only Owner and Admin can view room details".to_string(),
         ));
     }
-    
+
     let room = owner_dashboard::get_room_detail(&state, &id).await?;
-    
+
     Ok(Json(RoomDetailResponse { room }))
 }
 
@@ -367,16 +367,10 @@ async fn join_room(
     Path(id): Path<String>,
 ) -> AppResult<Json<JoinRoomResponse>> {
     let user = auth.require_owner()?;
-    
+
     // Start Ghost Mode session
-    let session_id = ghost::start_session(
-        &state.pool,
-        user.user_id,
-        &user.username,
-        &id,
-    )
-    .await?;
-    
+    let session_id = ghost::start_session(&state.pool, user.user_id, &user.username, &id).await?;
+
     // Log to audit
     crate::services::audit::log(
         &state.pool,
@@ -387,7 +381,7 @@ async fn join_room(
         &format!("Started Ghost Mode session {}", session_id),
     )
     .await?;
-    
+
     Ok(Json(JoinRoomResponse {
         session_id,
         message: "Entered Ghost Mode. You are now observing anonymously.".to_string(),
@@ -400,10 +394,10 @@ async fn leave_room(
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
     let user = auth.require_owner()?;
-    
+
     // End Ghost Mode session
     ghost::end_session(&state.pool, user.user_id, &id).await?;
-    
+
     crate::services::audit::log(
         &state.pool,
         user.user_id,
@@ -413,7 +407,7 @@ async fn leave_room(
         "Left Ghost Mode",
     )
     .await?;
-    
+
     Ok(Json(serde_json::json!({
         "message": "Left Ghost Mode"
     })))
@@ -431,14 +425,16 @@ async fn pause_game(
     Json(body): Json<PauseRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
     let user = auth.require_owner()?;
-    
+
     // Get room
     let rooms = state.rooms.lock().await;
-    let room = rooms.get(&id).ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
-    
+    let room = rooms
+        .get(&id)
+        .ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
+
     // Pause the round timer
     // TODO: Implement actual pause logic in RoomService
-    
+
     crate::services::audit::log(
         &state.pool,
         user.user_id,
@@ -448,7 +444,7 @@ async fn pause_game(
         body.reason.as_deref().unwrap_or("Paused by Owner"),
     )
     .await?;
-    
+
     Ok(Json(serde_json::json!({
         "message": "Game paused"
     })))
@@ -460,10 +456,10 @@ async fn resume_game(
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
     let user = auth.require_owner()?;
-    
+
     // Resume the round timer
     // TODO: Implement actual resume logic in RoomService
-    
+
     crate::services::audit::log(
         &state.pool,
         user.user_id,
@@ -473,7 +469,7 @@ async fn resume_game(
         "Resumed by Owner",
     )
     .await?;
-    
+
     Ok(Json(serde_json::json!({
         "message": "Game resumed"
     })))
@@ -492,14 +488,14 @@ async fn kick_player(
     Json(body): Json<KickRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
     let user = auth.require_owner()?;
-    
+
     // TODO: Implement kick logic in RoomService
     // This should:
     // 1. Find the player by session_id
     // 2. Remove them from the room
     // 3. Broadcast kick event
     // 4. Return their coins to them
-    
+
     crate::services::audit::log(
         &state.pool,
         user.user_id,
@@ -509,7 +505,7 @@ async fn kick_player(
         body.reason.as_deref().unwrap_or("Kicked by Owner"),
     )
     .await?;
-    
+
     Ok(Json(serde_json::json!({
         "message": "Player kicked"
     })))
@@ -521,14 +517,14 @@ async fn end_game(
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
     let user = auth.require_owner()?;
-    
+
     // TODO: Implement end game logic in RoomService
     // This should:
     // 1. Stop the current round
     // 2. Calculate final scores
     // 3. Distribute rewards
     // 4. End the game
-    
+
     crate::services::audit::log(
         &state.pool,
         user.user_id,
@@ -538,7 +534,7 @@ async fn end_game(
         "Game ended by Owner",
     )
     .await?;
-    
+
     Ok(Json(serde_json::json!({
         "message": "Game ended"
     })))
@@ -568,19 +564,26 @@ async fn list_users(
     Query(query): Query<UsersQuery>,
 ) -> AppResult<Json<UsersResponse>> {
     let user = auth.require_user()?;
-    
+
     if user.role != "owner" && user.role != "admin" {
         return Err(AppError::Forbidden(
             "Only Owner and Admin can list users".to_string(),
         ));
     }
-    
+
     let limit = query.limit.unwrap_or(50).min(100);
     let offset = query.offset.unwrap_or(0);
-    
-    let users = owner_dashboard::list_users(&state.pool, query.search.as_deref(), query.role.as_deref(), limit, offset).await?;
+
+    let users = owner_dashboard::list_users(
+        &state.pool,
+        query.search.as_deref(),
+        query.role.as_deref(),
+        limit,
+        offset,
+    )
+    .await?;
     let total = users.len();
-    
+
     Ok(Json(UsersResponse { users, total }))
 }
 
@@ -595,15 +598,15 @@ async fn get_user(
     Path(id): Path<i64>,
 ) -> AppResult<Json<UserDetailResponse>> {
     let user = auth.require_user()?;
-    
+
     if user.role != "owner" && user.role != "admin" {
         return Err(AppError::Forbidden(
             "Only Owner and Admin can view user details".to_string(),
         ));
     }
-    
+
     let user_detail = owner_dashboard::get_user_detail(&state.pool, id).await?;
-    
+
     Ok(Json(UserDetailResponse { user: user_detail }))
 }
 
@@ -620,7 +623,7 @@ async fn assign_role(
     Json(body): Json<AssignRoleRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
     let actor = auth.require_owner()?;
-    
+
     // Validate role
     if !["player", "cheater", "admin"].contains(&body.role.as_str()) {
         return Err(AppError::Validation(ValidationError::new(
@@ -628,44 +631,40 @@ async fn assign_role(
             "Must be 'player', 'cheater', or 'admin'",
         )));
     }
-    
+
     if body.reason.len() < 10 {
         return Err(AppError::Validation(ValidationError::new(
             "reason",
             "Reason must be at least 10 characters",
         )));
     }
-    
+
     // Get current user role
-    let current_role: Option<(String,)> = sqlx::query_as(
-        "SELECT role FROM users WHERE id = $1"
-    )
-    .bind(user_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    
-    let current_role = current_role.ok_or_else(|| AppError::NotFound("User not found".to_string()))?.0;
-    
+    let current_role: Option<(String,)> = sqlx::query_as("SELECT role FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.pool)
+        .await?;
+
+    let current_role = current_role
+        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?
+        .0;
+
     // Prevent Owner from being demoted by anyone except themselves
     if current_role == "owner" && actor.user_id != user_id {
-        return Err(AppError::Forbidden(
-            "Cannot change Owner role".to_string(),
-        ));
+        return Err(AppError::Forbidden("Cannot change Owner role".to_string()));
     }
-    
+
     // Update user role
-    sqlx::query(
-        "UPDATE users SET role = $1 WHERE id = $2"
-    )
-    .bind(&body.role)
-    .bind(user_id)
-    .execute(&state.pool)
-    .await?;
-    
+    sqlx::query("UPDATE users SET role = $1 WHERE id = $2")
+        .bind(&body.role)
+        .bind(user_id)
+        .execute(&state.pool)
+        .await?;
+
     // Log to role_history
     sqlx::query(
         "INSERT INTO role_history (user_id, from_role, to_role, changed_by, reason)
-         VALUES ($1, $2, $3, $4, $5)"
+         VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(user_id)
     .bind(&current_role)
@@ -674,7 +673,7 @@ async fn assign_role(
     .bind(&body.reason)
     .execute(&state.pool)
     .await?;
-    
+
     crate::services::audit::log(
         &state.pool,
         actor.user_id,
@@ -684,7 +683,7 @@ async fn assign_role(
         &body.reason,
     )
     .await?;
-    
+
     Ok(Json(serde_json::json!({
         "message": format!("Role changed from {} to {}", current_role, body.role),
         "user_id": user_id,
@@ -707,7 +706,7 @@ async fn get_config(
     auth: AuthContext,
 ) -> AppResult<Json<ConfigResponse>> {
     let user = auth.require_owner()?;
-    
+
     // Get non-sensitive config values
     let config = serde_json::json!({
         "game": {
@@ -719,7 +718,7 @@ async fn get_config(
             "version": env!("CARGO_PKG_VERSION"),
         }
     });
-    
+
     Ok(Json(ConfigResponse { config }))
 }
 
@@ -742,13 +741,13 @@ async fn get_logs(
     Query(query): Query<LogsQuery>,
 ) -> AppResult<Json<LogsResponse>> {
     let user = auth.require_user()?;
-    
+
     if user.role != "owner" && user.role != "admin" {
         return Err(AppError::Forbidden(
             "Only Owner and Admin can view logs".to_string(),
         ));
     }
-    
+
     // TODO: Implement actual log querying from database or log service
     // For now, return empty
     Ok(Json(LogsResponse {
@@ -769,24 +768,29 @@ async fn get_health(
     auth: AuthContext,
 ) -> AppResult<Json<HealthResponse>> {
     let user = auth.require_user()?;
-    
+
     if user.role != "owner" && user.role != "admin" {
         return Err(AppError::Forbidden(
             "Only Owner and Admin can view health".to_string(),
         ));
     }
-    
+
     // Check database connection
     let db_status = match sqlx::query("SELECT 1").execute(&state.pool).await {
         Ok(_) => "ok".to_string(),
         Err(e) => format!("error: {}", e),
     };
-    
+
     // TODO: Track actual uptime
     let uptime = 0;
-    
+
     Ok(Json(HealthResponse {
-        status: if db_status == "ok" { "healthy" } else { "degraded" }.to_string(),
+        status: if db_status == "ok" {
+            "healthy"
+        } else {
+            "degraded"
+        }
+        .to_string(),
         database: db_status,
         uptime_seconds: uptime,
     }))

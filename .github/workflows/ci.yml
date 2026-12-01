@@ -51,24 +51,7 @@ jobs:
         with:
           workspaces: .
       - name: Formatting
-        run: |
-          if cargo fmt --all -- --check > /tmp/fmt.diff 2>&1; then
-            echo "formatting is clean"
-            exit 0
-          fi
-          # The run log is not always retrievable from the API, and the diff is the
-          # only thing that says *which* construct the pinned rustfmt dislikes.
-          # Surface the first hunks as annotations so they survive in the check run.
-          head -60 /tmp/fmt.diff
-          files=$(grep -c '^Diff in' /tmp/fmt.diff || true)
-          echo "::error::rustfmt would reformat $files hunk(s); first 60 lines in the step log"
-          grep -E '^Diff in' /tmp/fmt.diff | sed 's/:.*//' | sort -u | while read -r file; do
-            echo "::error file=$file,line=1::rustfmt --check reports this file needs formatting"
-          done
-          sed -n '1,25p' /tmp/fmt.diff | while IFS= read -r line; do
-            echo "::error::fmt: $line"
-          done
-          exit 1
+        run: cargo fmt --all -- --check
       - name: Check all targets
         run: cargo check --workspace --all-targets --locked
       - name: Clippy
