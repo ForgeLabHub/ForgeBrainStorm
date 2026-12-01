@@ -259,7 +259,7 @@ pub async fn get_room_detail(state: &AppState, room_id: &str) -> AppResult<RoomD
     let rooms = state.rooms.lock().await;
     let room = rooms
         .get(room_id)
-        .ok_or_else(|| crate::error::AppError::NotFound("Room not found".to_string()))?;
+        .ok_or_else(|| crate::error::AppError::NotFound("Room not found"))?;
 
     let (players, current_question, round_number, timer_seconds) = if let Some(ref game) = room.game
     {
@@ -406,7 +406,7 @@ pub async fn get_user_detail(pool: &PgPool, user_id: i64) -> AppResult<UserDetai
     .bind(user_id)
     .fetch_optional(pool)
     .await?
-    .ok_or_else(|| crate::error::AppError::NotFound("User not found".to_string()))?;
+    .ok_or_else(|| crate::error::AppError::NotFound("User not found"))?;
 
     // Get role history
     let role_history = sqlx::query_as::<_, RoleHistoryEntry>(

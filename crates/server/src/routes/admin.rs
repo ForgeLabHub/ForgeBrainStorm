@@ -86,7 +86,7 @@ async fn room_ability(
             let question = room
                 .questions
                 .get(room.current_q)
-                .ok_or(AppError::InvalidState)?;
+                .ok_or_else(|| AppError::InvalidState("room has no game yet".to_string()))?;
             let options: Vec<String> = question
                 .get("options")
                 .and_then(|value| serde_json::from_value(value.clone()).ok())
@@ -104,7 +104,9 @@ async fn room_ability(
         }
         "freeze" => {
             let mut room = room.write();
-            let deadline = room.deadline.ok_or(AppError::InvalidState)?;
+            let deadline = room
+                .deadline
+                .ok_or_else(|| AppError::InvalidState("room has no deadline".to_string()))?;
             room.deadline = Some(deadline + std::time::Duration::from_secs(CHEAT_FREEZE_SECS));
             let event = serde_json::json!({
                 "type": "cheat_used",

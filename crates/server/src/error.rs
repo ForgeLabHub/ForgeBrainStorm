@@ -33,8 +33,8 @@ pub enum AppError {
     #[error("rate limit exceeded")]
     RateLimited,
 
-    #[error("room is not in the correct state for this action")]
-    InvalidState,
+    #[error("invalid state: {0}")]
+    InvalidState(String),
 
     #[error("AI backend unavailable: {0}")]
     AiUnavailable(String),
@@ -100,11 +100,7 @@ impl IntoResponse for AppError {
                 "rate_limited",
                 "Слишком много запросов".to_string(),
             ),
-            AppError::InvalidState => (
-                StatusCode::CONFLICT,
-                "invalid_state",
-                "Комната не в нужном состоянии".to_string(),
-            ),
+            AppError::InvalidState(msg) => (StatusCode::CONFLICT, "invalid_state", msg.clone()),
             AppError::AiUnavailable(msg) => {
                 (StatusCode::BAD_GATEWAY, "ai_unavailable", msg.clone())
             }
