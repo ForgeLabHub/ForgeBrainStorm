@@ -579,6 +579,29 @@ impl CheatPowers {
         }
         serde_json::Value::Object(powers)
     }
+
+    /// The ceilings behind `to_json`, so the panel can draw "2 of 3 left"
+    /// without duplicating the balance table in TypeScript.
+    pub fn limits_json(&self) -> serde_json::Value {
+        let mut powers = serde_json::Map::new();
+        for power in CheatPower::ALL {
+            powers.insert(power.as_str().to_owned(), power.budget().into());
+        }
+        serde_json::Value::Object(powers)
+    }
+
+    /// Uses left across the whole palette.
+    pub fn remaining_total(&self) -> u16 {
+        CheatPower::ALL
+            .iter()
+            .map(|power| u16::from(self.remaining(*power)))
+            .sum()
+    }
+
+    /// Uses the palette starts the game with.
+    pub fn total(&self) -> u16 {
+        CheatPower::ALL.iter().map(|power| u16::from(power.budget())).sum()
+    }
 }
 
 #[cfg(test)]
@@ -616,6 +639,21 @@ mod tests {
         powers.spend(CheatPower::Steal);
         powers.reset();
         assert_eq!(powers, CheatPowers::new());
+    }
+
+    #[test]
+    fn wire_totals_track_the_balance_table() {
+        let mut powers = CheatPowers::new();
+        let start: u16 = powers.total();
+        assert_eq!(powers.remaining_total(), start);
+        let from_table: u16 = CheatPower::ALL.iter().map(|power| u16::from(power.budget())).sum();
+        assert_eq!(start, from_table);
+        // The ceilings never move, the remaining total does.
+        let limits = powers.limits_json();
+        assert!(powers.spend(CheatPower::Peek));
+        assert_eq!(powers.remaining_total(), start - 1);
+        assert_eq!(powers.limits_json(), limits);
+        assert_eq!(limits["peek"], serde_json::json!(CheatPower::Peek.budget()));
     }
 
     #[test]

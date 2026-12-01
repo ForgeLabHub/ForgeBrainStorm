@@ -555,22 +555,8 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     &out_tx,
                     json!({"type": "chat_history", "data": {"messages": history}}),
                 );
-                let cheat = room
-                    .read()
-                    .players
-                    .get(&sid)
-                    .filter(|player| player.is_cheat)
-                    .map(|player| {
-                        (
-                            player.cheat.to_json(),
-                            player.cheat.cooldowns_json(Instant::now()),
-                        )
-                    });
-                if let Some((budget, cooldowns)) = cheat {
-                    send_json(
-                        &out_tx,
-                        json!({"type": "cheat_state", "data": {"powers": budget, "cooldowns": cooldowns}}),
-                    );
+                if let Some(state) = cheat_state_event(&room.read(), &sid) {
+                    let _ = out_tx.send(state);
                 }
                 // Owners get their console state back after a reload, and the
                 // ghost roster nobody else is allowed to receive.
@@ -683,7 +669,6 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     room.assign_teams();
                     let mode = room.settings.mode;
                     let mut hands = Vec::new();
-                    let now = Instant::now();
                     for player in room.players.values_mut() {
                         player.power_ups = PowerUp::STARTING_HAND.to_vec();
                         player.double_points = false;
@@ -699,19 +684,14 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         player.last_answer = None;
                         if let Some(outbox) = player.outbox.as_ref() {
                             hands.push((outbox.clone(), power_ups_event(&player.power_ups)));
-                            if player.is_cheat {
-                                hands.push((
-                                    outbox.clone(),
-                                    json!({
-                                        "type": "cheat_state",
-                                        "data": {
-                                            "powers": player.cheat.to_json(),
-                                            "cooldowns": player.cheat.cooldowns_json(now)
-                                        }
-                                    })
-                                    .to_string(),
-                                ));
-                            }
+                        }
+                    }
+                    // The refilled budgets are read after the loop: the cheat
+                    // snapshot needs the room immutably, the reset needs it mutably.
+                    for sid in room.players.keys().cloned().collect::<Vec<_>>() {
+                        let outbox = room.players.get(&sid).and_then(|p| p.outbox.clone());
+                        if let (Some(outbox), Some(state)) = (outbox, cheat_state_event(&room, &sid)) {
+                            hands.push((outbox, state));
                         }
                     }
                     (
@@ -964,17 +944,19 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 let mut players_changed = false;
                 // Audit trail for powers that leave no public trace.
                 let mut hidden_use: Option<&'static str> = None;
-                let budget;
-                let cooldowns;
                 // Set inside the write guard, read when delivering events.
                 let phantom;
 
                 {
                     let mut room = room.write();
                     if room.state != RoomState::Playing {
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {"message": "Способности работают только в игре"}}),
+                            &room,
+                            &sid,
+                            "Способности работают только в игре",
+                            "cheat_not_playing",
+                            json!({}),
                         );
                         continue;
                     }
@@ -988,9 +970,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         })
                         .unwrap_or(false);
                     if !allowed {
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {"message": "Способность недоступна"}}),
+                            &room,
+                            &sid,
+                            "Способность недоступна",
+                            "cheat_unavailable",
+                            json!({}),
                         );
                         continue;
                     }
@@ -1004,12 +990,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         match resolved {
                             Some(victim) => Some(victim),
                             None => {
-                                send_json(
+                                cheat_reject(
                                     &out_tx,
-                                    json!({"type": "error", "data": {
-                                        "message": "Такого игрока нет в игре",
-                                        "code": "cheat_no_target"
-                                    }}),
+                                    &room,
+                                    &sid,
+                                    "Такого игрока нет в игре",
+                                    "cheat_no_target",
+                                    json!({}),
                                 );
                                 continue;
                             }
@@ -1022,12 +1009,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     // gate: a second `mute` on a muted player changed nothing, so
                     // claiming "recharging" would be a lie about what happened.
                     if room.cheat_preflight(power, &sid, target_sid.as_deref()) {
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {
-                                "message": cheat_no_effect_message(power),
-                                "code": "cheat_no_effect"
-                            }}),
+                            &room,
+                            &sid,
+                            cheat_no_effect_message(power),
+                            "cheat_no_effect",
+                            json!({}),
                         );
                         continue;
                     }
@@ -1041,13 +1029,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         .map(|player| player.cheat.cooldown_left(power, Instant::now()))
                         .unwrap_or(0);
                     if cooldown_left > 0 {
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {
-                                "message": format!("Способность перезаряжается: {cooldown_left} с"),
-                                "code": "cheat_cooldown",
-                                "seconds": cooldown_left
-                            }}),
+                            &room,
+                            &sid,
+                            &format!("Способность перезаряжается: {cooldown_left} с"),
+                            "cheat_cooldown",
+                            json!({ "seconds": cooldown_left, "power": power.as_str() }),
                         );
                         continue;
                     }
@@ -1055,12 +1043,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     // A power that needs a live question is rejected between
                     // questions instead of silently doing nothing.
                     if power.needs_question() && room.questions.get(room.current_q).is_none() {
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {
-                                "message": "Сейчас нет активного вопроса",
-                                "code": "cheat_no_question"
-                            }}),
+                            &room,
+                            &sid,
+                            "Сейчас нет активного вопроса",
+                            "cheat_no_question",
+                            json!({}),
                         );
                         continue;
                     }
@@ -1069,12 +1058,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         match parse_rewrite(&message["data"]["payload"]) {
                             Some(input) => Some(input),
                             None => {
-                                send_json(
+                                cheat_reject(
                                     &out_tx,
-                                    json!({"type": "error", "data": {
-                                        "message": "Вопрос: 3-200 символов, 2-6 вариантов, верный отмечен",
-                                        "code": "cheat_bad_question"
-                                    }}),
+                                    &room,
+                                    &sid,
+                                    "Вопрос: 3-200 символов, 2-6 вариантов, верный отмечен",
+                                    "cheat_bad_question",
+                                    json!({}),
                                 );
                                 continue;
                             }
@@ -1674,10 +1664,14 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                                     let pick = (room.current_q + room.question_token as usize)
                                         % DECOY_POWERS.len();
                                     let fake = DECOY_POWERS[pick];
+                                    // The announcement must be indistinguishable from a
+                                    // real one: a `decoy` flag would tell every client
+                                    // (and the DOM) that nothing happened. Only the
+                                    // caster learns the truth, through `decoy_sent`.
                                     announcements.push(
                                         json!({
                                             "type": "cheat_used",
-                                            "data": {"player": subject, "power": fake, "decoy": true}
+                                            "data": {"player": subject, "power": fake}
                                         })
                                         .to_string(),
                                     );
@@ -1754,22 +1748,17 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         victim_events.clear();
                         announcements.clear();
                         players_changed = false;
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {
-                                "message": cheat_no_effect_message(power),
-                                "code": "cheat_no_effect"
-                            }}),
+                            &room,
+                            &sid,
+                            cheat_no_effect_message(power),
+                            "cheat_no_effect",
+                            json!({}),
                         );
                     }
 
                     room.touch();
-                    let snapshot = room
-                        .players
-                        .get(&sid)
-                        .map(|player| (player.cheat.to_json(), player.cheat.cooldowns_json(now)));
-                    (budget, cooldowns) =
-                        snapshot.unwrap_or((serde_json::Value::Null, serde_json::json!({})));
                 }
 
                 for event in public_events {
@@ -1810,10 +1799,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         let _ = outbox.send(event);
                     }
                 }
-                send_json(
-                    &out_tx,
-                    json!({"type": "cheat_state", "data": {"powers": budget, "cooldowns": cooldowns}}),
-                );
+                if let Some(state) = cheat_state_event(&room.read(), &sid) {
+                    let _ = out_tx.send(state);
+                }
                 // Effects change the player's own status line (a shield is not
                 // public until it fires), so refresh it with the budget.
                 if let Some(event) = status_event(&room.read(), &sid) {
@@ -2471,6 +2459,53 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
 
 fn send_json(out: &mpsc::UnboundedSender<String>, value: Value) {
     let _ = out.send(value.to_string());
+}
+
+/// The caster's private budget snapshot: uses left, the ceilings behind them and
+/// whatever is still recharging.
+///
+/// It rides on every cheat outcome, including refusals. A rejected use changes
+/// nothing on the server, but the client's copy of the cooldowns keeps running
+/// down locally, so without a resync the panel can stay disabled for a power the
+/// server already allows — visible to the player as a dead button.
+pub(crate) fn cheat_state_event(room: &Room, sid: &str) -> Option<String> {
+    let player = room.players.get(sid)?;
+    player.is_cheat.then(|| {
+        json!({
+            "type": "cheat_state",
+            "data": {
+                "powers": player.cheat.to_json(),
+                "limits": player.cheat.limits_json(),
+                "total": {
+                    "remaining": player.cheat.remaining_total(),
+                    "limit": player.cheat.total()
+                },
+                "cooldowns": player.cheat.cooldowns_json(Instant::now())
+            }
+        })
+        .to_string()
+    })
+}
+
+/// Refuse a cheat use and resync the panel in the same breath.
+fn cheat_reject(
+    out_tx: &mpsc::UnboundedSender<String>,
+    room: &Room,
+    sid: &str,
+    message: &str,
+    code: &str,
+    extra: Value,
+) {
+    let mut data = json!({ "message": message, "code": code });
+    if let (Some(data), Some(extra)) = (data.as_object_mut(), extra.as_object()) {
+        for (key, value) in extra {
+            data.insert(key.clone(), value.clone());
+        }
+    }
+    send_json(out_tx, json!({ "type": "error", "data": data }));
+    if let Some(state) = cheat_state_event(room, sid) {
+        let _ = out_tx.send(state);
+    }
 }
 
 /// Why a cheat power changed nothing. The use is refunded either way; the

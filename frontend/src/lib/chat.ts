@@ -52,6 +52,12 @@ export type CheatPowerKind =
 
 export type CheatBudget = Record<CheatPowerKind, number>;
 
+/** Starting budget per power: the ceiling the panel draws "2 / 3" against. */
+export type CheatLimits = Record<CheatPowerKind, number>;
+
+/** Uses left across the whole palette, for the panel header. */
+export type CheatTotals = { remaining: number; limit: number };
+
 /** Seconds left before each power is usable again (absent means ready now). */
 export type CheatCooldowns = Partial<Record<CheatPowerKind, number>>;
 

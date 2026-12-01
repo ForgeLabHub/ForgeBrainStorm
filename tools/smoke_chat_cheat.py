@@ -325,11 +325,16 @@ async def extended_powers():
     await rival.send("cheat_power", {"power": "decoy"})
     decoy = await rival.wait_for("decoy_sent")
     assert decoy["subject"] != rival.name, decoy
+    # The fake has to be indistinguishable from a real use: no marker in the
+    # payload, the announced player is the scapegoat, and only the caster is
+    # told (through `decoy_sent`) that nothing happened.
     seen = await guest.wait_exact(
-        lambda event: event.get("type") == "cheat_used" and event["data"].get("decoy") is True
+        lambda event: event.get("type") == "cheat_used"
+        and event["data"].get("player") == decoy["subject"]
+        and event["data"].get("power") == decoy["power"]
     )
-    assert seen["player"] == decoy["subject"], seen
-    print(f"decoy ok: room saw «{seen['power']}» from {seen['player']}")
+    assert "decoy" not in seen, seen
+    print(f"decoy ok: room saw «{seen['power']}» from {seen['player']}, no marker")
 
     for peer in peers:
         await peer.leave()
