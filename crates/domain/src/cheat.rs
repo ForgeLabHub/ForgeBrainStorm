@@ -64,7 +64,7 @@ pub enum CheatPower {
     /// Remove two wrong options for the cheater only, like the ordinary
     /// power-up but without spending the hand.
     Hint,
-    
+
     // === New 12 Powers ===
     /// Shuffle answer options for all other players for [`CHAOS_SECS`].
     Chaos,
@@ -157,19 +157,30 @@ impl CheatPower {
     pub fn category(self) -> &'static str {
         match self {
             // Attack
-            CheatPower::Steal | CheatPower::Leech | CheatPower::Blind | 
-            CheatPower::Mute | CheatPower::Jinx | CheatPower::Curse |
-            CheatPower::Chaos | CheatPower::Nova => "attack",
+            CheatPower::Steal
+            | CheatPower::Leech
+            | CheatPower::Blind
+            | CheatPower::Mute
+            | CheatPower::Jinx
+            | CheatPower::Curse
+            | CheatPower::Chaos
+            | CheatPower::Nova => "attack",
             // Defense
             CheatPower::Shield | CheatPower::Phantom | CheatPower::Decoy => "defense",
             // Manipulation
-            CheatPower::Hijack | CheatPower::Swap | CheatPower::Portal |
-            CheatPower::Rewrite | CheatPower::Rewind => "manipulation",
+            CheatPower::Hijack
+            | CheatPower::Swap
+            | CheatPower::Portal
+            | CheatPower::Rewrite
+            | CheatPower::Rewind => "manipulation",
             // Information
             CheatPower::Peek | CheatPower::Hint | CheatPower::Crown => "information",
             // Utility
-            CheatPower::Freeze | CheatPower::Double | CheatPower::Overclock |
-            CheatPower::Magnet | CheatPower::Reroll => "utility",
+            CheatPower::Freeze
+            | CheatPower::Double
+            | CheatPower::Overclock
+            | CheatPower::Magnet
+            | CheatPower::Reroll => "utility",
         }
     }
 
@@ -177,8 +188,11 @@ impl CheatPower {
     pub fn needs_target(self) -> bool {
         matches!(
             self,
-            CheatPower::Hijack | CheatPower::Mute | CheatPower::Jinx | 
-            CheatPower::Blind | CheatPower::Curse | CheatPower::Portal
+            CheatPower::Hijack
+                | CheatPower::Mute
+                | CheatPower::Jinx
+                | CheatPower::Blind
+                | CheatPower::Curse
         )
     }
 
@@ -186,11 +200,23 @@ impl CheatPower {
     pub fn needs_question(self) -> bool {
         matches!(
             self,
-            CheatPower::Peek | CheatPower::Freeze | CheatPower::Double |
-            CheatPower::Rewrite | CheatPower::Blind | CheatPower::Hint |
-            CheatPower::Chaos | CheatPower::Shield | CheatPower::Rewind |
-            CheatPower::Overclock | CheatPower::Crown | CheatPower::Reroll |
-            CheatPower::Decoy | CheatPower::Nova
+            CheatPower::Peek
+                | CheatPower::Freeze
+                | CheatPower::Double
+                | CheatPower::Rewrite
+                | CheatPower::Blind
+                | CheatPower::Hint
+                | CheatPower::Chaos
+                | CheatPower::Shield
+                | CheatPower::Rewind
+                | CheatPower::Overclock
+                | CheatPower::Crown
+                | CheatPower::Reroll
+                | CheatPower::Decoy
+                | CheatPower::Nova
+                | CheatPower::Magnet
+                | CheatPower::Phantom
+                | CheatPower::Curse
         )
     }
 
@@ -237,16 +263,29 @@ impl CheatPower {
             // No cooldown for informational/utility
             CheatPower::Peek | CheatPower::Hint | CheatPower::Decoy => 0,
             // Short cooldown
-            CheatPower::Freeze | CheatPower::Double | CheatPower::Rewind |
-            CheatPower::Overclock | CheatPower::Reroll => 5,
+            CheatPower::Freeze
+            | CheatPower::Double
+            | CheatPower::Rewind
+            | CheatPower::Overclock
+            | CheatPower::Reroll => 5,
             // Medium cooldown
-            CheatPower::Steal | CheatPower::Mute | CheatPower::Jinx |
-            CheatPower::Blind | CheatPower::Swap | CheatPower::Chaos |
-            CheatPower::Shield | CheatPower::Magnet | CheatPower::Curse => 10,
+            CheatPower::Steal
+            | CheatPower::Mute
+            | CheatPower::Jinx
+            | CheatPower::Blind
+            | CheatPower::Swap
+            | CheatPower::Chaos
+            | CheatPower::Shield
+            | CheatPower::Magnet
+            | CheatPower::Curse => 10,
             // Long cooldown for powerful abilities
-            CheatPower::Hijack | CheatPower::Rewrite | CheatPower::Leech |
-            CheatPower::Portal | CheatPower::Phantom | CheatPower::Crown |
-            CheatPower::Nova => 15,
+            CheatPower::Hijack
+            | CheatPower::Rewrite
+            | CheatPower::Leech
+            | CheatPower::Portal
+            | CheatPower::Phantom
+            | CheatPower::Crown
+            | CheatPower::Nova => 15,
         }
     }
 
@@ -535,7 +574,11 @@ mod tests {
         for power in CheatPower::ALL {
             let expected = matches!(
                 power,
-                CheatPower::Hijack | CheatPower::Mute | CheatPower::Jinx | CheatPower::Blind
+                CheatPower::Hijack
+                    | CheatPower::Mute
+                    | CheatPower::Jinx
+                    | CheatPower::Blind
+                    | CheatPower::Curse
             );
             assert_eq!(power.needs_target(), expected, "{power:?}");
         }
@@ -552,6 +595,7 @@ mod tests {
                     | CheatPower::Jinx
                     | CheatPower::Leech
                     | CheatPower::Swap
+                    | CheatPower::Portal
             );
             assert_eq!(power.needs_question(), expected, "{power:?}");
         }

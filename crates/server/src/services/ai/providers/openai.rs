@@ -319,4 +319,68 @@ impl AiProvider for OpenAIProvider {
             .map(|c| c.message.content.clone())
             .ok_or_else(|| AiError::InvalidResponse("No choices in response".to_string()))
     }
+
+    /// Free-form completion used by the owner console. OpenRouter speaks the
+    /// same protocol, so one implementation serves both.
+    async fn complete(
+        &self,
+        system: &str,
+        user: &str,
+        max_tokens: usize,
+    ) -> Result<String, AiError> {
+        let api_key = self
+            .config
+            .api_key
+            .as_ref()
+            .ok_or_else(|| AiError::Unavailable("API key not configured".to_string()))?;
+        let endpoint = self
+            .config
+            .api_endpoint
+            .as_deref()
+            .unwrap_or("https://api.openai.com/v1/chat/completions");
+
+        let request = OpenAIRequest {
+            model: self.config.model.clone(),
+            messages: vec![
+                OpenAIMessage {
+                    role: "system".to_string(),
+                    content: system.to_string(),
+                },
+                OpenAIMessage {
+                    role: "user".to_string(),
+                    content: user.to_string(),
+                },
+            ],
+            temperature: 0.2,
+            max_tokens,
+            response_format: None,
+        };
+
+        let response = self
+            .client
+            .post(endpoint)
+            .header("Authorization", format!("Bearer {}", api_key))
+            .header("Content-Type", "application/json")
+            .json(&request)
+            .send()
+            .await
+            .map_err(|e| AiError::Unavailable(format!("API request failed: {}", e)))?;
+
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            error!("completion failed: {} - {}", status, body);
+            return Err(AiError::InvalidResponse(format!("API error: {}", status)));
+        }
+
+        let parsed: OpenAIResponse = response
+            .json()
+            .await
+            .map_err(|e| AiError::InvalidResponse(format!("Failed to parse response: {}", e)))?;
+        parsed
+            .choices
+            .first()
+            .map(|choice| choice.message.content.clone())
+            .ok_or_else(|| AiError::InvalidResponse("No choices in response".to_string()))
+    }
 }

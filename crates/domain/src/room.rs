@@ -357,7 +357,9 @@ impl Room {
         let lower = needle.to_lowercase();
         self.players
             .values()
-            .filter(|player| player.sid != cheater_sid && !player.is_spectator)
+            .filter(|player| {
+                player.sid != cheater_sid && !player.is_spectator && player.is_visible()
+            })
             .find(|player| player.sid == needle || player.display_name.to_lowercase() == lower)
             .map(|player| player.sid.clone())
     }
@@ -559,6 +561,17 @@ mod tests {
         assert_eq!(room.resolve_victim("host", "sid"), None);
         assert_eq!(room.resolve_victim("никого", "sid"), None);
         assert_eq!(room.resolve_victim("   ", "sid"), None);
+    }
+
+    #[test]
+    fn a_ghost_cannot_be_targeted() {
+        let mut room = room_with_two_players();
+        room.players.get_mut("v1").unwrap().ghost = true;
+
+        assert_eq!(room.resolve_victim("боря", "sid"), None);
+        assert_eq!(room.resolve_victim("v1", "sid"), None);
+        // The ghost still sees itself as a normal player.
+        assert!(!room.players["v1"].is_visible());
     }
 
     #[test]

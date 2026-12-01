@@ -17,6 +17,11 @@ type Tab = 'overview' | 'users' | 'rooms' | 'powers' | 'sessions' | 'audit';
 
 let loading = $state(true);
 let denied = $state(false);
+// The viewer's own role: only an owner may promote somebody to owner.
+let myRole = $state<Role>('player');
+let roleChoices = $derived<Role[]>(
+myRole === 'owner' ? ['player', 'cheater', 'admin', 'owner'] : ['player', 'cheater', 'admin']
+);
 let tab = $state<Tab>('overview');
 let notice = $state('');
 let busy = $state(false);
@@ -49,11 +54,17 @@ let powerPlayers = $state<AdminRoomPlayer[]>([]);
 let powerTarget = $state('');
 let peek = $state<{ question: string; options: string[]; correct_index: number } | null>(null);
 
-const ROLE_LABEL: Record<Role, string> = { player: 'Игрок', cheater: 'Читер', admin: 'Админ' };
+const ROLE_LABEL: Record<Role, string> = {
+player: 'Игрок',
+cheater: 'Читер',
+admin: 'Админ',
+owner: 'Владелец'
+};
 const ROLE_STYLE: Record<Role, string> = {
 player: 'bg-white/5 text-dim border-line',
 cheater: 'bg-coral/10 text-coral border-coral/30',
-admin: 'bg-amber/10 text-amber border-amber/30'
+admin: 'bg-amber/10 text-amber border-amber/30',
+owner: 'bg-amber/20 text-amber border-amber/50'
 };
 
 onMount(load);
@@ -62,10 +73,11 @@ async function load() {
 loading = true;
 try {
 const me = await api.me();
-if (me.user?.role !== 'admin') {
+if (me.user?.role !== 'admin' && me.user?.role !== 'owner') {
 denied = true;
 return;
 }
+myRole = me.user.role;
 await Promise.all([refreshStats(), refreshUsers(), refreshRooms(), refreshSessions(), refreshAudit(), refreshAi()]);
 } catch {
 denied = true;
@@ -529,7 +541,7 @@ class="rounded-md border border-line px-2 py-1 disabled:opacity-40"
 <span class="shrink-0 rounded-md border px-2 py-0.5 text-xs {ROLE_STYLE[user.role]}">{ROLE_LABEL[user.role]}</span>
 </div>
 <div class="mt-3 flex flex-wrap gap-2 text-xs">
-{#each ['player', 'cheater', 'admin'] as const as role}
+{#each roleChoices as role (role)}
 <button onclick={() => setRole(user, role)} disabled={busy || user.role === role} class="rounded-md border border-line px-2 py-1 text-dim disabled:opacity-40">
 {ROLE_LABEL[role]}
 </button>
@@ -574,6 +586,10 @@ class="rounded-md border border-line bg-ink-850 px-2 py-1 text-xs"
 <option value="player">Игрок</option>
 <option value="cheater">Читер</option>
 <option value="admin">Админ</option>
+<!-- Only the owner may hand out the owner role; the server enforces it too. -->
+{#if myRole === 'owner'}
+<option value="owner">Владелец</option>
+{/if}
 </select>
 </td>
 <td class="px-4 py-3 text-dim">{user.games_played} · {user.wins} побед</td>

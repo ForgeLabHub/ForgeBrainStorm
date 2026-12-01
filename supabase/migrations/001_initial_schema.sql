@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS users (
 -- Create indexes for users
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+
+-- Role ladder: player < cheater < admin < owner.
+ALTER TABLE users
+    ADD CONSTRAINT users_role_check
+    CHECK (role IN ('player', 'cheater', 'admin', 'owner'));
 CREATE INDEX IF NOT EXISTS idx_users_xp ON users(xp DESC);
 
 -- Rooms table

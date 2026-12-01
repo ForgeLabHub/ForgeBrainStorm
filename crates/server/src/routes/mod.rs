@@ -5,6 +5,7 @@ pub mod ai;
 pub mod auth;
 pub mod health;
 pub mod leaderboard;
+pub mod owner;
 pub mod profile;
 pub mod rooms;
 
@@ -21,6 +22,7 @@ pub fn build_router(state: AppState) -> Router<AppState> {
         .nest("/api/leaderboard", leaderboard::routes())
         .nest("/api/rooms", rooms::routes())
         .nest("/api/ai", ai::routes())
+        .nest("/api/owner", owner::routes(state.session_cache.clone()))
         .nest("/api/profile", profile::routes())
         .route(
             "/api/csrf",

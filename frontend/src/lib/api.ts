@@ -4,7 +4,7 @@
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
-export type Role = 'player' | 'cheater' | 'admin';
+export type Role = 'player' | 'cheater' | 'admin' | 'owner';
 
 export interface User {
 username: string;
@@ -213,6 +213,39 @@ method: 'POST',
 body: JSON.stringify({ user_id: userId, role }),
 }),
 
+// Owner console (role `owner` only)
+ownerStatus: () =>
+request<{ ok: boolean; code_edit: boolean; root: string }>('/api/owner/status'),
+
+ownerFiles: (path = '') =>
+request<OwnerListing>(`/api/owner/files?path=${encodeURIComponent(path)}`),
+
+ownerRead: (path: string) =>
+request<OwnerFile>(`/api/owner/files?path=${encodeURIComponent(path)}`),
+
+ownerWrite: (path: string, content: string) =>
+request<{ path: string; bytes: number; backup: string | null }>('/api/owner/files', {
+method: 'POST',
+body: JSON.stringify({ path, content }),
+}),
+
+ownerPatch: (path: string, search: string, replace: string) =>
+request<{ path: string; bytes: number; backup: string | null; replaced_at: number }>(
+'/api/owner/files/patch',
+{
+method: 'POST',
+body: JSON.stringify({ path, search, replace }),
+},
+),
+
+ownerBackups: () => request<{ backups: OwnerBackup[] }>('/api/owner/backups'),
+
+ownerRestore: (backup: string) =>
+request<{ restored: string }>('/api/owner/backups/restore', {
+method: 'POST',
+body: JSON.stringify({ backup }),
+}),
+
 adminResetUser: (userId: number) =>
 request<ApiBase>('/api/admin/users/reset', {
 method: 'POST',
@@ -283,6 +316,16 @@ request<{ ok: boolean; host: string }>('/api/admin/rooms/host', {
 method: 'POST',
 body: JSON.stringify({ code, username })
 }),
+
+adminPlayerInfo: (
+code: string,
+target: { user_id?: number; username?: string },
+notify = false
+) =>
+request<{ ok: boolean; notify_sent: boolean; player: AdminPlayerInfo }>(
+'/api/admin/rooms/player_info',
+{ method: 'POST', body: JSON.stringify({ code, ...target, notify }) }
+),
 
 adminRoomSettings: (
 code: string,
@@ -357,6 +400,30 @@ live_rooms: number;
 live_players: number;
 }
 
+export interface OwnerEntry {
+name: string;
+dir: boolean;
+size: number;
+}
+
+export interface OwnerListing {
+path: string;
+kind: 'dir' | 'file';
+entries?: OwnerEntry[];
+}
+
+export interface OwnerFile {
+path: string;
+size: number;
+content: string;
+}
+
+export interface OwnerBackup {
+id: string;
+path: string;
+saved_at: string;
+}
+
 export interface AdminUser {
 user_id: number;
 username: string;
@@ -416,6 +483,31 @@ chat_locked: boolean;
 chat_messages: number;
 question_source: string;
 players: AdminRoomPlayer[];
+}
+
+export interface PlayerClientInfo {
+ip?: string | null;
+country?: string | null;
+region?: string | null;
+city?: string | null;
+user_agent?: string | null;
+language?: string | null;
+connected_at?: string | null;
+}
+
+export interface AdminPlayerInfo {
+sid: string;
+username: string;
+display_name: string;
+user_id: number | null;
+is_host: boolean;
+is_spectator: boolean;
+is_cheat: boolean;
+is_disconnected: boolean;
+team: number | null;
+score: number;
+joined_secs: number;
+client: PlayerClientInfo;
 }
 
 export interface AdminSession {

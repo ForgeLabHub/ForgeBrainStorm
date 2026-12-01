@@ -1,8 +1,8 @@
 //! Permission system for ForgeBrainStorm.
-//! 
+//!
 //! Centralized permission checks for all actions in the system.
 //! Roles: Player, Cheater, Admin, Owner (hierarchical)
-//! 
+//!
 //! Hidden hierarchy: Cheater, Admin, Owner are not revealed to regular players.
 
 use serde::{Deserialize, Serialize};
@@ -74,7 +74,7 @@ impl Role {
         match self {
             Role::Player | Role::Cheater => false,
             Role::Admin => target_role == Role::Player, // Admin can only reset to Player
-            Role::Owner => true, // Owner can assign any role
+            Role::Owner => true,                        // Owner can assign any role
         }
     }
 
@@ -124,13 +124,13 @@ pub enum Permission {
     UseCheatPowers,
     /// Can see hidden information (correct answers, etc).
     SeeHiddenInfo,
-    
+
     // === Chat Permissions ===
     /// Can send chat messages.
     SendChatMessages,
     /// Can send emojis.
     SendEmojis,
-    
+
     // === Room Management ===
     /// Can kick players from rooms.
     KickPlayers,
@@ -140,7 +140,7 @@ pub enum Permission {
     ChangeRoomSettings,
     /// Can start games.
     StartGames,
-    
+
     // === User Management ===
     /// Can ban users.
     BanUsers,
@@ -150,7 +150,7 @@ pub enum Permission {
     WarnUsers,
     /// Can view user profiles (detailed).
     ViewUserProfiles,
-    
+
     // === Admin Permissions ===
     /// Can access admin panel.
     AccessAdminPanel,
@@ -160,7 +160,7 @@ pub enum Permission {
     ManageSessions,
     /// Can view audit logs.
     ViewAuditLogs,
-    
+
     // === Owner Permissions ===
     /// Can access owner panel.
     AccessOwnerPanel,
@@ -185,43 +185,42 @@ impl Permission {
     pub fn required_role(self) -> Role {
         match self {
             // Player permissions
-            Permission::CreateRooms | 
-            Permission::JoinRooms | 
-            Permission::UsePowerUps |
-            Permission::SendChatMessages |
-            Permission::SendEmojis => Role::Player,
-            
+            Permission::CreateRooms
+            | Permission::JoinRooms
+            | Permission::UsePowerUps
+            | Permission::SendChatMessages
+            | Permission::SendEmojis => Role::Player,
+
             // Cheater permissions
-            Permission::UseCheatPowers |
-            Permission::SeeHiddenInfo => Role::Cheater,
-            
+            Permission::UseCheatPowers | Permission::SeeHiddenInfo => Role::Cheater,
+
             // Room management (Admin+)
-            Permission::KickPlayers |
-            Permission::CloseRooms |
-            Permission::ChangeRoomSettings |
-            Permission::StartGames => Role::Admin,
-            
+            Permission::KickPlayers
+            | Permission::CloseRooms
+            | Permission::ChangeRoomSettings
+            | Permission::StartGames => Role::Admin,
+
             // User management (Admin+)
-            Permission::BanUsers |
-            Permission::MuteUsers |
-            Permission::WarnUsers |
-            Permission::ViewUserProfiles => Role::Admin,
-            
+            Permission::BanUsers
+            | Permission::MuteUsers
+            | Permission::WarnUsers
+            | Permission::ViewUserProfiles => Role::Admin,
+
             // Admin panel (Admin+)
-            Permission::AccessAdminPanel |
-            Permission::ViewAdminStats |
-            Permission::ManageSessions |
-            Permission::ViewAuditLogs => Role::Admin,
-            
+            Permission::AccessAdminPanel
+            | Permission::ViewAdminStats
+            | Permission::ManageSessions
+            | Permission::ViewAuditLogs => Role::Admin,
+
             // Owner only
-            Permission::AccessOwnerPanel |
-            Permission::AssignRoles |
-            Permission::ApproveApplications |
-            Permission::UseGhostMode |
-            Permission::ExecuteSystemCommands |
-            Permission::ManageAI |
-            Permission::RollbackChanges |
-            Permission::ManageSystemConfig => Role::Owner,
+            Permission::AccessOwnerPanel
+            | Permission::AssignRoles
+            | Permission::ApproveApplications
+            | Permission::UseGhostMode
+            | Permission::ExecuteSystemCommands
+            | Permission::ManageAI
+            | Permission::RollbackChanges
+            | Permission::ManageSystemConfig => Role::Owner,
         }
     }
 
@@ -295,7 +294,8 @@ impl PermissionChecker {
             Ok(())
         } else {
             Err(PermissionError::InsufficientPermissions {
-                required: permissions.iter()
+                required: permissions
+                    .iter()
                     .map(|p| p.required_role())
                     .min()
                     .unwrap_or(Role::Player),
@@ -308,7 +308,7 @@ impl PermissionChecker {
     /// Get all permissions for a role.
     pub fn get_permissions(role: Role) -> HashSet<Permission> {
         let mut permissions = HashSet::new();
-        
+
         // Add all permissions that are granted to this role
         let all_permissions = [
             Permission::CreateRooms,
@@ -339,13 +339,13 @@ impl PermissionChecker {
             Permission::RollbackChanges,
             Permission::ManageSystemConfig,
         ];
-        
+
         for permission in all_permissions {
             if permission.is_granted_to(role) {
                 permissions.insert(permission);
             }
         }
-        
+
         permissions
     }
 }
@@ -355,17 +355,23 @@ impl PermissionChecker {
 pub enum PermissionError {
     /// User doesn't have required permissions.
     InsufficientPermissions {
+        /// Role needed for the action.
         required: Role,
+        /// Role the user actually holds.
         actual: Role,
+        /// The permission that was checked.
         permission: Permission,
     },
     /// Action requires approval but wasn't approved.
     ApprovalRequired {
+        /// Identifier of the gated action.
         action: String,
     },
     /// Role assignment is not allowed.
     RoleAssignmentNotAllowed {
+        /// Role the user currently holds.
         from_role: Role,
+        /// Role the user tried to grant.
         to_role: Role,
     },
 }
@@ -373,7 +379,11 @@ pub enum PermissionError {
 impl std::fmt::Display for PermissionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PermissionError::InsufficientPermissions { required, actual, permission } => {
+            PermissionError::InsufficientPermissions {
+                required,
+                actual,
+                permission,
+            } => {
                 write!(
                     f,
                     "Недостаточно прав для '{}': требуется {:?}, у вас {:?}",
@@ -414,10 +424,11 @@ mod tests {
         assert!(Role::Owner.inherits(Role::Admin));
         assert!(Role::Owner.inherits(Role::Cheater));
         assert!(Role::Owner.inherits(Role::Player));
-        
+
         assert!(Role::Admin.inherits(Role::Player));
-        assert!(!Role::Admin.inherits(Role::Cheater)); // Admin doesn't inherit Cheater
-        
+        // Admin keeps every Cheater power, exactly like `is_cheater` says.
+        assert!(Role::Admin.inherits(Role::Cheater));
+
         assert!(!Role::Player.inherits(Role::Cheater));
     }
 
@@ -433,19 +444,19 @@ mod tests {
     fn test_permission_checks() {
         // Player can create rooms
         assert!(Permission::CreateRooms.is_granted_to(Role::Player));
-        
+
         // Only Cheater+ can use cheat powers
         assert!(!Permission::UseCheatPowers.is_granted_to(Role::Player));
         assert!(Permission::UseCheatPowers.is_granted_to(Role::Cheater));
         assert!(Permission::UseCheatPowers.is_granted_to(Role::Admin));
         assert!(Permission::UseCheatPowers.is_granted_to(Role::Owner));
-        
+
         // Only Admin+ can access admin panel
         assert!(!Permission::AccessAdminPanel.is_granted_to(Role::Player));
         assert!(!Permission::AccessAdminPanel.is_granted_to(Role::Cheater));
         assert!(Permission::AccessAdminPanel.is_granted_to(Role::Admin));
         assert!(Permission::AccessAdminPanel.is_granted_to(Role::Owner));
-        
+
         // Only Owner can assign roles
         assert!(!Permission::AssignRoles.is_granted_to(Role::Admin));
         assert!(Permission::AssignRoles.is_granted_to(Role::Owner));
@@ -467,13 +478,13 @@ mod tests {
         assert!(Role::Owner.can_assign_role(Role::Cheater));
         assert!(Role::Owner.can_assign_role(Role::Admin));
         assert!(Role::Owner.can_assign_role(Role::Owner));
-        
+
         // Admin can only reset to Player
         assert!(Role::Admin.can_assign_role(Role::Player));
         assert!(!Role::Admin.can_assign_role(Role::Cheater));
         assert!(!Role::Admin.can_assign_role(Role::Admin));
         assert!(!Role::Admin.can_assign_role(Role::Owner));
-        
+
         // Cheater and Player cannot assign roles
         assert!(!Role::Cheater.can_assign_role(Role::Player));
         assert!(!Role::Player.can_assign_role(Role::Player));
@@ -484,15 +495,15 @@ mod tests {
         let player_perms = PermissionChecker::get_permissions(Role::Player);
         assert!(player_perms.contains(&Permission::CreateRooms));
         assert!(!player_perms.contains(&Permission::UseCheatPowers));
-        
+
         let cheater_perms = PermissionChecker::get_permissions(Role::Cheater);
         assert!(cheater_perms.contains(&Permission::UseCheatPowers));
         assert!(!cheater_perms.contains(&Permission::AccessAdminPanel));
-        
+
         let admin_perms = PermissionChecker::get_permissions(Role::Admin);
         assert!(admin_perms.contains(&Permission::AccessAdminPanel));
         assert!(!admin_perms.contains(&Permission::AssignRoles));
-        
+
         let owner_perms = PermissionChecker::get_permissions(Role::Owner);
         assert!(owner_perms.contains(&Permission::AssignRoles));
         assert!(owner_perms.contains(&Permission::AccessOwnerPanel));

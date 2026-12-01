@@ -23,24 +23,26 @@
 // Tests assert with `expect`: a panic there is the failure report, not a bug.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used, clippy::panic))]
 
+pub mod application;
 pub mod chat;
 pub mod cheat;
+pub mod client;
 pub mod mode;
+pub mod owner;
+pub mod permissions;
 pub mod player;
 pub mod power_up;
 pub mod proposal;
 pub mod role;
 pub mod room;
-pub mod permissions;
-pub mod application;
-pub mod owner;
 
 // Re-export commonly used types
+pub use application::{Application, ApplicationStatus, ApplicationType};
+pub use client::ClientInfo;
 pub use mode::GameMode;
+pub use owner::{GhostSession, OwnerAction, OwnerPower};
+pub use permissions::{Permission, PermissionChecker, PermissionError};
 pub use player::Player;
 pub use proposal::{Proposal, ProposalType};
 pub use role::Role;
 pub use room::{Room, RoomSettings, RoomState};
-pub use permissions::{Permission, PermissionChecker, PermissionError};
-pub use application::{Application, ApplicationType, ApplicationStatus};
-pub use owner::{OwnerPower, GhostSession, OwnerAction};

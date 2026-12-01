@@ -1,11 +1,10 @@
 //! Owner powers and Ghost Mode functionality.
-//! 
+//!
 //! Owner is the highest level account with full system control.
 //! Ghost Mode allows Owner to observe rooms without being seen.
 
-use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
-use crate::permissions::Role;
+use serde::{Deserialize, Serialize};
 
 /// Owner-specific powers beyond Admin and Cheater abilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,9 +95,13 @@ impl OwnerPower {
     /// Category for organization.
     pub fn category(self) -> &'static str {
         match self {
-            OwnerPower::Omnipresence | OwnerPower::GhostWalk | OwnerPower::MasterKey => "observation",
+            OwnerPower::Omnipresence | OwnerPower::GhostWalk | OwnerPower::MasterKey => {
+                "observation"
+            }
             OwnerPower::WorldPause | OwnerPower::WorldResume => "global_control",
-            OwnerPower::RealityRewrite | OwnerPower::Override | OwnerPower::Rollback => "modification",
+            OwnerPower::RealityRewrite | OwnerPower::Override | OwnerPower::Rollback => {
+                "modification"
+            }
             OwnerPower::Chronicle => "analytics",
             OwnerPower::Architect | OwnerPower::Genesis | OwnerPower::CommandAI => "ai_control",
         }
@@ -108,9 +111,12 @@ impl OwnerPower {
     pub fn requires_approval(self) -> bool {
         matches!(
             self,
-            OwnerPower::WorldPause | OwnerPower::WorldResume | 
-            OwnerPower::RealityRewrite | OwnerPower::Rollback |
-            OwnerPower::Genesis | OwnerPower::CommandAI
+            OwnerPower::WorldPause
+                | OwnerPower::WorldResume
+                | OwnerPower::RealityRewrite
+                | OwnerPower::Rollback
+                | OwnerPower::Genesis
+                | OwnerPower::CommandAI
         )
     }
 }
@@ -334,7 +340,10 @@ mod tests {
     #[test]
     fn test_owner_power_parse() {
         assert_eq!(OwnerPower::parse("ghost_walk"), Some(OwnerPower::GhostWalk));
-        assert_eq!(OwnerPower::parse("world_pause"), Some(OwnerPower::WorldPause));
+        assert_eq!(
+            OwnerPower::parse("world_pause"),
+            Some(OwnerPower::WorldPause)
+        );
         assert_eq!(OwnerPower::parse("invalid"), None);
     }
 
@@ -348,11 +357,7 @@ mod tests {
 
     #[test]
     fn test_ghost_session_lifecycle() {
-        let mut session = GhostSession::new(
-            "ghost_1".to_string(),
-            1,
-            "ABC123".to_string(),
-        );
+        let mut session = GhostSession::new("ghost_1".to_string(), 1, "ABC123".to_string());
 
         assert!(session.is_active);
         assert!(session.ended_at.is_none());

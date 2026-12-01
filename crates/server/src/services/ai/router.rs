@@ -383,6 +383,48 @@ impl AiRouter {
     }
 
     /// Get list of available providers.
+    /// Free-form completion for the owner console: try the default provider
+    /// first, then every other one that implements it.
+    pub async fn complete(
+        &self,
+        system: &str,
+        user: &str,
+        max_tokens: usize,
+    ) -> Result<String, AiError> {
+        let order: Vec<usize> = {
+            let default = self.default_provider.read().map(|d| *d).unwrap_or(0);
+            let mut order: Vec<usize> = (0..self.providers.len()).collect();
+            order.sort_by_key(|idx| if *idx == default { 0 } else { 1 });
+            order
+        };
+        if order.is_empty() {
+            return Err(AiError::NoProvidersAvailable);
+        }
+
+        let mut last: Option<AiError> = None;
+        for idx in order {
+            match self.providers[idx].complete(system, user, max_tokens).await {
+                Ok(text) => {
+                    if let Ok(mut circuits) = self.circuits.write() {
+                        if let Some(circuit) = circuits.get_mut(idx) {
+                            circuit.record_success();
+                        }
+                    }
+                    return Ok(text);
+                }
+                Err(error) => {
+                    warn!(
+                        provider = self.providers[idx].name(),
+                        %error,
+                        "completion failed, trying the next provider"
+                    );
+                    last = Some(error);
+                }
+            }
+        }
+        Err(last.unwrap_or(AiError::NoProvidersAvailable))
+    }
+
     pub fn available_providers(&self) -> Vec<String> {
         let Ok(circuits) = self.circuits.read() else {
             return Vec::new();

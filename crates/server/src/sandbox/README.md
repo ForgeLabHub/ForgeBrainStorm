@@ -327,7 +327,7 @@ curl http://localhost:3000/health
 
 ## References
 
-- [ADR-0007: Sandbox Lifecycle Manager](../../../docs/adr/0007-sandbox-lifecycle-manager.md)
+- [ADR-0007: Sandbox Lifecycle Manager](../../../../docs/adr/0007-sandbox-lifecycle-manager.md)
 - [Kubernetes Health Checks](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 - [Prometheus Metrics](https://prometheus.io/docs/concepts/data_model/)
 

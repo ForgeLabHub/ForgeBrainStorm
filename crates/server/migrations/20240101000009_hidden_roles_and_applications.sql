@@ -118,6 +118,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+DROP TRIGGER IF EXISTS trigger_applications_updated_at ON applications;
+
 CREATE TRIGGER trigger_applications_updated_at
     BEFORE UPDATE ON applications
     FOR EACH ROW

@@ -1,11 +1,11 @@
 //! Application system for requesting hidden roles (Cheater, Admin).
-//! 
+//!
 //! Only Owner can approve applications.
 //! Regular players cannot see the existence of hidden roles.
 
-use serde::{Deserialize, Serialize};
-use chrono::{DateTime, Utc};
 use crate::permissions::Role;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 /// Status of a role application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,12 +153,19 @@ impl Application {
 /// Summary of application for listing.
 #[derive(Debug, Clone, Serialize)]
 pub struct ApplicationSummary {
+    /// Application identifier.
     pub id: String,
+    /// Account that filed the application.
     pub applicant_id: i64,
+    /// Applicant's display name.
     pub applicant_username: String,
+    /// Role the applicant asks for.
     pub application_type: ApplicationType,
+    /// Current review state.
     pub status: ApplicationStatus,
+    /// Applicant's justification.
     pub reason: String,
+    /// When the application was filed.
     pub created_at: DateTime<Utc>,
 }
 
@@ -194,33 +201,25 @@ pub struct ApplicationFilter {
 }
 
 /// Statistics about applications.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ApplicationStats {
+    /// All applications.
     pub total: i64,
+    /// Applications awaiting review.
     pub pending: i64,
+    /// Applications granted.
     pub approved: i64,
+    /// Applications declined.
     pub rejected: i64,
+    /// Applications cancelled by the applicant.
     pub withdrawn: i64,
+    /// Approved applications later taken back.
     pub revoked: i64,
+    /// Applications for the cheater role.
     pub cheater_applications: i64,
+    /// Applications for the admin role.
     pub admin_applications: i64,
 }
-
-impl Default for ApplicationStats {
-    fn default() -> Self {
-        Self {
-            total: 0,
-            pending: 0,
-            approved: 0,
-            rejected: 0,
-            withdrawn: 0,
-            revoked: 0,
-            cheater_applications: 0,
-            admin_applications: 0,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

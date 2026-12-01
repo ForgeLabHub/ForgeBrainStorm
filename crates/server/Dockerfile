@@ -11,22 +11,41 @@ FROM rust:1.89-slim AS builder
 WORKDIR /build
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY xtask/Cargo.toml xtask/Cargo.toml
+COPY crates/ai/Cargo.toml crates/ai/Cargo.toml
+COPY crates/domain/Cargo.toml crates/domain/Cargo.toml
+COPY crates/protocol/Cargo.toml crates/protocol/Cargo.toml
+COPY crates/storage/Cargo.toml crates/storage/Cargo.toml
 COPY crates/server/Cargo.toml crates/server/Cargo.toml
 
 # Compile the dependency graph once against stub sources, so edits to the real
-# code do not invalidate ~400 crates.
-RUN mkdir -p crates/server/src xtask/src \
-    && echo "" > crates/server/src/lib.rs \
+# code do not invalidate ~400 crates. Every workspace member needs its stub:
+# `cargo build -p brainstorm` still loads the whole workspace graph.
+RUN for crate in ai domain protocol storage server; do \
+        mkdir -p "crates/$crate/src" && : > "crates/$crate/src/lib.rs"; \
+    done \
+    && mkdir -p xtask/src \
     && echo "fn main() {}" > crates/server/src/main.rs \
     && echo "fn main() {}" > xtask/src/main.rs \
+    && mkdir -p crates/server/benches \
+    && echo "fn main() {}" > crates/server/benches/performance.rs \
     && cargo build --release -p brainstorm \
-    && rm -rf crates/server/src
+    && rm -rf crates/ai/src crates/domain/src crates/protocol/src crates/storage/src crates/server/src
 
 # config/default.toml is embedded at compile time by config.rs.
+COPY crates/ai/src/ crates/ai/src/
+COPY crates/domain/src/ crates/domain/src/
+COPY crates/protocol/src/ crates/protocol/src/
+COPY crates/storage/src/ crates/storage/src/
 COPY crates/server/src/ crates/server/src/
 COPY crates/server/config/ crates/server/config/
 COPY crates/server/migrations/ crates/server/migrations/
-RUN touch crates/server/src/main.rs && cargo build --release -p brainstorm
+# COPY can restore the sources' original (older) mtimes, and cargo would then
+# treat the empty stub artifacts as fresh. Drop the workspace artifacts so the
+# real code is definitely compiled.
+RUN cargo clean --release \
+        -p brainstorm -p forgebrain-domain -p forgebrain-protocol \
+        -p forgebrain-storage -p forgebrain-ai \
+    && cargo build --release -p brainstorm
 
 # ── Runtime ───────────────────────────────────────────────────
 FROM debian:bookworm-slim AS runtime
