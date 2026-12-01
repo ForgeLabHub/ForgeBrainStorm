@@ -2,9 +2,9 @@
 //!
 //! A role belongs to the account (`users.role`), not to the session, so signing
 //! in again never promotes or demotes anybody. Privilege is granted by an
-//! existing administrator (`POST /api/admin/users/role`), by the deployment's
-//! `BOOTSTRAP_ADMIN_USERNAME`, or by special passwords known only to the system
-//! operators (these are intentionally undocumented for security reasons).
+//! existing owner (`POST /api/admin/users/role`) or by an operator with direct
+//! database access; registration always creates a `player`. There is no code,
+//! username or request field that hands out a hidden role.
 //!
 //! Role hierarchy: Player < Cheater < Admin < Owner
 //! Cheater, Admin, and Owner are hidden roles - regular players don't see them.

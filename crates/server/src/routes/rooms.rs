@@ -15,14 +15,26 @@ use crate::error::{AppError, AppResult, ValidationError};
 use crate::middleware::auth::{auth_middleware, AuthContext};
 use crate::AppState;
 
-pub fn routes() -> Router<AppState> {
+pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/", get(list_rooms))
         .route(
             "/",
             post(create_room).layer(middleware::from_fn(auth_middleware)),
         )
-        .route("/:code", get(get_room))
+        // A room code is not a permission slip: the snapshot carries the host
+        // name and the topic of a room that was never listed in the lobby, so
+        // only signed-in players may resolve one — and the lookup is throttled
+        // so codes cannot be enumerated.
+        .route(
+            "/:code",
+            get(get_room)
+                .layer(middleware::from_fn(auth_middleware))
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    crate::room_lookup_rate_limit,
+                )),
+        )
 }
 
 async fn list_rooms(State(state): State<AppState>) -> AppResult<impl IntoResponse> {
@@ -131,5 +143,12 @@ async fn get_room(
         .rooms
         .get(&code.to_uppercase())
         .ok_or(AppError::NotFound("Комната не найдена"))?;
+    // Rooms nobody is connected to are absent from the public lobby; a player
+    // who guesses the code learns only that it exists.
+    let room = if room.player_count == 0 {
+        room.redacted()
+    } else {
+        room
+    };
     Ok(Json(serde_json::json!({"ok": true, "room": room})))
 }

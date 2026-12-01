@@ -167,7 +167,28 @@ impl RoomRegistry {
         self.reap(|room| room.state == RoomState::Finished && room.is_idle(idle_timeout))
     }
 
+    /// One sweep of the reaper: finished rooms that sat idle, plus lobbies and
+    /// abandoned games whose players all left long ago.
+    ///
+    /// A room with a connected player is never touched, whatever its state, so
+    /// a paused game or a results screen keeps its data. A mid-game room whose
+    /// players all disconnected is abandoned by definition — the socket
+    /// cleanup drops disconnected players after a minute, and `EMPTY_ROOM_TTL`
+    /// is an order of magnitude longer than the reconnect grace.
+    pub fn sweep(&self, finished_ttl: Duration, empty_ttl: Duration) -> usize {
+        self.reap(|room| {
+            (room.state == RoomState::Finished && room.is_idle(finished_ttl))
+                || (room.players.values().all(|player| player.is_disconnected())
+                    && room.is_idle(empty_ttl))
+        })
+    }
+
     /// Remove every room matching `dead`, then refresh the gauge.
+    ///
+    /// A socket that is still attached keeps its `Arc`, so the room is closed
+    /// before it leaves the map: without that flag the survivor would keep
+    /// playing into a room nobody can rejoin, and its state would diverge from
+    /// the registry forever.
     fn reap(&self, dead: impl Fn(&Room) -> bool) -> usize {
         let codes: Vec<String> = self
             .rooms
@@ -176,6 +197,9 @@ impl RoomRegistry {
             .map(|room| room.key().clone())
             .collect();
         for code in &codes {
+            if let Some(room) = self.rooms.get(code) {
+                room.write().closed = true;
+            }
             self.rooms.remove(code);
         }
         if !codes.is_empty() {
@@ -214,6 +238,26 @@ pub struct RoomSnapshot {
 }
 
 impl RoomSnapshot {
+    /// Summary of a room that is not in the public lobby.
+    ///
+    /// Anyone holding a code may ask whether the room exists — the lobby's
+    /// "join by code" needs that — but the topic and the host name are the
+    /// content of a lobby nobody was invited to see, so they are withheld
+    /// until the player actually joins.
+    pub fn redacted(&self) -> Self {
+        Self {
+            code: self.code.clone(),
+            host_name: String::new(),
+            state: self.state,
+            mode: self.mode.clone(),
+            mode_title: self.mode_title.clone(),
+            topic: String::new(),
+            player_count: self.player_count,
+            total_players: self.total_players,
+            idle_secs: self.idle_secs,
+        }
+    }
+
     fn from_room(room: &Room) -> Self {
         Self {
             code: room.code.clone(),

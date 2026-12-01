@@ -164,8 +164,10 @@ SESSION_COOKIE_SECURE="false"
 OPENAI_API_KEY="sk-..."
 ANTHROPIC_API_KEY="sk-ant-..."
 
-# Bootstrap admin (optional)
-BOOTSTRAP_ADMIN_USERNAME="admin"
+# Hidden roles are not granted by env vars: after the first registration an
+# operator promotes the account with
+#   psql "$DATABASE_URL" -c "UPDATE users SET role='owner' WHERE username='<name>'"
+# and from then on the owner assigns roles in /admin (see docs/roles.md).
 ```
 
 ### 5. Build and Run Backend
@@ -672,7 +674,7 @@ CREATE INDEX IF NOT EXISTS idx_leaderboard_total_score ON leaderboard(total_scor
 | `SESSION_COOKIE_SECURE` | No | `true` | Require HTTPS for session cookie |
 | `OPENAI_API_KEY` | No | - | OpenAI API key |
 | `ANTHROPIC_API_KEY` | No | - | Anthropic API key |
-| `BOOTSTRAP_ADMIN_USERNAME` | No | - | Username for initial admin account |
+| `ROOM_LOOKUP_RATE_LIMIT` | No | `30` | Room-code lookups per client per window |
 
 ### Configuration File
 

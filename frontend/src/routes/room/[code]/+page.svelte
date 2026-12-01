@@ -18,9 +18,14 @@
 		EMOJI_PALETTE,
 		TARGET_POWERS,
 		type ChatMessage,
+		type ActiveEffect,
 		type CheatBudget,
+		type CheatCooldowns,
+		type CheatLimits,
 		type CheatPowerKind,
 		type CheatTarget,
+		type CheatTotals,
+		type EffectKind,
 		type EmojiThrow
 	} from '$lib/chat';
 
@@ -93,7 +98,6 @@
 		ownerLog = [...withoutThinking, entry];
 		ownerBusy = false;
 	}
-	let myName = $state('');
 	let spectating = $state(false);
 	let copied = $state(false);
 	let topic = $state('');
@@ -106,12 +110,74 @@
 	let finalLeaderboard: any[] | null = $state(null);
 	let powerUps: PowerUpKind[] = $state([]);
 	let cheatBudget: CheatBudget | null = $state(null);
+	let cheatLimits: CheatLimits = $state({} as CheatLimits);
+	let cheatTotals: CheatTotals | null = $state(null);
+	let cheatCooldowns: CheatCooldowns = $state({});
+	// Powers whose use is in flight: the server answers every attempt with
+	// `cheat_state` or an error, so the panel shows progress instead of letting a
+	// double click spend two charges.
+	let cheatPending: CheatPowerKind[] = $state([]);
+	let cheatNoticeTone: 'info' | 'success' | 'warn' | 'error' = $state('info');
+	// Display → canonical option mapping handed out by `chaos`. `null` means the
+	// player sees the question as written, so an answer index needs no
+	// translation before it is sent.
+	let optionOrder: number[] | null = $state(null);
+	// Timed effects are deadlines, not frozen counters: the server sends "seconds
+	// left" once, and a badge that never moves would lie about a shield that has
+	// already expired.
+	let effectDeadlines = $state<Partial<Record<EffectKind, number>>>({});
+	let effectClock = $state(Date.now());
+	let effects = $derived<ActiveEffect[]>(
+		(Object.entries(effectDeadlines) as [EffectKind, number][])
+			.map(([kind, until]) => ({
+				kind,
+				seconds: Math.max(0, Math.ceil((until - effectClock) / 1000))
+			}))
+			.filter((effect) => effect.seconds > 0)
+	);
+	let crownArmed = $state(false);
+	let questionIndex = $state(0);
+
+	const EFFECT_LABELS: Record<string, string> = {
+		shield: 'Щит',
+		chaos: 'Хаос',
+		overclock: 'Разгон',
+		phantom: 'Скрытность',
+		curse: 'Сглаз',
+		magnet: 'Магнит'
+	};
+
+	/** Options in the order this player sees them. */
+	let displayOptions: string[] = $derived.by(() => {
+		const current: Question | null = question;
+		const order: number[] | null = optionOrder;
+		if (!current) return [];
+		if (!order) return current.options;
+		return order.map((canonical) => current.options[canonical] ?? '');
+	});
+
+	/** Canonical index → what this player calls it. */
+	function toDisplayIndex(canonical: number | null | undefined): number | null {
+		if (typeof canonical !== 'number') return null;
+		if (!optionOrder) return canonical;
+		const found = optionOrder.indexOf(canonical);
+		return found === -1 ? canonical : found;
+	}
 	let myId = $state('');
+	// `room_joined` may arrive before the roster, so resolve the local
+	// display name from `players` instead of snapshotting it once.
+	let myName = $derived(players.find((player) => player.id === myId)?.name ?? '');
 	let chatMessages = $state<ChatMessage[]>([]);
 	let chatMuted = $state(false);
 	let chatLocked = $state(false);
-	let blindSeconds = $state(0);
-	let blindTimer: ReturnType<typeof setInterval> | null = null;
+	// Blindness is a deadline, not a counter: a reload restores it from `status`,
+	// and a counter restored that way would never reach zero again.
+	let blindUntil = $state(0);
+	let blindClock = $state(Date.now());
+	let blindSeconds = $derived(Math.max(0, Math.ceil((blindUntil - blindClock) / 1000)));
+	// One ticker drives the blind overlay, the effect chips and the cooldowns:
+	// per-event timers drift, double up after a reconnect and never stop.
+	let uiTimer: ReturnType<typeof setInterval> | null = null;
 	let throws = $state<EmojiThrow[]>([]);
 	let throwSeq = 0;
 	let cheatReveal: number | null = $state(null);
@@ -228,6 +294,11 @@
 	);
 
 	onMount(() => {
+		uiTimer = setInterval(() => {
+			blindClock = Date.now();
+			effectClock = blindClock;
+		}, 500);
+
 		// Save room code to sessionStorage for reconnection after page reload
 		if (typeof sessionStorage !== 'undefined') {
 			sessionStorage.setItem('currentRoom', roomCode);
@@ -276,7 +347,6 @@
 			isHost = data.is_host;
 			spectating = Boolean(data.is_spectator);
 			myId = typeof data.sid === 'string' ? data.sid : '';
-			myName = [...(data.players ?? [])].find((p: any) => p.id === myId)?.name ?? '';
 			topic = data.topic || '';
 			mode = data.mode || 'classic';
 			modeTitle = data.mode_title || '';
@@ -360,6 +430,18 @@
 			ownerLog = [...ownerLog, { kind: 'action', text, ok: Boolean(data?.ok) }];
 		});
 
+		ws.on('team_changed', (data: any) => {
+			// `portal` (and any future team move) rewrites the player's side; without
+			// this the team scoreboards keep counting the old one until a reload.
+			const name = String(data?.player ?? '');
+			const team = typeof data?.team === 'number' ? data.team : null;
+			if (name === '' || team === null) return;
+			players = players.map((player) =>
+				player.name === name ? { ...player, team } : player
+			);
+			cheatNotice = `Вы в команде «${data?.team_name ?? team}»`;
+			cheatNoticeTone = 'success';
+		});
 		ws.on('player_joined', (data: any) => {
 			if (data?.player) {
 				const playerName = data.player.name ?? data.player.username;
@@ -436,14 +518,95 @@
 			// The server sends the full budget; the panel hides what is at zero.
 			cheatBudget =
 				powers && typeof powers.peek === 'number' ? (powers as CheatBudget) : null;
+			cheatLimits =
+				data?.limits && typeof data.limits === 'object'
+					? (data.limits as CheatLimits)
+					: ({} as CheatLimits);
+			cheatTotals =
+				data?.total && typeof data.total.remaining === 'number'
+					? { remaining: data.total.remaining, limit: Number(data.total.limit ?? 0) }
+					: null;
+			cheatCooldowns =
+				data?.cooldowns && typeof data.cooldowns === 'object'
+					? (data.cooldowns as CheatCooldowns)
+					: {};
+			// The snapshot is the answer to whatever we were waiting for.
+			cheatPending = [];
 		});
 		ws.on('cheat_reveal', (data: any) => {
-			cheatReveal = typeof data?.correct_index === 'number' ? data.correct_index : null;
+			// The index is canonical; show it where this player sees it.
+			cheatReveal = toDisplayIndex(Number(data?.correct_index));
+			cheatNotice = 'Верный ответ подсвечен';
+			cheatNoticeTone = 'success';
+		});
+		ws.on('options_shuffled', (data: any) => {
+			// Only the current question matters: an order from a question that
+			// already ended would mislabel the options.
+			if (typeof data?.index === 'number' && data.index !== questionIndex) return;
+			const previous = optionOrder;
+			const next = Array.isArray(data?.order) ? (data.order as number[]) : null;
+			optionOrder = next;
+			// A shuffle after the answer was locked moves the option under the
+			// highlight: follow it, or the player sees a different answer ticked than
+			// the one being scored.
+			if (selectedAnswer !== null) {
+				const canonical = previous ? (previous[selectedAnswer] ?? selectedAnswer) : selectedAnswer;
+				const found = next ? next.indexOf(canonical) : canonical;
+				selectedAnswer = found === -1 ? canonical : found;
+			}
+		});
+		ws.on('effect_applied', (data: any) => {
+			const kind = String(data?.kind ?? '');
+			const labels: Record<string, string> = {
+				shield: 'Щит поднят: следующая способность соперника будет поглощена',
+				overclock: 'Разгон: ответы считаются быстрее',
+				magnet: 'Магнит: верные ответы соперников приносят вам очки',
+				phantom: 'Скрытность: ваши действия не объявляют'
+			};
+			if (labels[kind]) {
+				cheatNotice = labels[kind];
+				cheatNoticeTone = 'success';
+			}
+			// The chip needs its own deadline: the server announces the effect once.
+			if (typeof data?.seconds === 'number') {
+				applyEffect(kind as EffectKind, data.seconds);
+			}
+		});
+		ws.on('shield_blocked', (data: any) => {
+			cheatNotice = `Щит поглотил «${data?.power ?? ''}» от ${data?.by ?? 'соперника'}`;
+			dropEffect('shield');
+		});
+		ws.on('cursed', () => {
+			cheatNotice = 'Проклятие: бонус за серию уменьшен';
+		});
+		ws.on('rewound', () => {
+			cheatNotice = 'Ответ отменён: можно ответить снова';
+			selectedAnswer = null;
+			hiddenOptions = [];
+		});
+		ws.on('crown_paid', (data: any) => {
+			cheatNotice = `Корона: +${data?.points ?? 0} очков`;
+		});
+		ws.on('magnet_paid', (data: any) => {
+			cheatNotice = `Магнит: +${data?.points ?? 0} очков за ответ ${data?.from ?? 'соперника'}`;
+		});
+		ws.on('nova_fired', (data: any) => {
+			cheatNotice = `Нова: +${data?.points ?? 0} очков, ослеплено — ${data?.blinded ?? 0}`;
+		});
+		ws.on('decoy_sent', (data: any) => {
+			cheatNotice = `Ложная цель: комната увидит «${data?.power ?? ''}» от ${data?.subject ?? ''}`;
 		});
 		ws.on('cheat_armed', () => {
 			cheatNotice = 'Следующий верный ответ даст двойные очки';
 		});
 		ws.on('cheat_used', (data: any) => {
+			// A power fired by someone else is bad news for its victim, not a success.
+			const actor = data?.player ?? data?.by ?? '';
+			const victim = data?.target ?? '';
+			cheatNoticeTone = actor && actor === myName ? 'success' : 'info';
+			// These powers send the victim a private message already; a public
+			// announcement would overwrite it with third-person phrasing.
+			if (victim === myName && ['blind', 'mute', 'jinx', 'curse'].includes(data?.power)) return;
 			if (data?.power === 'freeze') {
 				cheatNotice = `Заморозка: +${data.seconds} секунд`;
 				timeLeft += Number(data.seconds) || 0;
@@ -462,6 +625,39 @@
 			}
 			if (data?.power === 'jinx') {
 				cheatNotice = `${data.target} проклят: следующий ответ — 0 очков`;
+			}
+			// `decoy` is a fake notice about someone else: never surface it as
+			// the caster's own result.
+			if (data?.power === 'decoy') return;
+			if (data?.power === 'chaos' && typeof data.targets === 'number') {
+				cheatNotice = `Хаос: варианты перемешаны у ${data.targets} игроков`;
+			}
+			if (data?.power === 'blind') {
+				cheatNotice =
+					data.target === myName
+						? `Вы ослеплены на ${data.seconds} с — ответить нельзя`
+						: `${data.target} ослеплён на ${data.seconds} с`;
+			}
+			if (data?.power === 'curse') {
+				cheatNotice = `${data.target} проклят: бонус за серию уменьшен`;
+			}
+			if (data?.power === 'swap') {
+				cheatNotice = `Обмен с ${data.target}: ${data.from} → ${data.to}`;
+			}
+			if (data?.power === 'shield') {
+				cheatNotice = `Щит активен ${data.seconds} с`;
+			}
+			if (data?.power === 'crown') {
+				cheatNotice = 'Корона заряжена: ждём ваш верный ответ';
+			}
+			if (data?.power === 'reroll') {
+				cheatNotice = 'Варианты перемешаны заново';
+			}
+			if (data?.power === 'nova') {
+				cheatNotice = `Нова: +${data.points} очков, остальные ослеплены`;
+			}
+			if (data?.power === 'portal') {
+				cheatNotice = `Портал: вы в команде «${data.team}»`;
 			}
 		});
 		ws.on('chat_history', (data: any) => {
@@ -490,6 +686,7 @@
 		});
 		ws.on('hijacked', (data: any) => {
 			eliminated = true;
+			cheatPending = [];
 			error = `${data?.by ?? 'Соперник'} перехватил ваш аккаунт и забрал ${data?.points ?? 0} очков`;
 		});
 		ws.on('muted', (data: any) => {
@@ -502,24 +699,27 @@
 		ws.on('blinded', (data: any) => {
 			// The server refuses the answer anyway; this only makes the wait
 			// visible and disables the buttons.
-			blindSeconds = typeof data?.seconds === 'number' ? data.seconds : 10;
+			applyBlind(typeof data?.seconds === 'number' ? data.seconds : 10);
 			cheatNotice = `Варианты скрыты на ${blindSeconds} с`;
-			if (blindTimer) clearInterval(blindTimer);
-			blindTimer = setInterval(() => {
-				blindSeconds = Math.max(0, blindSeconds - 1);
-				if (blindSeconds === 0 && blindTimer) {
-					clearInterval(blindTimer);
-					blindTimer = null;
-				}
-			}, 1000);
+			cheatNoticeTone = 'warn';
 		});
 		ws.on('status', (data: any) => {
 			// Sent on join: a reload must not launder a mute, a curse or a blind.
 			if (typeof data?.muted === 'boolean') chatMuted = data.muted;
 			if (typeof data?.eliminated === 'boolean') eliminated = data.eliminated;
 			if (data?.jinxed) cheatNotice = 'На вас лежит проклятие: следующий ответ не принесёт очков';
+			// A reload must not launder a blind. The server sends the remainder, so it
+			// becomes a fresh deadline rather than a counter nobody ticks.
 			if (typeof data?.blind_seconds === 'number' && data.blind_seconds > 0) {
-				blindSeconds = data.blind_seconds;
+				applyBlind(data.blind_seconds);
+			} else if (typeof data?.blind_seconds === 'number') {
+				clearBlind();
+			}
+			// Timed effects (shield, overclock, magnet, phantom, curse) arrive
+			// with the status so a reload cannot wash them away.
+			if (data?.effects && Array.isArray(data.effects.active)) {
+				syncEffects(data.effects.active as ActiveEffect[]);
+				crownArmed = Boolean(data.effects.crown_armed);
 			}
 		});
 		ws.on('chat_locked', (data: any) => {
@@ -560,7 +760,12 @@
 			infoNotice = data ?? null;
 		});
 		ws.on('options_hidden', (data: any) => {
-			hiddenOptions = Array.isArray(data?.indexes) ? data.indexes : [];
+			// The server speaks canonical indexes; the buttons are drawn in this
+			// player's order.
+			const raw: number[] = Array.isArray(data?.indexes) ? data.indexes : [];
+			hiddenOptions = raw
+				.map((index) => toDisplayIndex(index))
+				.filter((index): index is number => index !== null);
 		});
 		ws.on('power_up_used', (data: any) => {
 			// The server owns the clock; mirror its extension locally.
@@ -575,12 +780,23 @@
 			lastResult = null;
 			error = '';
 			eliminated = false;
+			// A rematch starts clean on the server; the screen must not keep a
+			// shield, a blind or a spinning button from the previous game.
+			clearBlind();
+			clearEffects();
+			cheatPending = [];
+			cheatNotice = '';
+			cheatNoticeTone = 'info';
 			stopTimer();
 		});
 		ws.on('question_emitted', (data: any) => {
 			question = { ...data.question, time_limit: data.time_limit || 30 };
 			questionSource = typeof data.source === 'string' ? data.source : '';
 			timeLeft = data.time_limit || 30;
+			// A new option list means any shuffle from the previous question is
+			// meaningless.
+			optionOrder = null;
+			if (typeof data.index === 'number') questionIndex = data.index;
 			selectedAnswer = null;
 			hiddenOptions = [];
 			cheatReveal = null;
@@ -593,8 +809,11 @@
 		ws.on('question_result', (data: any) => {
 			gamePhase = 'result';
 			stopTimer();
-			const correctIndex =
+			// Scoring speaks canonical indexes; the option the player clicked is a
+			// display position.
+			const canonicalCorrect =
 				typeof data.correct_index === 'number' ? data.correct_index : (data.correctIndex ?? 0);
+			const correctIndex = toDisplayIndex(canonicalCorrect) ?? canonicalCorrect;
 			lastResult = {
 				kind:
 					selectedAnswer === null
@@ -609,6 +828,8 @@
 		});
 		ws.on('game_over', (data: any) => {
 			gamePhase = 'finished';
+			clearBlind();
+			cheatPending = [];
 			stopTimer();
 			persisted = data?.persisted !== false;
 			serverTeams = Array.isArray(data?.teams) ? data.teams : [];
@@ -659,7 +880,14 @@
 				return;
 			}
 			if (typeof data?.code === 'string' && data.code.startsWith('cheat')) {
+				// A refusal changes nothing server-side, so the panel must stop
+				// spinning and show why instead of staying on "Отправляем…".
+				cheatPending = [];
 				cheatNotice = data.message || 'Способность не сработала';
+				cheatNoticeTone = data.code === 'cheat_cooldown' ? 'warn' : 'error';
+				if (data.code === 'cheat_cooldown' && typeof data.seconds === 'number') {
+					cheatCooldowns = { ...cheatCooldowns, [data.power ?? '']: data.seconds };
+				}
 				return;
 			}
 			if (data?.code === 'blinded') {
@@ -675,7 +903,7 @@
 		// to `connected` and silently rejoins the room the player just left.
 		ws.clearHandlers();
 		stopTimer();
-		if (blindTimer) clearInterval(blindTimer);
+		if (uiTimer) clearInterval(uiTimer);
 		
 		// Only disconnect if user explicitly left the room (not a page reload)
 		// Check if we're navigating away from the room page (not reloading)
@@ -718,7 +946,51 @@
 	function useCheatPower(power: CheatPowerKind, target: string | null = null, payload?: unknown) {
 		if (gamePhase !== 'playing' || !cheatBudget || cheatBudget[power] <= 0) return;
 		if (TARGET_POWERS.includes(power) && !target) return;
+		if (cheatPending.includes(power)) return;
+		cheatPending = [...cheatPending, power];
+		cheatNotice = '';
+		cheatNoticeTone = 'info';
 		ws.send('cheat_power', { power, target, payload });
+		// Every attempt is answered (`cheat_state` or `error`), but a dropped socket
+		// would leave the button spinning forever.
+		setTimeout(() => {
+			cheatPending = cheatPending.filter((item) => item !== power);
+		}, 6000);
+	}
+
+	function applyBlind(seconds: number) {
+		blindUntil = Date.now() + Math.max(0, seconds) * 1000;
+		blindClock = Date.now();
+	}
+
+	function clearBlind() {
+		blindUntil = 0;
+		blindClock = Date.now();
+	}
+
+	function applyEffect(kind: EffectKind, seconds: number) {
+		effectClock = Date.now();
+		effectDeadlines = { ...effectDeadlines, [kind]: effectClock + Math.max(0, seconds) * 1000 };
+	}
+
+	function dropEffect(kind: EffectKind) {
+		const next = { ...effectDeadlines };
+		delete next[kind];
+		effectDeadlines = next;
+	}
+
+	function clearEffects() {
+		effectDeadlines = {};
+		crownArmed = false;
+	}
+
+	/** Replace the local view with the server's list of what is still running. */
+	function syncEffects(active: ActiveEffect[]) {
+		const now = Date.now();
+		effectClock = now;
+		effectDeadlines = Object.fromEntries(
+			active.map((effect) => [effect.kind, now + Math.max(0, effect.seconds) * 1000])
+	) as Partial<Record<EffectKind, number>>;
 	}
 
 	function sendChat(text: string) {
@@ -845,9 +1117,9 @@
 	}
 
 	function getTimerColor(): string {
-		if (timeLeft > 15) return 'text-green-400';
-		if (timeLeft > 5) return 'text-yellow-400';
-		return 'text-red-400';
+		if (timeLeft > 15) return 'text-success';
+		if (timeLeft > 5) return 'text-warn';
+		return 'text-danger';
 	}
 
 	function getTimerPercent(): number {
@@ -873,24 +1145,24 @@
 					onclick={copyCode}
 					title="Скопировать код комнаты"
 					aria-label="Скопировать код комнаты"
-					class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 font-mono text-sm tracking-wider text-slate-300 transition hover:bg-white/10"
+					class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-3 font-mono text-sm tracking-wider text-[var(--theme-text-secondary)] transition hover:bg-[var(--theme-bg-hover)]"
 				>
 					{roomCode}
-					<span class="font-sans text-[11px] font-semibold {copied ? 'text-emerald-400' : 'text-slate-500'}">
+					<span class="font-sans text-[11px] font-semibold {copied ? 'text-success' : 'text-[var(--theme-text-muted)]'}">
 						{copied ? 'скопировано' : 'копировать'}
 					</span>
 				</button>
 				{#if mode}
-					<span class="inline-flex min-h-9 items-center rounded-lg border border-white/10 bg-white/[0.03] px-3 text-xs font-medium text-slate-300">
+					<span class="inline-flex min-h-9 items-center rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg-card)] px-3 text-xs font-medium text-[var(--theme-text-secondary)]">
 						{modeTitle || modeLabel(mode)}
 					</span>
 				{/if}
-				<span class="inline-flex min-h-9 items-center rounded-lg border border-white/10 bg-white/[0.03] px-3 text-xs font-medium text-slate-300">
+				<span class="inline-flex min-h-9 items-center rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg-card)] px-3 text-xs font-medium text-[var(--theme-text-secondary)]">
 					Игроков: {players.length}
 				</span>
 			</div>
 			{#if !roomMissing}
-				<h1 class="mt-2 break-words text-xl font-bold leading-tight text-white sm:text-2xl">{topic || 'Без темы'}</h1>
+				<h1 class="mt-2 break-words text-xl font-bold leading-tight text-[var(--theme-text)] sm:text-2xl">{topic || 'Без темы'}</h1>
 			{/if}
 		</div>
 		{#if !roomMissing}
@@ -898,7 +1170,7 @@
 				<button
 					type="button"
 					onclick={leaveRoom}
-					class="min-h-11 rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-semibold text-slate-200 transition hover:bg-white/10 active:scale-[.99]"
+					class="min-h-11 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-4 text-sm font-semibold text-[var(--theme-text)] transition hover:bg-[var(--theme-bg-hover)] active:scale-[.99]"
 				>
 					Покинуть
 				</button>
@@ -907,7 +1179,7 @@
 										type="button"
 										onclick={() => (ownerOpen = true)}
 										title="ИИ, способности и файлы — всё, что может владелец"
-										class="min-h-11 rounded-xl border border-amber-400/40 bg-amber-400/15 px-4 text-sm font-semibold text-amber-200 transition hover:bg-amber-400/25 active:scale-[.99]"
+										class="min-h-11 rounded-xl border border-amber-400/40 bg-amber-400/15 px-4 text-sm font-semibold text-warn transition hover:bg-amber-400/25 active:scale-[.99]"
 									>
 										Владелец
 									</button>
@@ -917,7 +1189,7 @@
 						type="button"
 						onclick={() => (adminOpen = true)}
 						title="Админка комнаты, не выходя из игры"
-						class="min-h-11 rounded-xl border border-violet-500/40 bg-violet-500/15 px-4 text-sm font-semibold text-violet-200 transition hover:bg-violet-500/25 active:scale-[.99]"
+						class="min-h-11 rounded-xl border border-violet-500/40 bg-violet-500/15 px-4 text-sm font-semibold text-accent-2 transition hover:bg-violet-500/25 active:scale-[.99]"
 					>
 						Админ
 					</button>
@@ -926,16 +1198,16 @@
 					<button
 						type="button"
 						onclick={closeRoom}
-						class="min-h-11 rounded-xl border border-red-500/30 bg-red-500/10 px-4 text-sm font-semibold text-red-300 transition hover:bg-red-500/20 active:scale-[.99]"
+						class="min-h-11 rounded-xl border border-red-500/30 bg-red-500/10 px-4 text-sm font-semibold text-danger transition hover:bg-red-500/20 active:scale-[.99]"
 					>
 						Закрыть
 					</button>
 				{/if}
 				<!-- Connection quality indicator -->
-				<div class="col-span-2 flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 sm:col-auto">
+				<div class="col-span-2 flex items-center gap-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-3 py-2 sm:col-auto">
 					<div class="flex items-center gap-1">
 						<div class="h-2 w-2 rounded-full {connectionQuality === 'excellent' ? 'bg-green-400' : connectionQuality === 'good' ? 'bg-yellow-400' : connectionQuality === 'poor' ? 'bg-orange-400' : 'bg-red-400'}"></div>
-						<span class="text-xs text-slate-400">{pingLatency}ms</span>
+						<span class="text-xs text-[var(--theme-text-secondary)]">{pingLatency}ms</span>
 					</div>
 				</div>
 				
@@ -943,27 +1215,27 @@
 		{/if}
 	</div>
 	{#if roomMissing}
-		<div class="rounded-2xl border border-white/5 bg-white/[0.02] p-10 text-center">
-			<div class="mb-4 flex justify-center text-slate-500"><Icon name="cross" class="h-12 w-12" /></div>
-			<h2 class="mb-2 text-xl font-bold text-white">
+		<div class="rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-10 text-center">
+			<div class="mb-4 flex justify-center text-[var(--theme-text-muted)]"><Icon name="cross" class="h-12 w-12" /></div>
+			<h2 class="mb-2 text-xl font-bold text-[var(--theme-text)]">
 				{error ? 'Вы больше не в комнате' : `Комнаты ${roomCode} нет`}
 			</h2>
-			<p class="mb-6 text-slate-400">
+			<p class="mb-6 text-[var(--theme-text-secondary)]">
 				{error ||
 					'Код мог устареть, а комнату — закрыть хост. Проверьте код или создайте свою.'}
 			</p>
 			<div class="flex flex-wrap justify-center gap-3">
-				<a href="/lobby" class="rounded-xl bg-gradient-to-r from-blue-500 to-purple-600 px-5 py-2.5 font-semibold text-white shadow-lg transition hover:shadow-blue-500/20">
+				<a href="/lobby" class="rounded-xl bg-gradient-to-r from-blue-500 to-purple-600 px-5 py-2.5 font-semibold text-[var(--theme-text)] shadow-lg transition hover:shadow-blue-500/20">
 					К комнатам
 				</a>
-				<a href="/room/create" class="rounded-xl border border-white/10 bg-white/5 px-5 py-2.5 font-semibold text-slate-200 transition hover:bg-white/10">
+				<a href="/room/create" class="rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-5 py-2.5 font-semibold text-[var(--theme-text)] transition hover:bg-[var(--theme-bg-hover)]">
 					Создать комнату
 				</a>
 			</div>
 		</div>
 	{:else}
 	{#if connectionLost}
-		<div class="fixed top-4 left-1/2 z-50 -translate-x-1/2 animate-pulse rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-6 py-3 text-sm font-medium text-yellow-300 backdrop-blur-sm">
+		<div class="fixed top-4 left-1/2 z-50 -translate-x-1/2 animate-pulse rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-6 py-3 text-sm font-medium text-warn backdrop-blur-sm">
 			<div class="flex items-center gap-3">
 				<svg class="h-5 w-5 animate-spin" fill="none" viewBox="0 0 24 24">
 					<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -976,28 +1248,28 @@
 	{#if announcement}
 		<div
 			role="status"
-			class="fixed top-20 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/20 px-5 py-3 text-sm font-semibold text-amber-100 shadow-lg backdrop-blur-sm"
+			class="fixed top-20 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/20 px-5 py-3 text-sm font-semibold text-warn shadow-lg backdrop-blur-sm"
 		>
-			<span class="text-[11px] font-bold uppercase tracking-wide text-amber-300">Объявление</span>
+			<span class="text-[11px] font-bold uppercase tracking-wide text-warn">Объявление</span>
 			<span class="break-words">{announcement}</span>
 		</div>
 	{/if}
 	{#if infoNotice}
 		<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-			<div class="w-full max-w-md rounded-2xl border border-violet-500/30 bg-slate-900/95 p-5 shadow-2xl">
+			<div class="w-full max-w-md rounded-2xl border border-violet-500/30 bg-[var(--theme-bg-card)] p-5 shadow-2xl">
 				<div class="flex items-start justify-between gap-3">
 					<div>
-						<p class="text-[11px] font-semibold uppercase tracking-wide text-violet-300">От администратора</p>
-						<h2 class="mt-1 text-lg font-bold text-white">{infoNotice.title || 'Ваши данные в игре'}</h2>
+						<p class="text-[11px] font-semibold uppercase tracking-wide text-accent-2">От администратора</p>
+						<h2 class="mt-1 text-lg font-bold text-[var(--theme-text)]">{infoNotice.title || 'Ваши данные в игре'}</h2>
 					</div>
-					<button type="button" onclick={() => (infoNotice = null)} class="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs text-slate-300 transition hover:bg-white/10">
+					<button type="button" onclick={() => (infoNotice = null)} class="rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-2 py-1 text-xs text-[var(--theme-text-secondary)] transition hover:bg-[var(--theme-bg-hover)]">
 						Закрыть
 					</button>
 				</div>
-				<p class="mt-2 text-sm text-slate-400">
+				<p class="mt-2 text-sm text-[var(--theme-text-secondary)]">
 					{infoNotice.message || 'Такую информацию о вас видит сервер.'}
 				</p>
-				<dl class="mt-4 space-y-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
+				<dl class="mt-4 space-y-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-card)] p-3 text-xs">
 					{#each [
 						['Комната', infoNotice.room?.code],
 						['Тема', infoNotice.room?.topic],
@@ -1012,26 +1284,26 @@
 					] as [label, value] (label)}
 						{#if value}
 							<div class="flex gap-2">
-								<dt class="w-24 shrink-0 text-slate-500">{label}</dt>
-								<dd class="min-w-0 break-words text-slate-200">{value}</dd>
+								<dt class="w-24 shrink-0 text-[var(--theme-text-muted)]">{label}</dt>
+								<dd class="min-w-0 break-words text-[var(--theme-text)]">{value}</dd>
 							</div>
 						{/if}
 					{/each}
 				</dl>
-				<p class="mt-3 text-[11px] leading-relaxed text-slate-500">
+				<p class="mt-3 text-[11px] leading-relaxed text-[var(--theme-text-muted)]">
 					Адрес и клиент берутся из заголовков подключения. Если вы за прокси или VPN, видно будет адрес прокси.
 				</p>
 			</div>
 		</div>
 	{/if}
 	{#if spectating}
-		<div class="mb-4 flex items-center gap-3 rounded-xl border border-blue-500/20 bg-blue-500/10 p-4 text-blue-300">
+		<div class="mb-4 flex items-center gap-3 rounded-xl border border-blue-500/20 bg-blue-500/10 p-4 text-accent">
 			<Icon name="eye" class="h-5 w-5 flex-shrink-0" />
 			Вы наблюдатель: игра уже идёт, ответы недоступны.
 		</div>
 	{/if}
 	{#if error}
-		<div class="mb-4 flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-red-400">
+		<div class="mb-4 flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-danger">
 			<svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
 			{error}
 		</div>
@@ -1041,12 +1313,12 @@
 		<!-- Main area -->
 		<div class="lg:col-span-2">
 			{#if gamePhase === 'waiting'}
-				<div class="relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.02] p-12 text-center backdrop-blur-sm">
+				<div class="relative overflow-hidden rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-12 text-center backdrop-blur-sm">
 					<div class="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-purple-500/5"></div>
 					<div class="relative z-10">
-						<div class="mb-6 flex justify-center text-blue-400"><Icon name="clock" class="h-14 w-14" /></div>
-						<h2 class="mb-2 text-2xl font-bold text-white">Ожидание игроков</h2>
-						<p class="mb-6 text-slate-400">Поделитесь кодом комнаты: <span class="font-mono text-blue-400">{roomCode}</span></p>
+						<div class="mb-6 flex justify-center text-accent"><Icon name="clock" class="h-14 w-14" /></div>
+						<h2 class="mb-2 text-2xl font-bold text-[var(--theme-text)]">Ожидание игроков</h2>
+						<p class="mb-6 text-[var(--theme-text-secondary)]">Поделитесь кодом комнаты: <span class="font-mono text-accent">{roomCode}</span></p>
 
 						{#if isHost && players.length > 0}
 							<button
@@ -1054,33 +1326,33 @@
 								class="relative group"
 							>
 								<div class="absolute inset-0 bg-gradient-to-r from-green-500 to-emerald-600 rounded-xl blur-lg opacity-40 group-hover:opacity-70 transition-opacity"></div>
-								<div class="relative flex items-center gap-3 rounded-xl bg-gradient-to-r from-green-500 to-emerald-600 px-8 py-4 text-lg font-semibold text-white shadow-xl">
+								<div class="relative flex items-center gap-3 rounded-xl bg-gradient-to-r from-green-500 to-emerald-600 px-8 py-4 text-lg font-semibold text-[var(--theme-text)] shadow-xl">
 									<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path></svg>
 									Начать игру
 								</div>
 							</button>
 						{:else if !isHost}
-							<p class="text-sm text-slate-500">Ожидаем, пока хост начнёт игру...</p>
+							<p class="text-sm text-[var(--theme-text-muted)]">Ожидаем, пока хост начнёт игру...</p>
 						{:else}
-							<p class="text-sm text-slate-500">Нужен хотя бы 1 игрок для старта</p>
+							<p class="text-sm text-[var(--theme-text-muted)]">Нужен хотя бы 1 игрок для старта</p>
 						{/if}
 					</div>
 				</div>
 
-					<div class="mt-6 rounded-2xl border border-white/5 bg-white/[0.02] p-4 backdrop-blur-sm sm:p-5">
+					<div class="mt-6 rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-4 backdrop-blur-sm sm:p-5">
 					<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-						<h3 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Предложения</h3>
-						<span class="text-xs text-slate-500">
+						<h3 class="text-sm font-semibold uppercase tracking-wider text-[var(--theme-text-secondary)]">Предложения</h3>
+						<span class="text-xs text-[var(--theme-text-muted)]">
 							{isHost ? 'Принимайте — настройки применятся сразу' : 'Предложите изменение, остальные голосуют'}
 						</span>
 					</div>
 
 					<form class="mb-4 flex flex-wrap items-end gap-3" onsubmit={propose}>
-						<label class="min-w-40 flex-1 text-xs text-slate-400">
+						<label class="min-w-40 flex-1 text-xs text-[var(--theme-text-secondary)]">
 							<span class="mb-1 block">Что меняем</span>
 							<select
 								bind:value={proposalKind}
-								class="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-blue-500/50 focus:outline-none"
+								class="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-3 py-2 text-sm text-[var(--theme-text)] focus:border-blue-500/50 focus:outline-none"
 							>
 								{#each PROPOSAL_KINDS as kind}
 									{#if kind.value !== 'ai_provider' || providerOptions.length > 0}
@@ -1089,24 +1361,24 @@
 								{/each}
 							</select>
 						</label>
-						<label class="min-w-40 flex-1 text-xs text-slate-400">
+						<label class="min-w-40 flex-1 text-xs text-[var(--theme-text-secondary)]">
 							<span class="mb-1 block">Значение</span>
 							{#if proposalKind === 'mode'}
-								<select bind:value={proposalValue} class="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-blue-500/50 focus:outline-none">
+								<select bind:value={proposalValue} class="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-3 py-2 text-sm text-[var(--theme-text)] focus:border-blue-500/50 focus:outline-none">
 									<option value="">— выберите —</option>
 									{#each PROPOSAL_MODES as option}
 										<option value={option.value}>{option.label}</option>
 									{/each}
 								</select>
 							{:else if proposalKind === 'difficulty'}
-								<select bind:value={proposalValue} class="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-blue-500/50 focus:outline-none">
+								<select bind:value={proposalValue} class="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-3 py-2 text-sm text-[var(--theme-text)] focus:border-blue-500/50 focus:outline-none">
 									<option value="">— выберите —</option>
 									<option value="easy">Лёгкая</option>
 									<option value="medium">Средняя</option>
 									<option value="hard">Сложная</option>
 								</select>
 							{:else if proposalKind === 'ai_provider'}
-								<select bind:value={proposalValue} class="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-blue-500/50 focus:outline-none">
+								<select bind:value={proposalValue} class="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-3 py-2 text-sm text-[var(--theme-text)] focus:border-blue-500/50 focus:outline-none">
 									<option value="">— выберите —</option>
 									{#each providerOptions as provider}
 										<option value={provider}>{provider}</option>
@@ -1118,7 +1390,7 @@
 									bind:value={proposalValue}
 									min={PROPOSAL_RANGES[proposalKind][0]}
 									max={PROPOSAL_RANGES[proposalKind][1]}
-									class="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-blue-500/50 focus:outline-none"
+									class="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-3 py-2 text-sm text-[var(--theme-text)] focus:border-blue-500/50 focus:outline-none"
 								/>
 							{:else}
 								<input
@@ -1126,38 +1398,38 @@
 									bind:value={proposalValue}
 									maxlength="60"
 									placeholder="Например: Космос"
-									class="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-blue-500/50 focus:outline-none"
+									class="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-elevated)] px-3 py-2 text-sm text-[var(--theme-text)] focus:border-blue-500/50 focus:outline-none"
 								/>
 							{/if}
 						</label>
 						<button
 							type="submit"
-							class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+							class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-[var(--theme-text)] transition-colors hover:bg-blue-500"
 						>
 							Предложить
 						</button>
 					</form>
 
 					{#if proposalError}
-						<p class="mb-3 text-xs text-red-400">{proposalError}</p>
+						<p class="mb-3 text-xs text-danger">{proposalError}</p>
 					{/if}
 					{#if proposalNotice}
-						<p class="mb-3 text-xs text-emerald-400">{proposalNotice}</p>
+						<p class="mb-3 text-xs text-success">{proposalNotice}</p>
 					{/if}
 
 					{#if proposals.length === 0}
-						<p class="text-sm text-slate-500">Пока нет предложений — станьте первым.</p>
+						<p class="text-sm text-[var(--theme-text-muted)]">Пока нет предложений — станьте первым.</p>
 					{:else}
 						<ul class="space-y-2">
 							{#each proposals as proposal (proposal.id)}
 								<li
-									class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.03] px-3 py-2 {proposal.active
+									class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] px-3 py-2 {proposal.active
 										? ''
 										: 'opacity-60'}"
 								>
 									<div>
-										<p class="text-sm font-medium text-white">{proposalLabel(proposal)}</p>
-										<p class="text-xs text-slate-500">
+										<p class="text-sm font-medium text-[var(--theme-text)]">{proposalLabel(proposal)}</p>
+										<p class="text-xs text-[var(--theme-text-muted)]">
 											{proposal.proposer_name} · голосов: {proposal.vote_count}{proposal.active ? '' : ' · принято'}
 										</p>
 									</div>
@@ -1167,11 +1439,11 @@
 												<button
 													type="button"
 													onclick={() => toggleVote(proposal)}
-													class="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-semibold {votedByMe(
+													class="rounded-lg border border-[var(--theme-border)] px-3 py-1.5 text-xs font-semibold {votedByMe(
 														proposal
 													)
-														? 'bg-blue-600/20 text-blue-300'
-														: 'text-slate-300 hover:bg-white/5'}"
+														? 'bg-blue-600/20 text-accent'
+														: 'text-[var(--theme-text-secondary)] hover:bg-[var(--theme-bg-elevated)]'}"
 												>
 													{votedByMe(proposal) ? 'Убрать голос' : 'За'}
 												</button>
@@ -1180,7 +1452,7 @@
 												<button
 													type="button"
 													onclick={() => acceptProposal(proposal.id)}
-													class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500"
+													class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-[var(--theme-text)] transition-colors hover:bg-emerald-500"
 												>
 													Принять
 												</button>
@@ -1194,30 +1466,30 @@
 				</div>
 
 		{:else if gamePhase === 'preparing'}
-			<div class="relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.02] p-12 text-center backdrop-blur-sm">
+			<div class="relative overflow-hidden rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-12 text-center backdrop-blur-sm">
 				<div class="absolute inset-0 bg-gradient-to-br from-purple-500/5 to-blue-500/5"></div>
 				<div class="relative z-10">
-					<div class="mx-auto mb-6 h-12 w-12 animate-spin rounded-full border-4 border-white/10 border-t-purple-500"></div>
-					<h2 class="mb-2 text-2xl font-bold text-white">Готовим вопросы</h2>
-					<p class="text-slate-400">ИИ подбирает вопросы по теме «{topic}» — это займёт несколько секунд</p>
+					<div class="mx-auto mb-6 h-12 w-12 animate-spin rounded-full border-4 border-[var(--theme-border)] border-t-purple-500"></div>
+					<h2 class="mb-2 text-2xl font-bold text-[var(--theme-text)]">Готовим вопросы</h2>
+					<p class="text-[var(--theme-text-secondary)]">ИИ подбирает вопросы по теме «{topic}» — это займёт несколько секунд</p>
 				</div>
 			</div>
 
 		{:else if gamePhase === 'playing' && question}
 				<div class="space-y-6">
 					<!-- Timer -->
-					<div class="relative overflow-hidden rounded-xl border border-white/5 bg-white/[0.02] p-4 backdrop-blur-sm">
+					<div class="relative overflow-hidden rounded-xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-4 backdrop-blur-sm">
 						<div class="flex items-center justify-between mb-2">
-							<span class="text-sm text-slate-400">Время</span>
+							<span class="text-sm text-[var(--theme-text-secondary)]">Время</span>
 							<span class="text-2xl font-bold font-mono {getTimerColor()}">{timeLeft}с</span>
 						</div>
-						<div class="h-2 rounded-full bg-white/5 overflow-hidden">
+						<div class="h-2 rounded-full bg-[var(--theme-bg-elevated)] overflow-hidden">
 							<div class="h-full rounded-full {getTimerBarColor()} transition-all duration-1000" style="width: {getTimerPercent()}%"></div>
 						</div>
 					</div>
 
 					{#if eliminated}
-						<div class="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-center text-sm text-red-300">
+						<div class="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-center text-sm text-danger">
 							Жизни кончились — вы выбыли. Досмотрите игру до конца, очки сохранятся в таблице.
 						</div>
 					{/if}
@@ -1227,7 +1499,7 @@
 							{#each powerUps as kind (kind)}
 								<button
 									onclick={() => usePowerUp(kind)}
-									class="flex items-center gap-2 rounded-xl border border-purple-500/20 bg-purple-500/10 px-4 py-2 text-sm font-medium text-purple-300 transition-all hover:border-purple-400/50 hover:bg-purple-500/20"
+									class="flex items-center gap-2 rounded-xl border border-purple-500/20 bg-purple-500/10 px-4 py-2 text-sm font-medium text-accent-2 transition-all hover:border-purple-400/50 hover:bg-purple-500/20"
 								>
 									<Icon name={POWER_UP_META[kind].icon} class="h-4 w-4" />
 									<span>{POWER_UP_META[kind].label}</span>
@@ -1239,29 +1511,52 @@
 					{#if cheatBudget}
 						<CheatPanel
 							budget={cheatBudget}
+							limits={cheatLimits}
+							totals={cheatTotals}
+							cooldowns={cheatCooldowns}
 							targets={cheatTargets}
 							notice={cheatNotice}
+							noticeTone={cheatNoticeTone}
+							pending={cheatPending}
 							canUse={gamePhase === 'playing' && !eliminated}
 							onUse={useCheatPower}
 						/>
+						{#if effects.length > 0 || crownArmed}
+							<div class="mt-2 flex flex-wrap gap-1.5">
+								{#each effects as effect (effect.kind)}
+									<span
+										class="rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-success"
+									>
+										{EFFECT_LABELS[effect.kind] ?? effect.kind} · {effect.seconds} с
+									</span>
+								{/each}
+								{#if crownArmed}
+									<span
+										class="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-warn"
+									>
+										Корона заряжена
+									</span>
+								{/if}
+							</div>
+						{/if}
 					{/if}
 
 					<!-- Question -->
-					<div class="relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.02] p-5 backdrop-blur-sm sm:p-8">
+					<div class="relative overflow-hidden rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-5 backdrop-blur-sm sm:p-8">
 						<div class="absolute inset-0 bg-gradient-to-br from-purple-500/5 to-blue-500/5"></div>
 						<div class="relative z-10">
 							{#if question.category}
-								<span class="mb-3 mr-2 inline-block rounded-full border border-blue-500/20 bg-blue-500/10 px-3 py-1 text-xs font-medium text-blue-400">
+								<span class="mb-3 mr-2 inline-block rounded-full border border-blue-500/20 bg-blue-500/10 px-3 py-1 text-xs font-medium text-accent">
 									{question.category}
 								</span>
 							{/if}
 
-							<h2 class="text-lg font-bold leading-relaxed text-white sm:text-xl">{question.question}</h2>
+							<h2 class="text-lg font-bold leading-relaxed text-[var(--theme-text)] sm:text-xl">{question.question}</h2>
 						</div>
 					</div>
 
 					{#if blindSeconds > 0}
-						<div class="flex items-center gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+						<div class="flex items-center gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-danger">
 							<Icon name="blind" class="h-5 w-5 shrink-0" />
 							<span>Вас ослепили: отвечать можно через {blindSeconds} с</span>
 						</div>
@@ -1269,7 +1564,7 @@
 
 					<!-- Options -->
 					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 {blindSeconds > 0 ? 'pointer-events-none blur-sm' : ''}">
-						{#each question.options as option, i}
+						{#each displayOptions as option, i}
 							{@const isSelected = selectedAnswer === i}
 							{@const isHidden = hiddenOptions.includes(i)}
 							<button
@@ -1277,25 +1572,25 @@
 								disabled={spectating || selectedAnswer !== null || isHidden || eliminated || blindSeconds > 0}
 								class="group relative overflow-hidden rounded-xl border p-5 text-left transition-all {
 									isHidden
-										? 'border-white/5 bg-white/[0.01] opacity-30 line-through'
+										? 'border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] opacity-30 line-through'
 										: isSelected
 										? 'border-blue-500 bg-blue-500/10 shadow-lg shadow-blue-500/10'
 										: selectedAnswer !== null
-											? 'border-white/5 bg-white/[0.02] opacity-50'
-											: 'border-white/10 bg-white/[0.02] hover:border-blue-500/50 hover:bg-blue-500/5 hover:scale-[1.02]'
+											? 'border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] opacity-50'
+											: 'border-[var(--theme-border)] bg-[var(--theme-bg-card)] hover:border-blue-500/50 hover:bg-blue-500/5 hover:scale-[1.02]'
 								} disabled:cursor-default"
 							>
 								<div class="flex items-center gap-4">
 									<div class="flex h-10 w-10 items-center justify-center rounded-lg font-bold text-lg {
 										isSelected
-											? 'bg-blue-500 text-white'
-											: 'bg-white/5 text-slate-400 group-hover:bg-blue-500/20 group-hover:text-blue-400'
+											? 'bg-blue-500 text-[var(--theme-text)]'
+											: 'bg-[var(--theme-bg-elevated)] text-[var(--theme-text-secondary)] group-hover:bg-blue-500/20 group-hover:text-accent'
 									} transition-colors">
 										{String.fromCharCode(65 + i)}
 									</div>
-									<span class="font-medium {isSelected ? 'text-blue-300' : 'text-white'}">{option}</span>
+									<span class="font-medium {isSelected ? 'text-accent' : 'text-[var(--theme-text)]'}">{option}</span>
 									{#if cheatReveal === i}
-										<span class="ml-auto shrink-0 rounded-md border border-red-400/40 bg-red-500/15 px-2 py-0.5 text-[11px] font-semibold text-red-300">верный</span>
+										<span class="ml-auto shrink-0 rounded-md border border-red-400/40 bg-red-500/15 px-2 py-0.5 text-[11px] font-semibold text-danger">верный</span>
 									{/if}
 								</div>
 							</button>
@@ -1303,7 +1598,7 @@
 					</div>
 
 					{#if selectedAnswer !== null}
-						<div class="flex items-center justify-center gap-2 text-sm text-blue-400">
+						<div class="flex items-center justify-center gap-2 text-sm text-accent">
 							<svg class="w-4 h-4 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
 							Ответ принят, ожидаем результат...
 						</div>
@@ -1313,20 +1608,20 @@
 			{:else if gamePhase === 'result'}
 				<div class="space-y-6">
 					<!-- Result card -->
-					<div class="relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.02] p-5 backdrop-blur-sm sm:p-8">
+					<div class="relative overflow-hidden rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-5 backdrop-blur-sm sm:p-8">
 						<div class="absolute inset-0 {lastResult?.kind === 'correct' ? 'bg-gradient-to-br from-green-500/10 to-emerald-500/5' : lastResult?.kind === 'timeout' ? 'bg-gradient-to-br from-amber-500/10 to-orange-500/5' : 'bg-gradient-to-br from-red-500/10 to-rose-500/5'}"></div>
 						<div class="relative z-10 text-center">
-							<div class="mb-4 flex justify-center {lastResult?.kind === 'correct' ? 'text-green-400' : lastResult?.kind === 'timeout' ? 'text-amber-400' : 'text-red-400'}"><Icon name={lastResult?.kind === 'correct' ? 'check' : 'cross'} class="h-12 w-12" /></div>
-							<h2 class="text-2xl font-bold {lastResult?.kind === 'correct' ? 'text-green-400' : lastResult?.kind === 'timeout' ? 'text-amber-400' : 'text-red-400'}">
+							<div class="mb-4 flex justify-center {lastResult?.kind === 'correct' ? 'text-success' : lastResult?.kind === 'timeout' ? 'text-warn' : 'text-danger'}"><Icon name={lastResult?.kind === 'correct' ? 'check' : 'cross'} class="h-12 w-12" /></div>
+							<h2 class="text-2xl font-bold {lastResult?.kind === 'correct' ? 'text-success' : lastResult?.kind === 'timeout' ? 'text-warn' : 'text-danger'}">
 								{lastResult?.kind === 'correct' ? 'Правильно!' : lastResult?.kind === 'timeout' ? 'Время вышло' : 'Неправильно'}
 							</h2>
 							{#if lastResult}
-								<p class="mt-2 text-slate-400">
-									Правильный ответ: <span class="font-semibold text-white">{String.fromCharCode(65 + lastResult.correctIndex)}</span>
+								<p class="mt-2 text-[var(--theme-text-secondary)]">
+									Правильный ответ: <span class="font-semibold text-[var(--theme-text)]">{String.fromCharCode(65 + lastResult.correctIndex)}</span>
 								</p>
 								{#if lastResult.explanation}
-									<div class="mt-4 rounded-xl bg-white/5 border border-white/10 p-4 text-left">
-										<p class="text-sm text-slate-300">{lastResult.explanation}</p>
+									<div class="mt-4 rounded-xl bg-[var(--theme-bg-elevated)] border border-[var(--theme-border)] p-4 text-left">
+										<p class="text-sm text-[var(--theme-text-secondary)]">{lastResult.explanation}</p>
 									</div>
 								{/if}
 							{/if}
@@ -1334,18 +1629,18 @@
 					</div>
 
 					<!-- Leaderboard -->
-					<div class="rounded-2xl border border-white/5 bg-white/[0.02] p-6 backdrop-blur-sm">
-						<h3 class="mb-4 text-lg font-semibold text-white">Таблица лидеров</h3>
+					<div class="rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-6 backdrop-blur-sm">
+						<h3 class="mb-4 text-lg font-semibold text-[var(--theme-text)]">Таблица лидеров</h3>
 						<div class="space-y-2">
 							{#each ranked as player, i}
-								<div class="flex items-center justify-between rounded-xl bg-white/[0.02] border border-white/5 p-3">
+								<div class="flex items-center justify-between rounded-xl bg-[var(--theme-bg-card)] border border-[var(--theme-border-subtle)] p-3">
 									<div class="flex items-center gap-3">
-										<span class="flex h-8 w-8 items-center justify-center rounded-lg {i === 0 ? 'bg-yellow-500/20 text-yellow-400' : i === 1 ? 'bg-slate-400/20 text-slate-300' : i === 2 ? 'bg-orange-500/20 text-orange-400' : 'bg-white/5 text-slate-500'} font-bold text-sm">
+										<span class="flex h-8 w-8 items-center justify-center rounded-lg {i === 0 ? 'bg-yellow-500/20 text-warn' : i === 1 ? 'bg-[var(--theme-bg-hover)] text-[var(--theme-text-secondary)]' : i === 2 ? 'bg-orange-500/20 text-warn' : 'bg-[var(--theme-bg-elevated)] text-[var(--theme-text-muted)]'} font-bold text-sm">
 											{i + 1}
 										</span>
-										<span class="font-medium text-white">{player.name}</span>
+										<span class="font-medium text-[var(--theme-text)]">{player.name}</span>
 									</div>
-									<span class="font-bold text-lg text-white">{player.score}</span>
+									<span class="font-bold text-lg text-[var(--theme-text)]">{player.score}</span>
 								</div>
 							{/each}
 						</div>
@@ -1353,36 +1648,36 @@
 				</div>
 
 			{:else if gamePhase === 'finished'}
-				<div class="relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.02] p-12 text-center backdrop-blur-sm">
+				<div class="relative overflow-hidden rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-12 text-center backdrop-blur-sm">
 					<div class="absolute inset-0 bg-gradient-to-br from-yellow-500/10 to-orange-500/5"></div>
 					<div class="relative z-10">
-						<div class="mb-6 flex justify-center text-yellow-400"><Icon name="trophy" class="h-14 w-14" /></div>
-						<h2 class="mb-2 text-3xl font-bold text-white">Игра окончена!</h2>
+						<div class="mb-6 flex justify-center text-warn"><Icon name="trophy" class="h-14 w-14" /></div>
+						<h2 class="mb-2 text-3xl font-bold text-[var(--theme-text)]">Игра окончена!</h2>
 						{#if isCoop && teamScores.length > 0}
-							<p class="text-slate-400">
+							<p class="text-[var(--theme-text-secondary)]">
 								Общими усилиями вы набрали
-								<span class="font-semibold text-emerald-400">{teamScores[0].score}</span> очков
+								<span class="font-semibold text-success">{teamScores[0].score}</span> очков
 							</p>
 						{:else if mode === 'team' && teamScores.length > 1}
-							<p class="text-slate-400">
+							<p class="text-[var(--theme-text-secondary)]">
 								{#if teamScores[0].score === teamScores[1].score}
 									Ничья: обе команды набрали {teamScores[0].score}
 								{:else}
-									Победитель: <span class="font-semibold text-yellow-400">{teamScores[0].name}</span>
-									<span class="text-slate-500">({teamScores[0].score} против {teamScores[1].score})</span>
+									Победитель: <span class="font-semibold text-warn">{teamScores[0].name}</span>
+									<span class="text-[var(--theme-text-muted)]">({teamScores[0].score} против {teamScores[1].score})</span>
 								{/if}
 							</p>
 						{:else if players.length > 0}
-							<p class="text-slate-400">
+							<p class="text-[var(--theme-text-secondary)]">
 								{#if players.every(p => p.eliminated)}
 									Никто не дожил до конца
 								{:else}
-									Победитель: <span class="font-semibold text-yellow-400">{players[0]?.name}</span>
+									Победитель: <span class="font-semibold text-warn">{players[0]?.name}</span>
 								{/if}
 							</p>
 						{/if}
 						{#if !persisted}
-							<p class="mt-3 inline-block rounded-lg bg-blue-500/10 px-3 py-1.5 text-xs text-blue-300">
+							<p class="mt-3 inline-block rounded-lg bg-blue-500/10 px-3 py-1.5 text-xs text-accent">
 								Тренировка: результат не попал в рейтинг и историю
 							</p>
 						{/if}
@@ -1390,46 +1685,46 @@
 						<!-- Final leaderboard -->
 						<div class="mt-8 space-y-3">
 							{#each ranked.slice(0, 5) as player, i}
-								<div class="flex items-center justify-between rounded-xl bg-white/5 border border-white/10 p-4 {i === 0 ? 'ring-2 ring-yellow-500/30' : ''}">
+								<div class="flex items-center justify-between rounded-xl bg-[var(--theme-bg-elevated)] border border-[var(--theme-border)] p-4 {i === 0 ? 'ring-2 ring-yellow-500/30' : ''}">
 									<div class="flex items-center gap-4">
-										<span class="flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold {i === 0 ? 'bg-yellow-500/20 text-yellow-300' : i === 1 ? 'bg-slate-400/20 text-slate-200' : i === 2 ? 'bg-orange-500/20 text-orange-300' : 'bg-white/5 text-slate-400'}">
+										<span class="flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold {i === 0 ? 'bg-yellow-500/20 text-warn' : i === 1 ? 'bg-[var(--theme-bg-hover)] text-[var(--theme-text)]' : i === 2 ? 'bg-orange-500/20 text-warn' : 'bg-[var(--theme-bg-elevated)] text-[var(--theme-text-secondary)]'}">
 											{i + 1}
 										</span>
-										<span class="font-semibold text-white">{player.name}</span>
+										<span class="font-semibold text-[var(--theme-text)]">{player.name}</span>
 										{#if player.eliminated}
-											<span class="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-400">ВЫБЫЛ</span>
+											<span class="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-danger">ВЫБЫЛ</span>
 										{/if}
 									{#if (mode === 'team' || isCoop) && player.team !== null && player.team !== undefined}
 										{#if isCoop}
-											<span class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">ВМЕСТЕ</span>
+											<span class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-success">ВМЕСТЕ</span>
 										{:else}
-											<span class="rounded px-1.5 py-0.5 text-[10px] font-bold {player.team === 0 ? 'bg-blue-500/20 text-blue-300' : 'bg-rose-500/20 text-rose-300'}">
+											<span class="rounded px-1.5 py-0.5 text-[10px] font-bold {player.team === 0 ? 'bg-blue-500/20 text-accent' : 'bg-rose-500/20 text-danger'}">
 												{player.team === 0 ? 'СИНИЕ' : 'КРАСНЫЕ'}
 											</span>
 										{/if}
 									{/if}
 										{#if (player.streak ?? 0) > 1}
-											<span class="rounded bg-orange-500/20 px-1.5 py-0.5 text-[10px] font-bold text-orange-300">×{player.streak} серия</span>
+											<span class="rounded bg-orange-500/20 px-1.5 py-0.5 text-[10px] font-bold text-warn">×{player.streak} серия</span>
 										{/if}
 									</div>
-									<span class="text-xl font-bold text-white">{player.score} <span class="text-sm text-slate-400">pts</span></span>
+									<span class="text-xl font-bold text-[var(--theme-text)]">{player.score} <span class="text-sm text-[var(--theme-text-secondary)]">pts</span></span>
 								</div>
 							{/each}
 						</div>
 
 						<div class="mt-8 flex justify-center gap-4">
-							<a href="/lobby" class="rounded-xl bg-white/5 border border-white/10 px-6 py-3 font-medium text-white hover:bg-white/10 transition-all">
+							<a href="/lobby" class="rounded-xl bg-[var(--theme-bg-elevated)] border border-[var(--theme-border)] px-6 py-3 font-medium text-[var(--theme-text)] hover:bg-[var(--theme-bg-hover)] transition-all">
 								В лобби
 							</a>
 							{#if isHost}
 								<button onclick={startGame} class="relative group">
 									<div class="absolute inset-0 bg-gradient-to-r from-blue-500 to-purple-600 rounded-xl blur-md opacity-40 group-hover:opacity-70 transition-opacity"></div>
-									<div class="relative rounded-xl bg-gradient-to-r from-blue-500 to-purple-600 px-6 py-3 font-medium text-white">
+									<div class="relative rounded-xl bg-gradient-to-r from-blue-500 to-purple-600 px-6 py-3 font-medium text-[var(--theme-text)]">
 										Играть снова
 									</div>
 								</button>
 							{:else}
-								<p class="self-center text-sm text-slate-400">Новую игру начнёт хост — останьтесь в комнате</p>
+								<p class="self-center text-sm text-[var(--theme-text-secondary)]">Новую игру начнёт хост — останьтесь в комнате</p>
 							{/if}
 						</div>
 					</div>
@@ -1439,42 +1734,42 @@
 
 		<!-- Sidebar: players, then chat -->
 		<div class="space-y-4">
-			<div class="sticky top-24 rounded-2xl border border-white/5 bg-white/[0.02] p-5 backdrop-blur-sm">
+			<div class="sticky top-24 rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-bg-card)] p-5 backdrop-blur-sm">
 					{#if (mode === 'team' || isCoop) && teamScores.length > 0}
-						<div class="mb-4 rounded-xl border border-white/10 bg-white/[0.03] p-3">
-							<div class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+						<div class="mb-4 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-bg-card)] p-3">
+							<div class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--theme-text-muted)]">
 								{isCoop ? 'Общий счёт' : 'Счёт команд'}
 							</div>
 							{#each teamScores as team, index}
 								<div class="flex items-center justify-between py-1">
-									<span class="flex items-center gap-2 text-sm {isCoop ? 'text-emerald-300' : team.team === 0 ? 'text-blue-300' : 'text-rose-300'}">
+									<span class="flex items-center gap-2 text-sm {isCoop ? 'text-success' : team.team === 0 ? 'text-accent' : 'text-danger'}">
 										<span class="h-2 w-2 rounded-full {isCoop ? 'bg-emerald-400' : team.team === 0 ? 'bg-blue-400' : 'bg-rose-400'}"></span>
 										{!isCoop && index === 0 && team.score > 0 ? '★ ' : ''}{team.name}
 									</span>
-									<span class="text-sm font-bold text-white">{team.score}</span>
+									<span class="text-sm font-bold text-[var(--theme-text)]">{team.score}</span>
 								</div>
 							{/each}
 						</div>
 					{/if}
-				<h3 class="mb-4 text-sm font-semibold uppercase tracking-wider text-slate-400">Игроки</h3>
+				<h3 class="mb-4 text-sm font-semibold uppercase tracking-wider text-[var(--theme-text-secondary)]">Игроки</h3>
 				<div class="space-y-2">
 					{#each ranked as player}
-						<div class="flex items-center justify-between rounded-xl bg-white/[0.02] border border-white/5 p-3 transition-all hover:bg-white/[0.05] {player.disconnected ? 'opacity-50' : ''}">
+						<div class="flex items-center justify-between rounded-xl bg-[var(--theme-bg-card)] border border-[var(--theme-border-subtle)] p-3 transition-all hover:bg-[var(--theme-bg-elevated)] {player.disconnected ? 'opacity-50' : ''}">
 							<div class="flex items-center gap-3">
-								<div class="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-purple-600 text-sm font-bold text-white">
+								<div class="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-purple-600 text-sm font-bold text-[var(--theme-text)]">
 									{player.name.charAt(0).toUpperCase()}
 								</div>
 								<div>
 									<div class="flex items-center gap-2">
-										<span class="text-sm font-medium text-white">{player.name}</span>
+										<span class="text-sm font-medium text-[var(--theme-text)]">{player.name}</span>
 										{#if player.disconnected}
-										<span class="rounded bg-slate-500/20 px-1.5 py-0.5 text-[10px] font-bold text-slate-400">ОФФЛАЙН</span>
+										<span class="rounded bg-[var(--theme-bg-hover)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--theme-text-secondary)]">ОФФЛАЙН</span>
 									{/if}
 									{#if player.is_host}
-											<span class="rounded bg-yellow-500/20 px-1.5 py-0.5 text-[10px] font-bold text-yellow-400">HOST</span>
+											<span class="rounded bg-yellow-500/20 px-1.5 py-0.5 text-[10px] font-bold text-warn">HOST</span>
 										{/if}
 										{#if player.eliminated}
-											<span class="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-400">ВЫБЫЛ</span>
+											<span class="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-danger">ВЫБЫЛ</span>
 										{/if}
 									</div>
 								</div>
@@ -1482,11 +1777,11 @@
 							{#if (mode === 'lives' || mode === 'sudden') && !player.infinite_lives && typeof player.lives === 'number'}
 								<div class="mb-1 text-right text-xs tracking-tight">
 									{#each Array(3) as _, i}
-										<Icon name="heart" class="h-3.5 w-3.5 {i < (player.lives ?? 0) ? 'text-red-400' : 'text-slate-700'}" />
+										<Icon name="heart" class="h-3.5 w-3.5 {i < (player.lives ?? 0) ? 'text-danger' : 'text-[var(--theme-text-muted)]'}" />
 									{/each}
 								</div>
 							{/if}
-							<span class="text-sm font-bold text-white">{player.score}</span>
+							<span class="text-sm font-bold text-[var(--theme-text)]">{player.score}</span>
 						</div>
 					{/each}
 				</div>

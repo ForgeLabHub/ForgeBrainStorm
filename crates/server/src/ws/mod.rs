@@ -17,10 +17,14 @@
 //!     id or display name for `hijack`/`mute`/`jinx`/`blind`, `payload` is
 //!     `{ question, options, correct_index }` for `rewrite`
 //!
-//! Cheat powers: `peek`, `freeze`, `steal`, `double`, `hijack`, `rewrite`,
-//! `mute`, `jinx`, `leech`, `blind`, `swap`, `hint`. A power that changes
-//! nothing (already cursed, nobody to steal from) is refunded and answered
-//! with `cheat_no_effect`.
+//! Cheat powers: the full palette in [`CheatPower::ALL`] — the original twelve
+//! (`peek`, `freeze`, `steal`, `double`, `hijack`, `rewrite`, `mute`, `jinx`,
+//! `leech`, `blind`, `swap`, `hint`) plus `chaos`, `shield`, `rewind`,
+//! `magnet`, `portal`, `overclock`, `phantom`, `curse`, `crown`, `reroll`,
+//! `decoy` and `nova`. Effects live in [`crate::domain::cheat_rules`]; this
+//! module only routes them. A power that changes nothing (already cursed,
+//! nobody to steal from, cooldown running) is refunded and answered with
+//! `cheat_no_effect` or `cheat_cooldown`.
 //!
 //! Server → client uses the same envelope. Per-socket writer and per-room
 //! broadcast forwarder run as separate tasks so the read loop never blocks on
@@ -55,7 +59,11 @@ use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
 use crate::domain::chat::{self, ChatError, MAX_CHAT_CHARS};
-use crate::domain::cheat::{CheatPower, BLIND_SECS, CHEAT_FREEZE_SECS, STEAL_POINTS};
+use crate::domain::cheat::{
+    CheatPower, BLIND_SECS, CHEAT_FREEZE_SECS, CURSE_SECS, MAGNET_SECS, NOVA_BLIND_SECS,
+    OVERCLOCK_SECS, PHANTOM_SECS, SHIELD_SECS, STEAL_POINTS,
+};
+use crate::domain::cheat_rules::{RewindOutcome, TargetOutcome};
 use crate::domain::mode::{GameMode, TEAM_NAMES};
 use crate::domain::player::Player;
 use crate::domain::power_up::{self, PowerUp, FREEZE_SECS};
@@ -524,6 +532,20 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 if let Some(event) = replay {
                     let _ = out_tx.send(event);
                 }
+                // The shuffled view belongs to this player only, so it cannot
+                // ride on the broadcast question and must be replayed here.
+                let shuffled = room.read().players.get(&sid).and_then(|player| {
+                    player.option_order.clone().map(|order| {
+                        json!({
+                            "type": "options_shuffled",
+                            "data": {"index": room.read().current_q, "order": order}
+                        })
+                        .to_string()
+                    })
+                });
+                if let Some(event) = shuffled {
+                    let _ = out_tx.send(event);
+                }
                 send_json(
                     &out_tx,
                     json!({"type": "power_ups", "data": {"items": hand.iter().map(|kind| kind.as_str()).collect::<Vec<_>>()}}),
@@ -533,17 +555,8 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     &out_tx,
                     json!({"type": "chat_history", "data": {"messages": history}}),
                 );
-                let cheat = room
-                    .read()
-                    .players
-                    .get(&sid)
-                    .filter(|player| player.is_cheat)
-                    .map(|player| player.cheat.to_json());
-                if let Some(budget) = cheat {
-                    send_json(
-                        &out_tx,
-                        json!({"type": "cheat_state", "data": {"powers": budget}}),
-                    );
+                if let Some(state) = cheat_state_event(&room.read(), &sid) {
+                    let _ = out_tx.send(state);
                 }
                 // Owners get their console state back after a reload, and the
                 // ghost roster nobody else is allowed to receive.
@@ -571,22 +584,12 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         );
                     }
                 }
-                // A reload keeps the curses: the client needs them to explain
-                // why a correct answer scored nothing or why the buttons are
-                // dead, and `players_updated` only carries the public ones.
-                let status = room.read().players.get(&sid).map(|player| {
-                    json!({
-                        "muted": player.muted,
-                        "jinxed": player.jinxed,
-                        "hijacked": player.hijacked,
-                        "eliminated": player.is_spectator,
-                        "blind_seconds": player.blind_until.map(|until| {
-                            until.saturating_duration_since(Instant::now()).as_secs()
-                        }),
-                    })
-                });
-                if let Some(data) = status {
-                    send_json(&out_tx, json!({"type": "status", "data": data}));
+                // A reload keeps the curses and the timed effects: the client
+                // needs them to explain why a correct answer scored nothing,
+                // why the buttons are dead, or why its shield is still up, and
+                // `players_updated` only carries the public ones.
+                if let Some(event) = status_event(&room.read(), &sid) {
+                    let _ = out_tx.send(event);
                 }
                 let proposals = {
                     let room = room.read();
@@ -673,15 +676,24 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         player.lives = mode.lives().unwrap_or(1);
                         player.infinite_lives = mode.lives().is_none();
                         player.cheat.reset();
+                        // A rematch starts clean: no curses, shields or shuffled
+                        // views may leak across games.
+                        player.effects.clear();
+                        player.option_order = None;
+                        player.bonus_this_question = 0;
+                        player.last_answer = None;
                         if let Some(outbox) = player.outbox.as_ref() {
                             hands.push((outbox.clone(), power_ups_event(&player.power_ups)));
-                            if player.is_cheat {
-                                hands.push((
-                                    outbox.clone(),
-                                    json!({"type": "cheat_state", "data": {"powers": player.cheat.to_json()}})
-                                        .to_string(),
-                                ));
-                            }
+                        }
+                    }
+                    // The refilled budgets are read after the loop: the cheat
+                    // snapshot needs the room immutably, the reset needs it mutably.
+                    for sid in room.players.keys().cloned().collect::<Vec<_>>() {
+                        let outbox = room.players.get(&sid).and_then(|p| p.outbox.clone());
+                        if let (Some(outbox), Some(state)) =
+                            (outbox, cheat_state_event(&room, &sid))
+                        {
+                            hands.push((outbox, state));
                         }
                     }
                     (
@@ -927,15 +939,26 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 let mut public_events: Vec<String> = Vec::new();
                 let mut private_events: Vec<String> = Vec::new();
                 let mut victim_events: Vec<(String, String)> = Vec::new();
+                // Announcements are `cheat_used`-style notices about the caster.
+                // They are kept apart from state events so `phantom` can drop
+                // exactly the notices and keep the real broadcasts.
+                let mut announcements: Vec<String> = Vec::new();
                 let mut players_changed = false;
-                let budget;
+                // Audit trail for powers that leave no public trace.
+                let mut hidden_use: Option<&'static str> = None;
+                // Set inside the write guard, read when delivering events.
+                let phantom;
 
                 {
                     let mut room = room.write();
                     if room.state != RoomState::Playing {
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {"message": "Способности работают только в игре"}}),
+                            &room,
+                            &sid,
+                            "Способности работают только в игре",
+                            "cheat_not_playing",
+                            json!({}),
                         );
                         continue;
                     }
@@ -949,9 +972,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         })
                         .unwrap_or(false);
                     if !allowed {
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {"message": "Способность недоступна"}}),
+                            &room,
+                            &sid,
+                            "Способность недоступна",
+                            "cheat_unavailable",
+                            json!({}),
                         );
                         continue;
                     }
@@ -965,12 +992,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         match resolved {
                             Some(victim) => Some(victim),
                             None => {
-                                send_json(
+                                cheat_reject(
                                     &out_tx,
-                                    json!({"type": "error", "data": {
-                                        "message": "Такого игрока нет в игре",
-                                        "code": "cheat_no_target"
-                                    }}),
+                                    &room,
+                                    &sid,
+                                    "Такого игрока нет в игре",
+                                    "cheat_no_target",
+                                    json!({}),
                                 );
                                 continue;
                             }
@@ -979,15 +1007,51 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         None
                     };
 
+                    // A guaranteed no-op is reported as such, before the cooldown
+                    // gate: a second `mute` on a muted player changed nothing, so
+                    // claiming "recharging" would be a lie about what happened.
+                    if room.cheat_preflight(power, &sid, target_sid.as_deref()) {
+                        cheat_reject(
+                            &out_tx,
+                            &room,
+                            &sid,
+                            cheat_no_effect_message(power),
+                            "cheat_no_effect",
+                            json!({}),
+                        );
+                        continue;
+                    }
+
+                    // Cooldowns are part of the power's contract: without this
+                    // check a budget is the only limit and a power with a long
+                    // effect could be re-applied the instant it was spent.
+                    let cooldown_left = room
+                        .players
+                        .get(&sid)
+                        .map(|player| player.cheat.cooldown_left(power, Instant::now()))
+                        .unwrap_or(0);
+                    if cooldown_left > 0 {
+                        cheat_reject(
+                            &out_tx,
+                            &room,
+                            &sid,
+                            &format!("Способность перезаряжается: {cooldown_left} с"),
+                            "cheat_cooldown",
+                            json!({ "seconds": cooldown_left, "power": power.as_str() }),
+                        );
+                        continue;
+                    }
+
                     // A power that needs a live question is rejected between
                     // questions instead of silently doing nothing.
                     if power.needs_question() && room.questions.get(room.current_q).is_none() {
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {
-                                "message": "Сейчас нет активного вопроса",
-                                "code": "cheat_no_question"
-                            }}),
+                            &room,
+                            &sid,
+                            "Сейчас нет активного вопроса",
+                            "cheat_no_question",
+                            json!({}),
                         );
                         continue;
                     }
@@ -996,12 +1060,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         match parse_rewrite(&message["data"]["payload"]) {
                             Some(input) => Some(input),
                             None => {
-                                send_json(
+                                cheat_reject(
                                     &out_tx,
-                                    json!({"type": "error", "data": {
-                                        "message": "Вопрос: 3-200 символов, 2-6 вариантов, верный отмечен",
-                                        "code": "cheat_bad_question"
-                                    }}),
+                                    &room,
+                                    &sid,
+                                    "Вопрос: 3-200 символов, 2-6 вариантов, верный отмечен",
+                                    "cheat_bad_question",
+                                    json!({}),
                                 );
                                 continue;
                             }
@@ -1026,6 +1091,12 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     // A no-op (nothing to steal, already cursed, clock already
                     // stopped) refunds the use: the budget pays for effects,
                     // not for clicks.
+                    let now = Instant::now();
+                    phantom = room
+                        .players
+                        .get(&sid)
+                        .is_some_and(|player| player.effects.has_phantom(now));
+
                     let applied = match power {
                         CheatPower::Peek => {
                             let correct = room
@@ -1067,7 +1138,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                             Some(deadline) => {
                                 room.deadline =
                                     Some(deadline + Duration::from_secs(CHEAT_FREEZE_SECS));
-                                public_events.push(
+                                announcements.push(
                                     json!({
                                         "type": "cheat_used",
                                         "data": {"player": name, "power": "freeze", "seconds": CHEAT_FREEZE_SECS}
@@ -1089,60 +1160,90 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                                 .max_by_key(|(_, score)| *score);
                             match leader {
                                 Some((leader_sid, leader_score)) => {
-                                    let amount = leader_score.clamp(0, STEAL_POINTS);
-                                    if let Some(player) = room.players.get_mut(&leader_sid) {
-                                        player.score -= amount;
+                                    let leader_name = room
+                                        .players
+                                        .get(&leader_sid)
+                                        .map(|player| player.display_name.clone())
+                                        .unwrap_or_default();
+                                    if room.absorb_with_shield(&leader_sid, now) {
+                                        blocked_shield(
+                                            &mut victim_events,
+                                            &leader_sid,
+                                            &name,
+                                            "steal",
+                                        );
+                                        announcements.push(
+                                            json!({
+                                                "type": "cheat_used",
+                                                "data": {"player": name, "power": "steal", "blocked": leader_name}
+                                            })
+                                            .to_string(),
+                                        );
+                                        true
+                                    } else {
+                                        let amount = leader_score.clamp(0, STEAL_POINTS);
+                                        if let Some(player) = room.players.get_mut(&leader_sid) {
+                                            player.score -= amount;
+                                        }
+                                        if let Some(player) = room.players.get_mut(&sid) {
+                                            player.score += amount;
+                                        }
+                                        players_changed = true;
+                                        announcements.push(
+                                            json!({
+                                                "type": "cheat_used",
+                                                "data": {"player": name, "power": "steal", "points": amount}
+                                            })
+                                            .to_string(),
+                                        );
+                                        true
                                     }
-                                    if let Some(player) = room.players.get_mut(&sid) {
-                                        player.score += amount;
-                                    }
-                                    players_changed = true;
-                                    public_events.push(
-                                        json!({
-                                            "type": "cheat_used",
-                                            "data": {"player": name, "power": "steal", "points": amount}
-                                        })
-                                        .to_string(),
-                                    );
-                                    true
                                 }
                                 None => false,
                             }
                         }
                         CheatPower::Hijack => {
                             let victim = target_sid.clone().unwrap_or_default();
-                            match room.hijack(&sid, &victim) {
-                                Some((victim_name, points)) => {
-                                    players_changed = true;
-                                    public_events.push(
-                                        json!({
-                                            "type": "cheat_used",
-                                            "data": {
-                                                "player": name,
-                                                "power": "hijack",
-                                                "target": victim_name,
-                                                "points": points
-                                            }
-                                        })
-                                        .to_string(),
-                                    );
-                                    victim_events.push((
-                                        victim,
-                                        json!({
-                                            "type": "hijacked",
-                                            "data": {"by": name, "points": points}
-                                        })
-                                        .to_string(),
-                                    ));
-                                    true
+                            if room.absorb_with_shield(&victim, now) {
+                                blocked_shield(&mut victim_events, &victim, &name, "hijack");
+                                true
+                            } else {
+                                match room.hijack(&sid, &victim) {
+                                    Some((victim_name, points)) => {
+                                        players_changed = true;
+                                        announcements.push(
+                                            json!({
+                                                "type": "cheat_used",
+                                                "data": {
+                                                    "player": name,
+                                                    "power": "hijack",
+                                                    "target": victim_name,
+                                                    "points": points
+                                                }
+                                            })
+                                            .to_string(),
+                                        );
+                                        victim_events.push((
+                                            victim,
+                                            json!({
+                                                "type": "hijacked",
+                                                "data": {"by": name, "points": points}
+                                            })
+                                            .to_string(),
+                                        ));
+                                        true
+                                    }
+                                    None => false,
                                 }
-                                None => false,
                             }
                         }
                         CheatPower::Rewrite => match rewrite {
                             Some(input) => {
                                 if room.rewrite_question(input.text, input.options, input.correct) {
-                                    public_events.push(
+                                    // New text means new options: every shuffled
+                                    // view describes a question that is gone.
+                                    room.clear_option_orders();
+                                    announcements.push(
                                         json!({
                                             "type": "cheat_used",
                                             "data": {"player": name, "power": "rewrite"}
@@ -1162,81 +1263,101 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         },
                         CheatPower::Mute => {
                             let victim = target_sid.clone().unwrap_or_default();
-                            match room.mute(&victim) {
-                                Some(victim_name) => {
-                                    players_changed = true;
-                                    public_events.push(
-                                        json!({
-                                            "type": "cheat_used",
-                                            "data": {"player": name, "power": "mute", "target": victim_name}
-                                        })
-                                        .to_string(),
-                                    );
-                                    victim_events.push((
-                                        victim,
-                                        json!({"type": "muted", "data": {"by": name}}).to_string(),
-                                    ));
-                                    true
+                            if room.absorb_with_shield(&victim, now) {
+                                blocked_shield(&mut victim_events, &victim, &name, "mute");
+                                true
+                            } else {
+                                match room.mute(&victim) {
+                                    Some(victim_name) => {
+                                        players_changed = true;
+                                        announcements.push(
+                                            json!({
+                                                "type": "cheat_used",
+                                                "data": {"player": name, "power": "mute", "target": victim_name}
+                                            })
+                                            .to_string(),
+                                        );
+                                        victim_events.push((
+                                            victim,
+                                            json!({"type": "muted", "data": {"by": name}})
+                                                .to_string(),
+                                        ));
+                                        true
+                                    }
+                                    None => false,
                                 }
-                                None => false,
                             }
                         }
                         CheatPower::Jinx => {
                             let victim = target_sid.clone().unwrap_or_default();
-                            match room.jinx(&victim) {
-                                Some(victim_name) => {
-                                    players_changed = true;
-                                    public_events.push(
-                                        json!({
-                                            "type": "cheat_used",
-                                            "data": {"player": name, "power": "jinx", "target": victim_name}
-                                        })
-                                        .to_string(),
-                                    );
-                                    victim_events.push((
-                                        victim,
-                                        json!({"type": "jinxed", "data": {"by": name}}).to_string(),
-                                    ));
-                                    true
+                            if room.absorb_with_shield(&victim, now) {
+                                blocked_shield(&mut victim_events, &victim, &name, "jinx");
+                                true
+                            } else {
+                                match room.jinx(&victim) {
+                                    Some(victim_name) => {
+                                        players_changed = true;
+                                        announcements.push(
+                                            json!({
+                                                "type": "cheat_used",
+                                                "data": {"player": name, "power": "jinx", "target": victim_name}
+                                            })
+                                            .to_string(),
+                                        );
+                                        victim_events.push((
+                                            victim,
+                                            json!({"type": "jinxed", "data": {"by": name}})
+                                                .to_string(),
+                                        ));
+                                        true
+                                    }
+                                    None => false,
                                 }
-                                None => false,
                             }
                         }
                         CheatPower::Blind => {
                             let victim = target_sid.clone().unwrap_or_default();
-                            match room.blind(&victim) {
-                                Some(victim_name) => {
-                                    players_changed = true;
-                                    public_events.push(
-                                        json!({
-                                            "type": "cheat_used",
-                                            "data": {
-                                                "player": name,
-                                                "power": "blind",
-                                                "target": victim_name,
-                                                "seconds": BLIND_SECS
-                                            }
-                                        })
-                                        .to_string(),
-                                    );
-                                    victim_events.push((
-                                        victim,
-                                        json!({
-                                            "type": "blinded",
-                                            "data": {"by": name, "seconds": BLIND_SECS}
-                                        })
-                                        .to_string(),
-                                    ));
-                                    true
+                            if room.absorb_with_shield(&victim, now) {
+                                blocked_shield(&mut victim_events, &victim, &name, "blind");
+                                true
+                            } else {
+                                match room.blind(&victim) {
+                                    Some(victim_name) => {
+                                        players_changed = true;
+                                        announcements.push(
+                                            json!({
+                                                "type": "cheat_used",
+                                                "data": {
+                                                    "player": name,
+                                                    "power": "blind",
+                                                    "target": victim_name,
+                                                    "seconds": BLIND_SECS
+                                                }
+                                            })
+                                            .to_string(),
+                                        );
+                                        victim_events.push((
+                                            victim,
+                                            json!({
+                                                "type": "blinded",
+                                                "data": {"by": name, "seconds": BLIND_SECS}
+                                            })
+                                            .to_string(),
+                                        ));
+                                        true
+                                    }
+                                    None => false,
                                 }
-                                None => false,
                             }
                         }
                         CheatPower::Leech => {
-                            let (victims, taken) = room.leech(&sid);
+                            let (victims, taken, shielded) = room.leech_around_shields(&sid, now);
+                            for victim in &shielded {
+                                blocked_shield(&mut victim_events, victim, &name, "leech");
+                            }
                             if taken > 0 {
                                 players_changed = true;
-                                public_events.push(
+                                announcements.push(
                                     json!({
                                         "type": "cheat_used",
                                         "data": {
@@ -1250,29 +1371,48 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                                 );
                                 true
                             } else {
+                                // Everyone was shielded: the use is refunded, the
+                                // shields stay spent. That is the trade.
                                 false
                             }
                         }
-                        CheatPower::Swap => match room.swap_with_leader(&sid) {
-                            Some((leader_name, old_score, new_score)) => {
-                                players_changed = true;
-                                public_events.push(
-                                    json!({
-                                        "type": "cheat_used",
-                                        "data": {
-                                            "player": name,
-                                            "power": "swap",
-                                            "target": leader_name,
-                                            "from": old_score,
-                                            "to": new_score
-                                        }
-                                    })
-                                    .to_string(),
-                                );
+                        CheatPower::Swap => {
+                            let leader = room
+                                .players
+                                .iter()
+                                .filter(|(other, player)| **other != sid && !player.is_spectator)
+                                .map(|(other, player)| (other.clone(), player.score))
+                                .max_by_key(|(_, score)| *score)
+                                .map(|(leader_sid, _)| leader_sid);
+                            let absorbed = leader
+                                .as_deref()
+                                .is_some_and(|leader_sid| room.absorb_with_shield(leader_sid, now));
+                            if let (true, Some(leader_sid)) = (absorbed, leader.as_deref()) {
+                                blocked_shield(&mut victim_events, leader_sid, &name, "swap");
                                 true
+                            } else {
+                                match room.swap_with_leader(&sid) {
+                                    Some((leader_name, old_score, new_score)) => {
+                                        players_changed = true;
+                                        announcements.push(
+                                            json!({
+                                                "type": "cheat_used",
+                                                "data": {
+                                                    "player": name,
+                                                    "power": "swap",
+                                                    "target": leader_name,
+                                                    "from": old_score,
+                                                    "to": new_score
+                                                }
+                                            })
+                                            .to_string(),
+                                        );
+                                        true
+                                    }
+                                    None => false,
+                                }
                             }
-                            None => false,
-                        },
+                        }
                         CheatPower::Hint => {
                             let hidden = room
                                 .questions
@@ -1286,7 +1426,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                                     json!({"type": "options_hidden", "data": {"indexes": hidden}})
                                         .to_string(),
                                 );
-                                public_events.push(
+                                announcements.push(
                                     json!({
                                         "type": "cheat_used",
                                         "data": {"player": name, "power": "hint"}
@@ -1296,22 +1436,311 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                                 true
                             }
                         }
-                        // Declared by the domain palette but not wired into the
-                        // server yet: report it and refund rather than pretend.
-                        CheatPower::Chaos
-                        | CheatPower::Shield
-                        | CheatPower::Rewind
-                        | CheatPower::Magnet
-                        | CheatPower::Portal
-                        | CheatPower::Overclock
-                        | CheatPower::Phantom
-                        | CheatPower::Curse
-                        | CheatPower::Crown
-                        | CheatPower::Reroll
-                        | CheatPower::Decoy
-                        | CheatPower::Nova => false,
+                        CheatPower::Chaos => {
+                            let index = room.current_q;
+                            let outcome = room.apply_chaos(&sid, now);
+                            let shuffled = outcome.applied.len();
+                            let shielded = outcome.shielded.len();
+                            for (victim, order) in outcome.applied {
+                                victim_events.push((
+                                    victim,
+                                    json!({
+                                        "type": "options_shuffled",
+                                        "data": {"index": index, "order": order}
+                                    })
+                                    .to_string(),
+                                ));
+                            }
+                            for victim in &outcome.shielded {
+                                blocked_shield(&mut victim_events, victim, &name, "chaos");
+                            }
+                            if shuffled == 0 && shielded == 0 {
+                                false
+                            } else {
+                                announcements.push(
+                                    json!({
+                                        "type": "cheat_used",
+                                        "data": {"player": name, "power": "chaos", "targets": shuffled}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            }
+                        }
+                        CheatPower::Shield => {
+                            if room.apply_shield(&sid, now) {
+                                private_events.push(
+                                    json!({
+                                        "type": "effect_applied",
+                                        "data": {"kind": "shield", "seconds": SHIELD_SECS}
+                                    })
+                                    .to_string(),
+                                );
+                                announcements.push(
+                                    json!({
+                                        "type": "cheat_used",
+                                        "data": {"player": name, "power": "shield", "seconds": SHIELD_SECS}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        CheatPower::Rewind => match room.rewind_last_answer(&sid) {
+                            RewindOutcome::Reversed { lives } => {
+                                players_changed = true;
+                                private_events.push(
+                                    json!({
+                                        "type": "rewound",
+                                        "data": {"lives": lives, "answer_open": true}
+                                    })
+                                    .to_string(),
+                                );
+                                announcements.push(
+                                    json!({
+                                        "type": "cheat_used",
+                                        "data": {"player": name, "power": "rewind"}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            }
+                            // Nothing to undo, or the answer already scored:
+                            // both refund, the second with its own message.
+                            RewindOutcome::Nothing | RewindOutcome::AlreadyScored => false,
+                        },
+                        CheatPower::Magnet => {
+                            if room.apply_magnet(&sid, now) {
+                                private_events.push(
+                                    json!({
+                                        "type": "effect_applied",
+                                        "data": {"kind": "magnet", "seconds": MAGNET_SECS}
+                                    })
+                                    .to_string(),
+                                );
+                                announcements.push(
+                                    json!({
+                                        "type": "cheat_used",
+                                        "data": {"player": name, "power": "magnet"}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        CheatPower::Portal => match room.switch_team(&sid) {
+                            Some(team) => {
+                                players_changed = true;
+                                let team_name =
+                                    TEAM_NAMES.get(team as usize).copied().unwrap_or_default();
+                                public_events.push(
+                                    json!({
+                                        "type": "team_changed",
+                                        "data": {"player": name, "team": team, "team_name": team_name}
+                                    })
+                                    .to_string(),
+                                );
+                                announcements.push(
+                                    json!({
+                                        "type": "cheat_used",
+                                        "data": {"player": name, "power": "portal", "team": team_name}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            }
+                            None => false,
+                        },
+                        CheatPower::Overclock => {
+                            if room.apply_overclock(&sid, now) {
+                                private_events.push(
+                                    json!({
+                                        "type": "effect_applied",
+                                        "data": {"kind": "overclock", "seconds": OVERCLOCK_SECS}
+                                    })
+                                    .to_string(),
+                                );
+                                announcements.push(
+                                    json!({
+                                        "type": "cheat_used",
+                                        "data": {"player": name, "power": "overclock"}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        CheatPower::Phantom => {
+                            // Announcing "phantom is on" would defeat it, so this
+                            // is the one power that is never announced. The
+                            // server still records it in the audit log.
+                            if room.apply_phantom(&sid, now) {
+                                private_events.push(
+                                    json!({
+                                        "type": "effect_applied",
+                                        "data": {"kind": "phantom", "seconds": PHANTOM_SECS}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        CheatPower::Curse => {
+                            let victim = target_sid.clone().unwrap_or_default();
+                            match room.apply_curse(&victim, now) {
+                                TargetOutcome::Applied => {
+                                    players_changed = true;
+                                    announcements.push(
+                                        json!({
+                                            "type": "cheat_used",
+                                            "data": {"player": name, "power": "curse", "target": target_name(&room, &victim)}
+                                        })
+                                        .to_string(),
+                                    );
+                                    victim_events.push((
+                                        victim,
+                                        json!({
+                                            "type": "cursed",
+                                            "data": {"by": name, "seconds": CURSE_SECS}
+                                        })
+                                        .to_string(),
+                                    ));
+                                    true
+                                }
+                                TargetOutcome::Shielded => {
+                                    blocked_shield(&mut victim_events, &victim, &name, "curse");
+                                    true
+                                }
+                                TargetOutcome::NoEffect => false,
+                            }
+                        }
+                        CheatPower::Crown => {
+                            if room.arm_crown(&sid) {
+                                private_events.push(
+                                    json!({"type": "cheat_armed", "data": {"power": "crown"}})
+                                        .to_string(),
+                                );
+                                announcements.push(
+                                    json!({
+                                        "type": "cheat_used",
+                                        "data": {"player": name, "power": "crown"}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        CheatPower::Reroll => {
+                            if room.reroll_options() {
+                                if let Some(event) = question_event(&room) {
+                                    public_events.push(event);
+                                }
+                                announcements.push(
+                                    json!({
+                                        "type": "cheat_used",
+                                        "data": {"player": name, "power": "reroll"}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        CheatPower::Decoy => {
+                            // Nothing happens to the game: the point is a fake
+                            // announcement. With no audience (phantom is on)
+                            // there is nothing to fake, so the use is refunded.
+                            match room.decoy_subject(&sid) {
+                                Some(subject) if !phantom => {
+                                    let pick = (room.current_q + room.question_token as usize)
+                                        % DECOY_POWERS.len();
+                                    let fake = DECOY_POWERS[pick];
+                                    // The announcement must be indistinguishable from a
+                                    // real one: a `decoy` flag would tell every client
+                                    // (and the DOM) that nothing happened. Only the
+                                    // caster learns the truth, through `decoy_sent`.
+                                    announcements.push(
+                                        json!({
+                                            "type": "cheat_used",
+                                            "data": {"player": subject, "power": fake}
+                                        })
+                                        .to_string(),
+                                    );
+                                    private_events.push(
+                                        json!({
+                                            "type": "decoy_sent",
+                                            "data": {"subject": subject, "power": fake}
+                                        })
+                                        .to_string(),
+                                    );
+                                    true
+                                }
+                                _ => false,
+                            }
+                        }
+                        CheatPower::Nova => {
+                            let outcome = room.grant_nova(&sid, now);
+                            let blinded = outcome.blinded.len();
+                            if outcome.points == 0 && blinded == 0 && outcome.shielded.is_empty() {
+                                false
+                            } else {
+                                players_changed = true;
+                                for victim in &outcome.blinded {
+                                    victim_events.push((
+                                        victim.clone(),
+                                        json!({
+                                            "type": "blinded",
+                                            "data": {"by": name, "seconds": NOVA_BLIND_SECS}
+                                        })
+                                        .to_string(),
+                                    ));
+                                }
+                                for victim in &outcome.shielded {
+                                    blocked_shield(&mut victim_events, victim, &name, "nova");
+                                }
+                                private_events.push(
+                                    json!({
+                                        "type": "nova_fired",
+                                        "data": {
+                                            "points": outcome.points,
+                                            "blinded": blinded,
+                                            "shielded": outcome.shielded.len()
+                                        }
+                                    })
+                                    .to_string(),
+                                );
+                                announcements.push(
+                                    json!({
+                                        "type": "cheat_used",
+                                        "data": {"player": name, "power": "nova", "points": outcome.points}
+                                    })
+                                    .to_string(),
+                                );
+                                true
+                            }
+                        }
                     };
 
+                    if applied {
+                        if let Some(player) = room.players.get_mut(&sid) {
+                            player.cheat.mark_used(power, now);
+                        }
+                        // `phantom` hides the announcement, never the record.
+                        if power == CheatPower::Phantom || phantom {
+                            hidden_use = Some(power.as_str());
+                        }
+                    }
                     if !applied {
                         if let Some(player) = room.players.get_mut(&sid) {
                             player.cheat.refund(power);
@@ -1319,29 +1748,48 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         public_events.clear();
                         private_events.clear();
                         victim_events.clear();
+                        announcements.clear();
                         players_changed = false;
-                        send_json(
+                        cheat_reject(
                             &out_tx,
-                            json!({"type": "error", "data": {
-                                "message": cheat_no_effect_message(power),
-                                "code": "cheat_no_effect"
-                            }}),
+                            &room,
+                            &sid,
+                            cheat_no_effect_message(power),
+                            "cheat_no_effect",
+                            json!({}),
                         );
                     }
 
                     room.touch();
-                    budget = room
-                        .players
-                        .get(&sid)
-                        .map(|player| player.cheat.to_json())
-                        .unwrap_or(serde_json::Value::Null);
                 }
 
                 for event in public_events {
                     let _ = room.read().tx.send(event);
                 }
+                // `phantom` suppresses the notices for this caster only; the
+                // state events above already went out.
+                if !phantom {
+                    for event in announcements {
+                        let _ = room.read().tx.send(event);
+                    }
+                }
                 for event in private_events {
                     let _ = out_tx.send(event);
+                }
+                if let Some(power) = hidden_use {
+                    let pool = state.db.pool().clone();
+                    let username = auth.username.clone();
+                    tokio::spawn(async move {
+                        let _ = crate::services::audit::log(
+                            &pool,
+                            auth.user_id,
+                            &username,
+                            "cheat_hidden",
+                            power,
+                            "power used without a public announcement",
+                        )
+                        .await;
+                    });
                 }
                 for (victim_sid, event) in victim_events {
                     if let Some(outbox) = room
@@ -1353,10 +1801,14 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         let _ = outbox.send(event);
                     }
                 }
-                send_json(
-                    &out_tx,
-                    json!({"type": "cheat_state", "data": {"powers": budget}}),
-                );
+                if let Some(state) = cheat_state_event(&room.read(), &sid) {
+                    let _ = out_tx.send(state);
+                }
+                // Effects change the player's own status line (a shield is not
+                // public until it fires), so refresh it with the budget.
+                if let Some(event) = status_event(&room.read(), &sid) {
+                    let _ = out_tx.send(event);
+                }
                 if players_changed {
                     let event = players_event(&room.read());
                     let _ = room.read().tx.send(event);
@@ -1367,13 +1819,20 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 let Some(room) = room_arc.clone() else {
                     continue;
                 };
-                let index = message["data"]["answer_index"].as_u64().unwrap_or(0) as usize;
+                let display_index = message["data"]["answer_index"].as_u64().unwrap_or(0) as usize;
 
-                let (advance, token, players, notice, eliminated, blind_left) = {
+                let (advance, token, players, notice, eliminated, blind_left, bonus_events) = {
                     let mut room = room.write();
                     if room.state != RoomState::Playing {
                         continue;
                     }
+                    let now = Instant::now();
+                    // The client sends the position it sees. `chaos` may have
+                    // shuffled that view, so translate back to the canonical
+                    // index before scoring; without a shuffle this is identity.
+                    let Some(index) = room.canonical_answer(&sid, display_index) else {
+                        continue;
+                    };
                     let Some(correct) = room
                         .questions
                         .get(room.current_q)
@@ -1388,6 +1847,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     let mut knocked_out = false;
                     let mut eliminated = false;
                     let mut blind_left: Option<u64> = None;
+                    let mut awarded = 0;
                     if let Some(player) = room.players.get_mut(&sid) {
                         eliminated = player.is_spectator;
                         if !eliminated && player.is_blind() {
@@ -1399,14 +1859,45 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                             });
                         } else if !eliminated && !player.answered {
                             player.answered = true;
+                            // Snapshot first: `rewind` restores what the answer
+                            // is about to change, and never re-pays a scored one.
+                            player.capture_answer_snapshot();
                             player.answer_index = Some(index);
-                            player.answer_time = Some(Instant::now());
-                            player.award(index == correct, mode, speed);
+                            player.answer_time = Some(now);
+                            awarded = player.award_at(index == correct, mode, speed, now);
+                            if let Some(snapshot) = player.last_answer.as_mut() {
+                                snapshot.points = awarded;
+                                snapshot.index = Some(index);
+                            }
                             metrics.record_answer(index == correct);
                             if mode.lives().is_some() && player.lives == 0 {
                                 player.is_spectator = true;
                                 knocked_out = true;
                             }
+                        }
+                    }
+
+                    // Bonus powers settle on a correct answer: `crown` judges
+                    // the race against the leader, `magnet` pays the players
+                    // watching someone else get it right.
+                    let mut bonus_events: Vec<(String, String)> = Vec::new();
+                    if awarded > 0 {
+                        if let Some(bonus) = room.settle_crown(&sid, awarded) {
+                            bonus_events.push((
+                                sid.clone(),
+                                json!({"type": "crown_paid", "data": {"points": bonus}})
+                                    .to_string(),
+                            ));
+                        }
+                        for (beneficiary, points) in room.pay_magnets(&sid, now) {
+                            bonus_events.push((
+                                beneficiary,
+                                json!({
+                                    "type": "magnet_paid",
+                                    "data": {"from": auth.username.clone(), "points": points}
+                                })
+                                .to_string(),
+                            ));
                         }
                     }
 
@@ -1425,6 +1916,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                         notice,
                         eliminated,
                         blind_left,
+                        bonus_events,
                     )
                 };
 
@@ -1454,6 +1946,16 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                 }
                 if let Some(event) = players {
                     let _ = room.read().tx.send(event);
+                }
+                for (beneficiary, event) in bonus_events {
+                    if let Some(outbox) = room
+                        .read()
+                        .players
+                        .get(&beneficiary)
+                        .and_then(|player| player.outbox.clone())
+                    {
+                        let _ = outbox.send(event);
+                    }
                 }
                 if advance {
                     reveal_and_advance(room, token, pool.clone()).await;
@@ -1961,8 +2463,104 @@ fn send_json(out: &mpsc::UnboundedSender<String>, value: Value) {
     let _ = out.send(value.to_string());
 }
 
+/// The caster's private budget snapshot: uses left, the ceilings behind them and
+/// whatever is still recharging.
+///
+/// It rides on every cheat outcome, including refusals. A rejected use changes
+/// nothing on the server, but the client's copy of the cooldowns keeps running
+/// down locally, so without a resync the panel can stay disabled for a power the
+/// server already allows — visible to the player as a dead button.
+pub(crate) fn cheat_state_event(room: &Room, sid: &str) -> Option<String> {
+    let player = room.players.get(sid)?;
+    player.is_cheat.then(|| {
+        json!({
+            "type": "cheat_state",
+            "data": {
+                "powers": player.cheat.to_json(),
+                "limits": player.cheat.limits_json(),
+                "total": {
+                    "remaining": player.cheat.remaining_total(),
+                    "limit": player.cheat.total()
+                },
+                "cooldowns": player.cheat.cooldowns_json(Instant::now())
+            }
+        })
+        .to_string()
+    })
+}
+
+/// Refuse a cheat use and resync the panel in the same breath.
+fn cheat_reject(
+    out_tx: &mpsc::UnboundedSender<String>,
+    room: &Room,
+    sid: &str,
+    message: &str,
+    code: &str,
+    extra: Value,
+) {
+    let mut data = json!({ "message": message, "code": code });
+    if let (Some(data), Some(extra)) = (data.as_object_mut(), extra.as_object()) {
+        for (key, value) in extra {
+            data.insert(key.clone(), value.clone());
+        }
+    }
+    send_json(out_tx, json!({ "type": "error", "data": data }));
+    if let Some(state) = cheat_state_event(room, sid) {
+        let _ = out_tx.send(state);
+    }
+}
+
 /// Why a cheat power changed nothing. The use is refunded either way; the
 /// message explains what the player should have done differently.
+/// Powers a `decoy` may pretend to be: only ones that would be plausible in the
+/// middle of a question, and never one that would make the room act (a fake
+/// "freeze" with no extra time is harmless; a fake "hijack" would not be).
+const DECOY_POWERS: [&str; 4] = ["peek", "hint", "double", "magnet"];
+
+/// Tell a player their shield just absorbed something.
+fn blocked_shield(events: &mut Vec<(String, String)>, victim: &str, by: &str, power: &str) {
+    events.push((
+        victim.to_string(),
+        json!({
+            "type": "shield_blocked",
+            "data": {"by": by, "power": power}
+        })
+        .to_string(),
+    ));
+}
+
+/// Display name of a player, for announcements that mention a victim.
+fn target_name(room: &Room, sid: &str) -> String {
+    room.players
+        .get(sid)
+        .map(|player| player.display_name.clone())
+        .unwrap_or_default()
+}
+
+/// The player's own conditions: curses in force, their effects and how long
+/// they last. Only ever sent to that player's socket — a shield is a secret
+/// until it fires.
+pub(crate) fn status_event(room: &Room, sid: &str) -> Option<String> {
+    let player = room.players.get(sid)?;
+    let now = Instant::now();
+    Some(
+        json!({
+            "type": "status",
+            "data": {
+                "muted": player.muted,
+                "jinxed": player.jinxed,
+                "hijacked": player.hijacked,
+                "eliminated": player.is_spectator,
+                "blind_seconds": player.blind_until.map(|until| {
+                    until.saturating_duration_since(now).as_secs()
+                }),
+                "effects": player.effects.to_json(now),
+            }
+        })
+        .to_string(),
+    )
+}
+
 fn cheat_no_effect_message(power: CheatPower) -> &'static str {
     match power {
         CheatPower::Double => "Удвоение уже заряжено",
@@ -1975,18 +2573,18 @@ fn cheat_no_effect_message(power: CheatPower) -> &'static str {
         CheatPower::Hijack => "Взять этого игрока не удалось",
         CheatPower::Rewrite => "Вопрос не заменён",
         CheatPower::Freeze | CheatPower::Peek | CheatPower::Hint => "Сейчас это не сработает",
-        CheatPower::Chaos
-        | CheatPower::Shield
-        | CheatPower::Rewind
-        | CheatPower::Magnet
-        | CheatPower::Portal
-        | CheatPower::Overclock
-        | CheatPower::Phantom
-        | CheatPower::Curse
-        | CheatPower::Crown
-        | CheatPower::Reroll
-        | CheatPower::Decoy
-        | CheatPower::Nova => "Эта способность ещё не подключена на сервере",
+        CheatPower::Chaos => "Некого перемешивать: в комнате нет других игроков",
+        CheatPower::Shield => "Щит уже активен",
+        CheatPower::Rewind => "Нечего отменять: ответа нет или он уже принёс очки",
+        CheatPower::Magnet => "Магнит уже включён",
+        CheatPower::Portal => "Перейти некуда: это не командный режим",
+        CheatPower::Overclock => "Разгон уже включён",
+        CheatPower::Phantom => "Скрытность уже включена",
+        CheatPower::Curse => "Игрок уже проклят",
+        CheatPower::Crown => "Корона уже заряжена",
+        CheatPower::Reroll => "Перемешать нельзя: кто-то уже ответил",
+        CheatPower::Decoy => "Ложную цель выбрать не из кого",
+        CheatPower::Nova => "Нова не сработала",
     }
 }
 
@@ -2529,5 +3127,87 @@ async fn persist_results(pool: &PgPool, results: Vec<(i64, String, i64)>, info: 
 
     if let Err(error) = history::save_game(pool, &info, &outcomes).await {
         warn!(room = %info.room_code, %error, "failed to save game history");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::player::Player;
+    use crate::domain::room::{Room, RoomSettings};
+    use crate::domain::GameMode;
+
+    fn room_with_players(mode: GameMode, sids: &[&str]) -> Room {
+        let settings = RoomSettings {
+            mode,
+            ..RoomSettings::default()
+        };
+        let mut room = Room::new("TEST01".into(), 1, "host".into(), settings);
+        for sid in sids {
+            room.players.insert(
+                (*sid).into(),
+                Player::new((*sid).into(), (*sid).into(), None, None),
+            );
+        }
+        room.set_questions(
+            vec![json!({
+                "question": "2+2?",
+                "options": ["1", "2", "3", "4"],
+                "correct_index": 3,
+                "explanation": "четыре"
+            })],
+            "test",
+        );
+        room
+    }
+
+    /// A reload must not lift a shield: `status` has to carry it with the time
+    /// left, and it must stay private to that socket.
+    #[test]
+    fn status_carries_effects_and_their_remaining_time() {
+        let now = Instant::now();
+        let mut room = room_with_players(GameMode::Classic, &["sid"]);
+        assert!(room.apply_shield("sid", now));
+
+        let event = status_event(&room, "sid").expect("status event");
+        let parsed: Value = serde_json::from_str(&event).expect("json");
+        assert_eq!(parsed["type"], "status");
+        let active = parsed["data"]["effects"]["active"]
+            .as_array()
+            .expect("active list");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0]["kind"], "shield");
+        assert!(active[0]["seconds"].as_u64().is_some_and(|left| left > 0));
+        assert!(status_event(&room, "nobody").is_none());
+    }
+
+    #[test]
+    fn every_power_has_a_refusal_message() {
+        // Exhaustive by construction: a new variant fails to compile until it
+        // has a message, and no message may fall back to a placeholder.
+        for power in CheatPower::ALL {
+            let message = cheat_no_effect_message(power);
+            assert!(
+                message.len() > 5,
+                "{} has no proper refusal",
+                power.as_str()
+            );
+            assert!(
+                !message.contains("не подключена"),
+                "{} still reports itself as unimplemented: {message}",
+                power.as_str()
+            );
+        }
+    }
+
+    /// A decoy must never announce the caster, and never a power that would make
+    /// the room act on the fake.
+    #[test]
+    fn decoy_names_somebody_else_and_a_harmless_power() {
+        let room = room_with_players(GameMode::Classic, &["caster", "victim"]);
+        assert_eq!(room.decoy_subject("caster"), Some("victim".to_string()));
+        for power in DECOY_POWERS {
+            assert!(!["freeze", "rewrite", "reroll"].contains(&power), "{power}");
+        }
     }
 }

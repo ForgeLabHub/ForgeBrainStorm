@@ -163,12 +163,12 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build   # Postgres + ba
 | `OPENROUTER_API_KEY` | ключ OpenRouter (провайдер по умолчанию) | — |
 | `OPENAI_API_KEY`, `GIGACHAT_CREDENTIALS` | альтернативные провайдеры | — |
 | `RUST_LOG` | фильтр логов tracing | `brainstorm=info` |
-| `SECRET_ROLE_CODES` | пары `код:роль` через запятую; пароль-код выдаёт роль при регистрации и не подпадает под минимум 12 символов | пусто |
-| `BOOTSTRAP_ADMIN_USERNAME` | ник, который получает админа при регистрации | пусто |
+| `ROOM_LOOKUP_RATE_LIMIT` | запросов `GET /api/rooms/:code` на клиента за окно | `30` |
 
-`SECRET_ROLE_CODES` живёт только в `.env` (он в `.gitignore`): значения задаёт
-оператор, в репозитории и в `.env.example` их нет. Формат: `<код>:cheater,<код>:admin`
-— роль `admin` или `cheater`, остальные записи игнорируются.
+Скрытые роли (`cheater`, `admin`, `owner`) больше не выдаются при регистрации:
+ни паролем-кодом, ни ником, ни полем запроса. Регистрация всегда создаёт
+`player`, а роль назначает владелец через `POST /api/admin/users/role` (или
+оператор с доступом к базе — см. [docs/roles.md](docs/roles.md)).
 
 Все значения из `crates/server/config/default.toml` переопределяются префиксом
 `BRAINSTORM_`. Секреты в репозиторий не попадают: см. [docs/security/secrets.md](docs/security/secrets.md).
@@ -181,7 +181,7 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build   # Postgres + ba
 | `GET` | `/api/auth/me` | профиль: XP, уровень, монеты, игры, очки |
 | `GET` | `/api/rooms` | живые комнаты |
 | `POST` | `/api/rooms` | создать комнату (тема, режим, сложность, число вопросов) |
-| `GET` | `/api/rooms/:code` | снимок комнаты |
+| `GET` | `/api/rooms/:code` | снимок комнаты (нужна сессия; скрытые комнаты отдают только код и число игроков) |
 | `GET` | `/api/leaderboard/top`, `/api/leaderboard/rank/:username` | рейтинг |
 | `GET` | `/api/profile/games` | история игр |
 | `POST` | `/api/ai/generate` | сгенерировать вопросы (публичный) |
@@ -195,18 +195,19 @@ WebSocket `/ws`, сообщения `{ "type": ..., "data": {...} }`:
 | `start_game {}` (хост) | `game_preparing`, `game_started`, `question_emitted` |
 | `submit_answer {answer_index}` | `question_result`, `eliminated`, `game_over` |
 | `use_power_up {power_up}` | `power_ups`, `options_hidden`, `power_up_used`, `timer_update` |
-| `cheat_power {power}` (только роль `cheater`) | `cheat_state`, `cheat_reveal`, `cheat_used`, `cheat_armed` |
+| `cheat_power {power, target?, payload?}` (только роль `cheater`) | `cheat_state`, `cheat_reveal`, `cheat_used`, `cheat_armed`, `options_shuffled`, `effect_applied`, `decoy` |
 
 ## Роли
 
 | Роль | Как получить | Что даёт |
 |---|---|---|
 | `player` | обычная регистрация (пароль от 12 символов) | игра и рейтинг |
-| `cheater` | пароль-код из `SECRET_ROLE_CODES` при регистрации | приватные способности: подсмотреть ответ (3), заморозка (2), кража очков (1), двойные очки (2) |
-| `admin` | пароль-код из `SECRET_ROLE_CODES` при регистрации | панель `/admin` и весь `/api/admin/*` |
+| `cheater` | назначает владелец (`/api/admin/users/role`) | 24 приватные способности с бюджетом и кулдауном (см. [docs/cheat-powers.md](docs/cheat-powers.md)) |
+| `admin` | назначает владелец | панель `/admin` и весь `/api/admin/*` |
+| `owner` | только владелец или оператор с доступом к базе | консоль владельца, выдача ролей |
 
-Коды проверяются на сервере; роль хранится в `users.role` и приходит в
-`register`/`login`/`me`. Подробности — [docs/rust-backend.md](docs/rust-backend.md).
+Роль хранится в `users.role` и приходит в `register`/`login`/`me`. Подробности —
+[docs/roles.md](docs/roles.md) и [docs/rust-backend.md](docs/rust-backend.md).
 
 Подробности протокола — [docs/api/conventions.md](docs/api/conventions.md) и [docs/modules/realtime.md](docs/modules/realtime.md).
 

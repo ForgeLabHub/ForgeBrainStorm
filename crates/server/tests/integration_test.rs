@@ -338,3 +338,82 @@ fn test_add_same_spectator_twice() {
     // HashSet prevents duplicates
     assert_eq!(room.admin_spectator_count(), 1);
 }
+
+/// Every power the protocol names has a budget, so a client can never receive a
+/// panel entry the server would refuse as unknown.
+#[test]
+fn every_cheat_power_is_in_the_palette() {
+    use brainstorm::domain::cheat::CheatPower;
+
+    assert_eq!(CheatPower::ALL.len(), 24);
+    for power in CheatPower::ALL {
+        assert!(
+            power.budget() > 0,
+            "{} has no budget and can never be used",
+            power.as_str()
+        );
+        assert_eq!(CheatPower::parse(power.as_str()), Some(power));
+    }
+}
+
+/// A cooldown survives a refund: a power that changed nothing must not be
+/// locked out after the click.
+#[test]
+fn a_refunded_power_has_no_cooldown_left() {
+    use brainstorm::domain::cheat::CheatPower;
+    use std::time::Instant;
+
+    let mut powers = brainstorm::domain::cheat::CheatPowers::new();
+    let now = Instant::now();
+    powers.mark_used(CheatPower::Nova, now);
+    assert!(powers.cooldown_left(CheatPower::Nova, now) > 0);
+    powers.refund(CheatPower::Nova);
+    assert_eq!(
+        powers.cooldown_left(CheatPower::Nova, now),
+        0,
+        "a refunded use must not start the cooldown"
+    );
+}
+
+/// Chaos gives one player a private order while the caster's view is untouched,
+/// and the answer the player clicks is translated back before scoring.
+#[test]
+fn chaos_translates_the_answer_but_not_the_question() {
+    use brainstorm::domain::mode::GameMode;
+    use brainstorm::domain::player::Player;
+    use brainstorm::domain::room::{Room, RoomSettings};
+    use std::time::Instant;
+
+    let settings = RoomSettings {
+        mode: GameMode::Classic,
+        ..RoomSettings::default()
+    };
+    let mut room = Room::new("CHAS01".into(), 1, "host".into(), settings);
+    for sid in ["caster", "victim"] {
+        room.players
+            .insert(sid.into(), Player::new(sid.into(), sid.into(), None, None));
+    }
+    room.set_questions(
+        vec![serde_json::json!({
+            "question": "2+2?",
+            "options": ["1", "2", "3", "4"],
+            "correct_index": 3,
+            "explanation": "четыре"
+        })],
+        "test",
+    );
+
+    let canonical_before = room.questions[0]["correct_index"].clone();
+    let outcome = room.apply_chaos("caster", Instant::now());
+    assert_eq!(outcome.applied.len(), 1);
+    let (victim, order) = outcome.applied.into_iter().next().expect("one target");
+    assert_eq!(victim, "victim");
+    assert_eq!(room.questions[0]["correct_index"], canonical_before);
+
+    let display_of_correct = order
+        .iter()
+        .position(|canonical| *canonical == 3)
+        .expect("the correct option is on screen");
+    assert_eq!(room.canonical_answer(&victim, display_of_correct), Some(3));
+    assert_eq!(room.canonical_answer("caster", 3), Some(3));
+}

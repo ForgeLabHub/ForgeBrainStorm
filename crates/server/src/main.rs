@@ -50,6 +50,9 @@ pub struct AppState {
     pub session_cache: SessionCache,
     /// Shared per-IP token buckets for the credential endpoints.
     pub rate_limiter: Arc<RateLimiter>,
+    /// Separate bucket for room-code lookups: browsing the lobby must not eat
+    /// the credential budget and vice versa.
+    pub room_lookup_limiter: Arc<RateLimiter>,
     pub health_manager: Arc<HealthCheckManager>,
     pub status_manager: Arc<StatusManager>,
     pub metrics_collector: Arc<MetricsCollector>,
@@ -162,6 +165,16 @@ async fn main() -> anyhow::Result<()> {
         settings.auth_rate_limit,
         settings.auth_rate_window,
     ));
+    // `POST /api/admin/ban` can key on an address; nothing else reads those
+    // rows, so the guard is what makes the ban real.
+    let room_lookup_limiter = Arc::new(RateLimiter::new(
+        settings.room_lookup_rate_limit,
+        settings.auth_rate_window,
+    ));
+    let ip_ban_guard = Arc::new(crate::security::IpBanGuard::new(
+        pool.clone(),
+        settings.trust_proxy,
+    ));
 
     // Initialize sandbox lifecycle managers
     info!("initializing sandbox lifecycle managers");
@@ -199,6 +212,7 @@ async fn main() -> anyhow::Result<()> {
         ai_router,
         session_cache: session_cache.clone(),
         rate_limiter: rate_limiter.clone(),
+        room_lookup_limiter,
         health_manager: health_manager.clone(),
         status_manager: status_manager.clone(),
         metrics_collector: metrics_collector.clone(),
@@ -248,6 +262,10 @@ async fn main() -> anyhow::Result<()> {
             security::headers::security_headers_middleware,
         ))
         .layer(axum::middleware::from_fn(security::csrf::csrf_middleware))
+        .layer(axum::middleware::from_fn_with_state(
+            ip_ban_guard.clone(),
+            security::ip_ban::ip_ban_middleware,
+        ))
         .layer(axum::Extension(security_headers))
         .layer(axum::Extension(csrf_protection))
         .layer(axum::Extension(session_cache.clone()))
@@ -268,7 +286,10 @@ async fn main() -> anyhow::Result<()> {
             let mut interval = tokio::time::interval(Duration::from_secs(60));
             loop {
                 interval.tick().await;
-                let removed = rooms.cleanup_stale(Duration::from_secs(300));
+                let removed = rooms.sweep(
+                    Duration::from_secs(300),
+                    crate::services::registry::EMPTY_ROOM_TTL,
+                );
                 if removed > 0 {
                     info!(removed, "cleaned up stale rooms");
                 }
@@ -295,6 +316,10 @@ async fn main() -> anyhow::Result<()> {
                 // Clean up disconnected players in all rooms
                 for (_, room_arc) in rooms.entries() {
                     let mut room = room_arc.write();
+                    // Timed effects (shield, curse, chaos…) are cheap to drop
+                    // here, so `status` never advertises a window that closed a
+                    // minute ago.
+                    room.prune_effects(std::time::Instant::now());
                     let to_remove: Vec<String> = room
                         .players
                         .iter()
@@ -372,6 +397,25 @@ async fn auth_rate_limit(
     if state.settings.rate_limit_enabled {
         let ip = middleware::rate_limit::client_ip(&request, state.settings.trust_proxy);
         state.rate_limiter.check(&ip)?;
+    }
+    Ok(next.run(request).await)
+}
+
+/// Throttle room-code lookups.
+///
+/// Join codes are six letters of a 26-letter alphabet: without a limit an
+/// unauthenticated client could walk the space and read the host name and
+/// topic of every room, including lobbies the public list hides. The bucket is
+/// keyed separately from the auth one, so browsing the lobby cannot lock a
+/// player out of signing in.
+async fn room_lookup_rate_limit(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<axum::response::Response, AppError> {
+    if state.settings.rate_limit_enabled {
+        let ip = middleware::rate_limit::client_ip(&request, state.settings.trust_proxy);
+        state.room_lookup_limiter.check(&format!("room:{ip}"))?;
     }
     Ok(next.run(request).await)
 }

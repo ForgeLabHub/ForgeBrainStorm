@@ -80,6 +80,10 @@ pub struct Settings {
     #[serde(default = "default_auth_rate_limit")]
     pub auth_rate_limit: u32,
 
+    /// Room-code lookups per window, per client.
+    #[serde(default = "default_room_lookup_rate_limit")]
+    pub room_lookup_rate_limit: u32,
+
     /// Auth rate limit window in seconds.
     #[serde(default = "default_auth_rate_window")]
     pub auth_rate_window: u64,
@@ -95,52 +99,6 @@ pub struct Settings {
     /// Disconnect grace period in seconds.
     #[serde(default = "default_grace_period")]
     pub disconnect_grace_secs: u64,
-
-    /// Account that becomes an administrator on registration.
-    ///
-    /// This is how a fresh deployment gets its first admin: set
-    /// `BOOTSTRAP_ADMIN_USERNAME` before the first registration. Leaving it
-    /// empty means nobody gets the role except by an existing admin's action.
-    #[serde(default)]
-    pub bootstrap_admin_username: Option<String>,
-
-    /// `BOOTSTRAP_OWNER_USERNAME`: the account that runs the deployment. It
-    /// outranks `BOOTSTRAP_ADMIN_USERNAME` when both name the same account.
-    #[serde(default)]
-    pub bootstrap_owner_username: Option<String>,
-
-    /// Secret passwords that grant a role at registration, as `code:role`
-    /// pairs. Operator-supplied through `SECRET_ROLE_CODES`, never committed.
-    #[serde(default)]
-    pub secret_role_codes: Vec<SecretRoleCode>,
-}
-
-/// One `code:role` entry of `SECRET_ROLE_CODES`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct SecretRoleCode {
-    /// Password the player types instead of a normal one.
-    pub code: String,
-    /// Role it grants: `cheater`, `admin` or `owner`.
-    pub role: String,
-}
-
-impl SecretRoleCode {
-    /// Parse `code:role,code:role`.
-    pub fn parse_list(raw: &str) -> Vec<Self> {
-        raw.split(',')
-            .filter_map(|entry| {
-                let (code, role) = entry.trim().split_once(':')?;
-                let (code, role) = (code.trim(), role.trim().to_ascii_lowercase());
-                if code.is_empty() || !matches!(role.as_str(), "cheater" | "admin" | "owner") {
-                    return None;
-                }
-                Some(Self {
-                    code: code.to_string(),
-                    role,
-                })
-            })
-            .collect()
-    }
 }
 
 /// AI provider configuration.
@@ -209,6 +167,10 @@ fn default_true() -> bool {
 fn default_session_ttl() -> u64 {
     86_400
 }
+fn default_room_lookup_rate_limit() -> u32 {
+    30
+}
+
 fn default_auth_rate_limit() -> u32 {
     10
 }
@@ -269,12 +231,6 @@ impl Settings {
         if let Some(v) = var("REDIS_URL") {
             self.redis_url = v;
         }
-        if let Some(v) = var("BOOTSTRAP_ADMIN_USERNAME") {
-            self.bootstrap_admin_username = Some(v);
-        }
-        if let Some(v) = var("BOOTSTRAP_OWNER_USERNAME") {
-            self.bootstrap_owner_username = Some(v);
-        }
         if let Some(v) = var("CORS_ORIGINS") {
             self.cors_origins = v
                 .split(',')
@@ -284,9 +240,6 @@ impl Settings {
         }
         if let Some(v) = var("SESSION_COOKIE_SAMESITE") {
             self.session_cookie_samesite = v;
-        }
-        if let Some(v) = var("SECRET_ROLE_CODES") {
-            self.secret_role_codes = SecretRoleCode::parse_list(&v);
         }
         if let Some(v) = var("PORT") {
             if let Ok(port) = v.parse::<u16>() {
@@ -391,24 +344,12 @@ mod tests {
             redis_url: String::new(),
             rate_limit_enabled: true,
             auth_rate_limit: 10,
+            room_lookup_rate_limit: 30,
             auth_rate_window: 60,
             max_rooms: 200,
             max_players: 30,
             disconnect_grace_secs: 30,
-            bootstrap_admin_username: None,
-            bootstrap_owner_username: None,
-            secret_role_codes: Vec::new(),
         }
-    }
-
-    #[test]
-    fn parses_secret_role_codes() {
-        let parsed = SecretRoleCode::parse_list(" 4321:cheater , 87654321:ADMIN ,junk, x:player");
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].code, "4321");
-        assert_eq!(parsed[0].role, "cheater");
-        assert_eq!(parsed[1].role, "admin");
-        assert!(SecretRoleCode::parse_list("").is_empty());
     }
 
     #[test]
