@@ -137,42 +137,43 @@ pub async fn get_stats(state: &AppState) -> AppResult<DashboardStats> {
     let pool = &state.pool;
     let rooms = state.rooms.lock().await;
     let connections = state.connections.lock().await;
-    
+
     // Count online users (unique user_ids in connections)
-    let online_users = connections.values()
+    let online_users = connections
+        .values()
         .filter_map(|c| c.user_id)
         .collect::<std::collections::HashSet<_>>()
         .len() as i64;
-    
+
     let active_websockets = connections.len() as i64;
-    
+
     // Count active rooms and games
     let active_rooms = rooms.len() as i64;
     let active_games = rooms.values().filter(|r| r.game.is_some()).count() as i64;
-    
+
     // Count total players in games
-    let total_players_in_games = rooms.values()
+    let total_players_in_games = rooms
+        .values()
         .filter_map(|r| r.game.as_ref())
         .map(|g| g.players.len())
         .sum::<usize>() as i64;
-    
+
     // Get total users
     let total_users: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
         .fetch_one(pool)
         .await?;
-    
+
     // Get questions count
     let questions_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM questions")
         .fetch_one(pool)
         .await?;
-    
+
     // Get pending applications
-    let pending_applications: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM applications WHERE status = 'pending'"
-    )
-    .fetch_one(pool)
-    .await?;
-    
+    let pending_applications: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM applications WHERE status = 'pending'")
+            .fetch_one(pool)
+            .await?;
+
     Ok(DashboardStats {
         online_users,
         total_users: total_users.0,
@@ -188,16 +189,13 @@ pub async fn get_stats(state: &AppState) -> AppResult<DashboardStats> {
 /// Get server status.
 pub async fn get_server_status(state: &AppState) -> AppResult<ServerStatus> {
     // Check database connection
-    let database_connected = sqlx::query("SELECT 1")
-        .execute(&state.pool)
-        .await
-        .is_ok();
-    
+    let database_connected = sqlx::query("SELECT 1").execute(&state.pool).await.is_ok();
+
     // TODO: Track actual uptime, memory, CPU
     let uptime = 0;
     let memory_mb = 0.0;
     let cpu_percent = 0.0;
-    
+
     Ok(ServerStatus {
         version: env!("CARGO_PKG_VERSION").to_string(),
         uptime_seconds: uptime,
@@ -226,8 +224,9 @@ pub async fn list_rooms(
     offset: i64,
 ) -> AppResult<Vec<RoomInfo>> {
     let rooms_lock = rooms.lock().await;
-    
-    let room_infos: Vec<RoomInfo> = rooms_lock.values()
+
+    let room_infos: Vec<RoomInfo> = rooms_lock
+        .values()
         .skip(offset as usize)
         .take(limit as usize)
         .map(|room| {
@@ -236,7 +235,7 @@ pub async fn list_rooms(
             } else {
                 (room.players.len(), false, None)
             };
-            
+
             RoomInfo {
                 id: room.id.clone(),
                 name: room.name.clone(),
@@ -251,38 +250,47 @@ pub async fn list_rooms(
             }
         })
         .collect();
-    
+
     Ok(room_infos)
 }
 
 /// Get detailed room information.
-pub async fn get_room_detail(
-    state: &AppState,
-    room_id: &str,
-) -> AppResult<RoomDetail> {
+pub async fn get_room_detail(state: &AppState, room_id: &str) -> AppResult<RoomDetail> {
     let rooms = state.rooms.lock().await;
-    let room = rooms.get(room_id).ok_or_else(|| {
-        crate::error::AppError::NotFound("Room not found".to_string())
-    })?;
-    
-    let (players, current_question, round_number, timer_seconds) = if let Some(ref game) = room.game {
-        let player_infos: Vec<PlayerInfo> = game.players.iter().map(|p| {
-            PlayerInfo {
-                session_id: p.session_id.clone(),
-                username: p.username.clone(),
-                score: p.score as i64,
-                coins: p.coins as i32,
-                is_host: p.session_id == room.host_id,
-                is_ready: true, // TODO: Track ready state
-                role: None, // TODO: Add role if needed
-            }
-        }).collect();
-        
+    let room = rooms
+        .get(room_id)
+        .ok_or_else(|| crate::error::AppError::NotFound("Room not found".to_string()))?;
+
+    let (players, current_question, round_number, timer_seconds) = if let Some(ref game) = room.game
+    {
+        let player_infos: Vec<PlayerInfo> = game
+            .players
+            .iter()
+            .map(|p| {
+                PlayerInfo {
+                    session_id: p.session_id.clone(),
+                    username: p.username.clone(),
+                    score: p.score as i64,
+                    coins: p.coins as i32,
+                    is_host: p.session_id == room.host_id,
+                    is_ready: true, // TODO: Track ready state
+                    role: None,     // TODO: Add role if needed
+                }
+            })
+            .collect();
+
         let question = game.current_question.as_ref().map(|q| q.text.clone());
-        (player_infos, question, Some(game.round_number), game.timer_seconds)
+        (
+            player_infos,
+            question,
+            Some(game.round_number),
+            game.timer_seconds,
+        )
     } else {
-        let player_infos: Vec<PlayerInfo> = room.players.iter().map(|p| {
-            PlayerInfo {
+        let player_infos: Vec<PlayerInfo> = room
+            .players
+            .iter()
+            .map(|p| PlayerInfo {
                 session_id: p.session_id.clone(),
                 username: p.username.clone(),
                 score: 0,
@@ -290,13 +298,17 @@ pub async fn get_room_detail(
                 is_host: p.session_id == room.host_id,
                 is_ready: p.is_ready,
                 role: None,
-            }
-        }).collect();
+            })
+            .collect();
         (player_infos, None, None, None)
     };
-    
-    let spectator_ids: Vec<String> = room.spectators.iter().map(|s| s.session_id.clone()).collect();
-    
+
+    let spectator_ids: Vec<String> = room
+        .spectators
+        .iter()
+        .map(|s| s.session_id.clone())
+        .collect();
+
     Ok(RoomDetail {
         id: room.id.clone(),
         name: room.name.clone(),
@@ -380,7 +392,7 @@ pub async fn list_users(
             .await?
         }
     };
-    
+
     Ok(users)
 }
 
@@ -389,13 +401,13 @@ pub async fn get_user_detail(pool: &PgPool, user_id: i64) -> AppResult<UserDetai
     let user = sqlx::query_as::<_, UserDetail>(
         "SELECT id, username, role, avatar_url, games_played, wins, 
                 games_played - wins as losses, xp, coins, last_seen, created_at
-         FROM users WHERE id = $1"
+         FROM users WHERE id = $1",
     )
     .bind(user_id)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| crate::error::AppError::NotFound("User not found".to_string()))?;
-    
+
     // Get role history
     let role_history = sqlx::query_as::<_, RoleHistoryEntry>(
         "SELECT rh.id, rh.from_role, rh.to_role, rh.changed_by,
@@ -404,12 +416,12 @@ pub async fn get_user_detail(pool: &PgPool, user_id: i64) -> AppResult<UserDetai
          LEFT JOIN users u ON rh.changed_by = u.id
          WHERE rh.user_id = $1
          ORDER BY rh.changed_at DESC
-         LIMIT 20"
+         LIMIT 20",
     )
     .bind(user_id)
     .fetch_all(pool)
     .await?;
-    
+
     Ok(UserDetail {
         id: user.id,
         username: user.username,

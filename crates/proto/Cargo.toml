@@ -1,0 +1,16 @@
+[package]
+name = "forgebrain-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Wire types and validation shared by the server, the wasm client and the operator"
+license.workspace = true
+
+[lib]
+name = "forgebrain_proto"
+path = "src/lib.rs"
+
+[dependencies]
+forgebrain-json = { path = "../json" }
+forgebrain-powers = { path = "../powers" }
+forgebrain-permissions = { path = "../permissions" }

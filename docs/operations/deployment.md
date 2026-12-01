@@ -1,50 +1,64 @@
 # Развёртывание
 
+Всё, что нужно в проде, — один статический бинарник `forgebrain`. Он отдаёт HTTP
+API, WebSocket и сам веб-клиент (`app.css`, `boot.js`, `/wasm/*`), поэтому
+отдельного контейнера с фронтендом и базы данных нет.
+
 ## Способы
 
 | Способ | Файл | Комментарий |
 | --- | --- | --- |
-| Docker Compose (рекомендуется) | `docker-compose.yml` | один сервис, том `brainstorm-data` |
-| Контейнер вручную | `Dockerfile` | multi-stage, non-root `appuser` |
-| Process manager | `Procfile`, `gunicorn.conf.py` | `gunicorn -c gunicorn.conf.py wsgi:app` |
-| Ручной запуск | `run.py` | только для разработки |
+| Docker Compose (рекомендуется) | `deploy/docker-compose.prod.yml` | два сервиса: рантайм + Caddy (TLS) |
+| Локальный стенд | `crates/server/docker-compose.yml` | один сервис на `localhost:8080` |
+| Бинарник вручную | `cargo build -p forgebrain-app --release` | нужны `web/` рядом или `FORGEBRAIN_ROOT` |
 
 ## Порядок
 
 ```bash
-cp .env.example .env
-# заполнить: SECRET_KEY (обязательно), ADMIN_SECRET_KEY, CHEAT_TESTER_CODE
-make doctor
-make compose-up
-make smoke-test BASE_URL=http://localhost:5000
+cp deploy/.env.production.example deploy/.env.production
+# заполнить: DOMAIN, OWNER_PASSWORD (openssl rand -base64 24)
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production up -d --build
+curl -fsS https://<домен>/api/health | python3 -m json.tool
 ```
 
-Compose падает, если обязательные секреты не заданы (`${VAR:?…}`) — это защита от
-развёртывания с пустыми ключами.
+Compose падает, если `DOMAIN` или `OWNER_PASSWORD` не заданы (`${VAR:?…}`) — это
+защита от развёртывания с пустым паролем владельца.
+
+## Переменные окружения
+
+| Переменная | По умолчанию | Зачем |
+| --- | --- | --- |
+| `FORGEBRAIN_PORT` | `8787` (`8080` в образе) | порт HTTP + WebSocket |
+| `FORGEBRAIN_ROOT` | текущий каталог | где лежат `web/` и `var/` |
+| `FORGEBRAIN_DATA` | `$FORGEBRAIN_ROOT/var/forgebrain.json` | файл состояния |
+| `FORGEBRAIN_BASE_URL` | `http://localhost:$PORT` | публичный origin; от него считаются cookie и проверка Origin у WebSocket |
+| `FORGEBRAIN_OWNER_USERNAME` | `owner` | имя владельца при первом запуске |
+| `FORGEBRAIN_OWNER_PASSWORD` | — (сгенерируется и напечатается один раз) | пароль владельца при первом запуске |
+| `FORGEBRAIN_PBKDF2_ITERATIONS` | `210000` | только для тестов; в проде не трогать |
+
+`FORGEBRAIN_OWNER_PASSWORD` читается один раз, при создании хранилища: дальше в
+файле лежит только `pbkdf2-sha256$…`-хеш с солью, и переменную можно убрать.
 
 ## Перед продом
 
-1. **Ротировать секреты**, если репозиторий когда-либо был публичным: см.
-   [../security/secrets.md](../security/secrets.md).
-2. `SESSION_COOKIE_SECURE=true` и HTTPS на прокси.
-3. `CORS_ORIGINS` — точный список доменов вместо `*`.
-4. `DEBUG=false` и `ENV=production` (иначе трассировки и подробные ошибки).
-5. `SOCKETIO_ASYNC_MODE=eventlet` для нагрузки; `threading` — запасной вариант без
-   дополнительных зависимостей.
-6. Один процесс: комнаты и планировщик живут в памяти. Несколько реплик без общего
-   состояния не поддерживаются.
-7. Резервные копии тома `brainstorm-data`, см.
-   [../database/storage.md](../database/storage.md).
+1. **Ротировать всё, что когда-либо попадало в репозиторий**: см.
+   [../security/secrets.md](../security/secrets.md). Пароль владельца в репозитории
+   не хранится вообще — только в `deploy/.env.production`, который в `.gitignore`.
+2. HTTPS на прокси; `FORGEBRAIN_BASE_URL` должен совпадать с внешним доменом,
+   иначе браузер не примет cookie, а WebSocket — Origin.
+3. Резервные копии тома `forgebrain-data`: это один JSON-файл, копируется целиком.
+   См. [../database/storage.md](../database/storage.md).
+4. Один процесс: комнаты живут в памяти. Несколько реплик без общего состояния не
+   поддерживаются.
 
 ## Проверка после развёртывания
 
 ```bash
-make smoke-test BASE_URL=https://<домен>
-curl -s https://<домен>/health | python -m json.tool
+curl -fsS https://<домен>/api/health | python3 -m json.tool
+curl -fsS -o /dev/null -w '%{http_code} %{content_type}\n' https://<домен>/wasm/forgebrain_frontend.wasm
 ```
 
-## Фронтенд на Vercel
-
-Если отдавать SvelteKit с Vercel, а Rust API держать отдельно (Fly.io, Render,
-VPS), см. [vercel.md](vercel.md): там `CORS_ORIGINS`, `SESSION_COOKIE_SAMESITE`
-и `VITE_API_URL`/`VITE_WS_URL`, без которых вход и WebSocket не заработают.
+Первое должно вернуть `{"ok": true, …}`, второе — `200 application/wasm`. Если
+wasm отдаётся как `application/octet-stream`, браузер откажется его
+инстанциировать: проверьте, что `web/wasm/forgebrain_frontend.wasm` собран
+(`./tools/dev/build_web.sh`) и лежит внутри `FORGEBRAIN_ROOT`.

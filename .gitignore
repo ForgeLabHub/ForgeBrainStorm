@@ -69,3 +69,6 @@ secrets/
 credentials/
 .env.*
 !.env.example
+
+# WebAssembly client artefact: built from the workspace, not committed
+web/wasm/*.wasm

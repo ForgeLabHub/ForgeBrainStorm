@@ -1,0 +1,16 @@
+[package]
+name = "forgebrain-operator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Owner AI operator: MCP-compatible tool registry, plans, approvals and executor (pure)"
+license.workspace = true
+
+[lib]
+name = "forgebrain_operator"
+path = "src/lib.rs"
+
+[dependencies]
+forgebrain-json = { path = "../json" }
+forgebrain-permissions = { path = "../permissions" }
+forgebrain-powers = { path = "../powers" }

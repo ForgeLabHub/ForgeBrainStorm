@@ -1,8 +1,10 @@
-# Multi-stage build for the BrainStorm Rust server.
+# Multi-stage build for the ForgeBrain runtime (crates/app).
 #
 # Build from the repository root — the crate is a member of a Cargo workspace:
-#   docker build -f crates/server/Dockerfile -t brainstorm .
-# Final image is ~15-20 MB (distroless-like).
+#   docker build -f crates/server/Dockerfile -t forgebrain .
+#
+# The runtime binary is `forgebrain`; it speaks HTTP + WebSocket on $PORT and
+# serves the web client from $FORGEBRAIN_ROOT/web.
 
 # ── Builder ───────────────────────────────────────────────────
 # Keep in sync with rust-toolchain.toml (CI fails the build if they drift).
@@ -10,67 +12,86 @@ FROM rust:1.89-slim AS builder
 
 WORKDIR /build
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY xtask/Cargo.toml xtask/Cargo.toml
-COPY crates/ai/Cargo.toml crates/ai/Cargo.toml
-COPY crates/domain/Cargo.toml crates/domain/Cargo.toml
-COPY crates/protocol/Cargo.toml crates/protocol/Cargo.toml
-COPY crates/storage/Cargo.toml crates/storage/Cargo.toml
+
+# Every workspace member's manifest has to be present: cargo resolves the whole
+# graph even when it only builds one package. The lockfile then matches exactly
+# as committed, so no re-resolution (and no registry round-trip) is needed.
 COPY crates/server/Cargo.toml crates/server/Cargo.toml
+COPY crates/app/Cargo.toml crates/app/Cargo.toml
+COPY crates/frontend/Cargo.toml crates/frontend/Cargo.toml
+COPY crates/game/Cargo.toml crates/game/Cargo.toml
+COPY crates/json/Cargo.toml crates/json/Cargo.toml
+COPY crates/operator/Cargo.toml crates/operator/Cargo.toml
+COPY crates/permissions/Cargo.toml crates/permissions/Cargo.toml
+COPY crates/powers/Cargo.toml crates/powers/Cargo.toml
+COPY crates/proto/Cargo.toml crates/proto/Cargo.toml
+COPY xtask/Cargo.toml xtask/Cargo.toml
 
 # Compile the dependency graph once against stub sources, so edits to the real
-# code do not invalidate ~400 crates. Every workspace member needs its stub:
-# `cargo build -p brainstorm` still loads the whole workspace graph.
-RUN for crate in ai domain protocol storage server; do \
+# code do not invalidate ~400 crates. Every member needs a target file, including
+# the legacy crates, because their manifests are workspace members.
+#
+# The legacy crates keep these stubs: the image only ships the runtime, and
+# nothing in `forgebrain` links them.
+RUN set -eu; \
+    for crate in ai domain protocol storage server app frontend game json \
+        operator permissions powers proto; do \
         mkdir -p "crates/$crate/src" && : > "crates/$crate/src/lib.rs"; \
-    done \
-    && mkdir -p xtask/src \
-    && echo "fn main() {}" > crates/server/src/main.rs \
-    && echo "fn main() {}" > xtask/src/main.rs \
-    && mkdir -p crates/server/benches \
-    && echo "fn main() {}" > crates/server/benches/performance.rs \
-    && cargo build --release -p brainstorm \
-    && rm -rf crates/ai/src crates/domain/src crates/protocol/src crates/storage/src crates/server/src
+        if [ "$crate" = server ] || [ "$crate" = app ]; then \
+            echo "fn main() {}" > "crates/$crate/src/main.rs"; \
+        fi; \
+    done; \
+    mkdir -p xtask/src crates/server/benches; \
+    echo "fn main() {}" > xtask/src/main.rs; \
+    echo "fn main() {}" > crates/server/benches/performance.rs; \
+    cargo build --release --bin forgebrain
 
-# config/default.toml is embedded at compile time by config.rs.
-COPY crates/ai/src/ crates/ai/src/
-COPY crates/domain/src/ crates/domain/src/
-COPY crates/protocol/src/ crates/protocol/src/
-COPY crates/storage/src/ crates/storage/src/
-COPY crates/server/src/ crates/server/src/
-COPY crates/server/config/ crates/server/config/
-COPY crates/server/migrations/ crates/server/migrations/
-# COPY can restore the sources' original (older) mtimes, and cargo would then
-# treat the empty stub artifacts as fresh. Drop the workspace artifacts so the
-# real code is definitely compiled.
-RUN cargo clean --release \
-        -p brainstorm -p forgebrain-domain -p forgebrain-protocol \
-        -p forgebrain-storage -p forgebrain-ai \
-    && cargo build --release -p brainstorm
+# The real sources for the runtime. The legacy crates keep their stubs, so a
+# cargo `--bin forgebrain` build never pulls their (heavy, unused) dependencies.
+COPY crates/app/src/ crates/app/src/
+COPY crates/frontend/src/ crates/frontend/src/
+COPY crates/game/src/ crates/game/src/
+COPY crates/json/src/ crates/json/src/
+COPY crates/operator/src/ crates/operator/src/
+COPY crates/permissions/src/ crates/permissions/src/
+COPY crates/powers/src/ crates/powers/src/
+COPY crates/proto/src/ crates/proto/src/
+# `COPY` restores the sources' original mtimes, so cargo can consider the stub
+# artefacts fresh. Drop only this package's artefacts and rebuild for real.
+RUN touch crates/app/src/main.rs \
+    && cargo clean --release -p forgebrain-app \
+    && cargo build --release --bin forgebrain
+
+# The web client. Built from the same sources in the same image, so the wasm and
+# the server always match; no prebuilt artefact is trusted.
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo build --release -p forgebrain-frontend --target wasm32-unknown-unknown
 
 # ── Runtime ───────────────────────────────────────────────────
 FROM debian:bookworm-slim AS runtime
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+ENV FORGEBRAIN_PORT=8080 \
+    FORGEBRAIN_ROOT=/srv/forgebrain
 
-RUN useradd --create-home --shell /bin/bash appuser
-WORKDIR /app
+# Run unprivileged: the process only needs to write its state file.
+RUN useradd --create-home --shell /usr/sbin/nologin forgebrain \
+    && mkdir -p /srv/forgebrain/var /srv/forgebrain/web \
+    && chown -R forgebrain:forgebrain /srv/forgebrain
 
-COPY --from=builder /build/target/release/brainstorm /app/brainstorm
-COPY --from=builder /build/crates/server/migrations /app/migrations
-COPY crates/server/config/ /app/config/
+COPY --from=builder /build/target/release/forgebrain /usr/local/bin/forgebrain
+# The static client: hand-written CSS/JS straight from the tree, and the wasm
+# built above. Both come out of this one image, so they cannot disagree.
+COPY web/app.css web/boot.js /srv/forgebrain/web/
+COPY web/public /srv/forgebrain/web/public
+COPY --from=builder \
+    /build/target/wasm32-unknown-unknown/release/forgebrain_frontend.wasm \
+    /srv/forgebrain/web/wasm/forgebrain_frontend.wasm
 
-RUN chown -R appuser:appuser /app
-USER appuser
-
-ENV RUST_LOG=brainstorm=info,tower_http=info
-ENV PORT=5000
-
-EXPOSE 5000
+WORKDIR /srv/forgebrain
+USER forgebrain
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:5000/health || exit 1
+    CMD forgebrain --health-check
 
-CMD ["/app/brainstorm"]
+CMD ["forgebrain"]

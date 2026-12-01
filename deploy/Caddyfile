@@ -2,15 +2,8 @@
 {$DOMAIN} {
 encode zstd gzip
 
-# API and WebSocket live on the backend.
-handle /api/* {
-reverse_proxy backend:5000
-}
-handle /ws* {
-reverse_proxy backend:5000
-}
-# Everything else is the SvelteKit app.
-handle {
-reverse_proxy frontend:3000
-}
+# One backend. The runtime serves the API, the WebSocket and the web client
+# (app.css, boot.js, /wasm/*); there is no separate frontend container to route
+# to, which is why this file has no second `handle` block.
+reverse_proxy backend:8080
 }

@@ -5,3 +5,6 @@
 channel = "1.89.0"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
+# The web client is a separate target; having it here means `cargo web` works
+# without a separate `rustup target add`.
+targets = ["wasm32-unknown-unknown"]

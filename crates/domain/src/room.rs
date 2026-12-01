@@ -518,12 +518,12 @@ impl Room {
         // Get current question and shuffle options (but not correct_index)
         let question = self.questions.get_mut(self.current_q)?;
         let options = question.get("options")?.as_array()?;
-        
+
         // Create a permutation that excludes the cheater
         let mut new_order: Vec<usize> = (0..options.len()).collect();
         // Simple shuffle: reverse for now (could use random in real impl)
         new_order.reverse();
-        
+
         // Apply the shuffle to the question
         let mut new_options = Vec::new();
         for &idx in &new_order {
@@ -532,17 +532,21 @@ impl Room {
             }
         }
         question["options"] = serde_json::json!(new_options);
-        
+
         // Update correct_index
         let old_correct = question["correct_index"].as_u64().unwrap_or(0) as usize;
-        let new_correct = new_order.iter().position(|&x| x == old_correct).unwrap_or(0);
+        let new_correct = new_order
+            .iter()
+            .position(|&x| x == old_correct)
+            .unwrap_or(0);
         question["correct_index"] = serde_json::json!(new_correct);
-        
+
         // Mark cheater as exempt from chaos
         if let Some(player) = self.players.get_mut(cheater_sid) {
-            player.chaos_exempt_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
+            player.chaos_exempt_until =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
         }
-        
+
         self.touch();
         Some(new_order)
     }
@@ -569,7 +573,7 @@ impl Room {
         }
 
         let player = self.players.get_mut(cheater_sid)?;
-        
+
         // Can only rewind if they answered this question
         if !player.answered {
             return None;
@@ -579,7 +583,7 @@ impl Room {
         player.score = (player.score - points_refunded).max(0);
         player.answered = false;
         player.last_answer_points = None;
-        
+
         self.touch();
         Some((points_refunded, player.answered))
     }
@@ -592,7 +596,7 @@ impl Room {
         }
 
         let magnet_bonus = (points / 10).max(1); // 10% of answerer's points
-        
+
         if let Some(cheater) = self.players.get_mut(cheater_sid) {
             if cheater.magnet_active && cheater_sid != answerer_sid {
                 cheater.score += magnet_bonus;
@@ -618,7 +622,7 @@ impl Room {
         let old_team = player.team?;
         let new_team = if old_team == 0 { 1 } else { 0 };
         player.team = Some(new_team);
-        
+
         self.touch();
         Some(new_team)
     }
@@ -630,7 +634,8 @@ impl Room {
         }
 
         if let Some(player) = self.players.get_mut(cheater_sid) {
-            player.overclock_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
+            player.overclock_until =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
             self.touch();
             true
         } else {
@@ -645,7 +650,8 @@ impl Room {
         }
 
         if let Some(player) = self.players.get_mut(cheater_sid) {
-            player.phantom_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(15));
+            player.phantom_until =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(15));
             self.touch();
             true
         } else {
@@ -663,7 +669,7 @@ impl Room {
         if victim.is_spectator {
             return None;
         }
-        
+
         victim.curse_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(20));
         self.touch();
         Some(victim_sid.to_string())
@@ -676,7 +682,9 @@ impl Room {
         }
 
         // Find the leader
-        let leader_time = self.players.values()
+        let leader_time = self
+            .players
+            .values()
             .filter(|p| p.sid != cheater_sid && !p.is_spectator)
             .map(|p| p.last_answer_time_ms.unwrap_or(u64::MAX))
             .min();
@@ -740,7 +748,7 @@ impl Room {
                 count += 1;
             }
         }
-        
+
         if count > 0 {
             self.touch();
         }

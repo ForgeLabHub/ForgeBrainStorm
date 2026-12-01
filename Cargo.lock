@@ -883,6 +883,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgebrain-app"
+version = "0.1.0"
+dependencies = [
+ "forgebrain-frontend",
+ "forgebrain-game",
+ "forgebrain-json",
+ "forgebrain-operator",
+ "forgebrain-permissions",
+ "forgebrain-powers",
+ "forgebrain-proto",
+]
+
+[[package]]
 name = "forgebrain-domain"
 version = "0.1.0"
 dependencies = [
@@ -895,6 +908,57 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "forgebrain-frontend"
+version = "0.1.0"
+dependencies = [
+ "forgebrain-json",
+ "forgebrain-permissions",
+ "forgebrain-powers",
+ "forgebrain-proto",
+]
+
+[[package]]
+name = "forgebrain-game"
+version = "0.1.0"
+dependencies = [
+ "forgebrain-json",
+ "forgebrain-powers",
+]
+
+[[package]]
+name = "forgebrain-json"
+version = "0.1.0"
+
+[[package]]
+name = "forgebrain-operator"
+version = "0.1.0"
+dependencies = [
+ "forgebrain-json",
+ "forgebrain-permissions",
+ "forgebrain-powers",
+]
+
+[[package]]
+name = "forgebrain-permissions"
+version = "0.1.0"
+
+[[package]]
+name = "forgebrain-powers"
+version = "0.1.0"
+dependencies = [
+ "forgebrain-json",
+]
+
+[[package]]
+name = "forgebrain-proto"
+version = "0.1.0"
+dependencies = [
+ "forgebrain-json",
+ "forgebrain-permissions",
+ "forgebrain-powers",
 ]
 
 [[package]]

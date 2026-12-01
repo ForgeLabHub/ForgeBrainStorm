@@ -1,12 +1,12 @@
 //! Application service: CRUD for hidden role applications.
-//! 
+//!
 //! Only Owner can approve/reject applications.
 //! Regular users can only submit and view their own applications.
 
 use crate::error::{AppError, AppResult};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
-use chrono::{DateTime, Utc};
 
 /// Application row from the database.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,7 +83,7 @@ pub async fn create(
     let existing: Option<(String,)> = sqlx::query_as(
         "SELECT id FROM applications 
          WHERE applicant_id = $1 AND application_type = $2 AND status = 'pending'
-         LIMIT 1"
+         LIMIT 1",
     )
     .bind(applicant_id)
     .bind(application_type)
@@ -97,18 +97,14 @@ pub async fn create(
     }
 
     // Check if user already has this role
-    let current_role: Option<(String,)> = sqlx::query_as(
-        "SELECT role FROM users WHERE id = $1"
-    )
-    .bind(applicant_id)
-    .fetch_optional(pool)
-    .await?;
+    let current_role: Option<(String,)> = sqlx::query_as("SELECT role FROM users WHERE id = $1")
+        .bind(applicant_id)
+        .fetch_optional(pool)
+        .await?;
 
     if let Some((role,)) = current_role {
         if role == application_type {
-            return Err(AppError::Conflict(
-                "You already have this role".to_string(),
-            ));
+            return Err(AppError::Conflict("You already have this role".to_string()));
         }
     }
 
@@ -118,7 +114,7 @@ pub async fn create(
          RETURNING id, applicant_id, applicant_username, application_type, status, reason,
                    reviewer_notes, reviewer_id, 
                    NULL::text as reviewer_username,
-                   created_at, updated_at, reviewed_at, revoked_at"
+                   created_at, updated_at, reviewed_at, revoked_at",
     )
     .bind(&id)
     .bind(applicant_id)
@@ -140,7 +136,7 @@ pub async fn get(pool: &PgPool, id: &str) -> AppResult<Option<ApplicationRow>> {
                 a.created_at, a.updated_at, a.reviewed_at, a.revoked_at
          FROM applications a
          LEFT JOIN users u ON a.reviewer_id = u.id
-         WHERE a.id = $1"
+         WHERE a.id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -152,7 +148,7 @@ pub async fn get(pool: &PgPool, id: &str) -> AppResult<Option<ApplicationRow>> {
 pub async fn list(pool: &PgPool, filter: ApplicationFilter) -> AppResult<Vec<ApplicationRow>> {
     let mut conditions = vec!["1=1".to_string()];
     let mut bind_idx = 0;
-    
+
     // We'll build the query dynamically
     let limit = filter.limit.unwrap_or(50).min(100);
     let offset = filter.offset.unwrap_or(0);
@@ -189,7 +185,7 @@ pub async fn list(pool: &PgPool, filter: ApplicationFilter) -> AppResult<Vec<App
     );
 
     let mut q = sqlx::query_as::<_, ApplicationRow>(&query);
-    
+
     if let Some(applicant_id) = filter.applicant_id {
         q = q.bind(applicant_id);
     }
@@ -202,11 +198,19 @@ pub async fn list(pool: &PgPool, filter: ApplicationFilter) -> AppResult<Vec<App
     Ok(rows)
 }
 
-async fn build_list_query(pool: &PgPool, filter: &ApplicationFilter) -> AppResult<Vec<ApplicationRow>> {
+async fn build_list_query(
+    pool: &PgPool,
+    filter: &ApplicationFilter,
+) -> AppResult<Vec<ApplicationRow>> {
     let limit = filter.limit.unwrap_or(50).min(100);
     let offset = filter.offset.unwrap_or(0);
-    
-    let rows = match (&filter.status, &filter.application_type, filter.applicant_id, filter.reviewer_id) {
+
+    let rows = match (
+        &filter.status,
+        &filter.application_type,
+        filter.applicant_id,
+        filter.reviewer_id,
+    ) {
         (Some(status), None, None, None) if *status != ApplicationStatusFilter::All => {
             sqlx::query_as::<_, ApplicationRow>(
                 "SELECT a.id, a.applicant_id, a.applicant_username, a.application_type, a.status,
@@ -217,7 +221,7 @@ async fn build_list_query(pool: &PgPool, filter: &ApplicationFilter) -> AppResul
                  LEFT JOIN users u ON a.reviewer_id = u.id
                  WHERE a.status = $1
                  ORDER BY a.created_at DESC
-                 LIMIT $2 OFFSET $3"
+                 LIMIT $2 OFFSET $3",
             )
             .bind(status.as_str())
             .bind(limit)
@@ -235,7 +239,7 @@ async fn build_list_query(pool: &PgPool, filter: &ApplicationFilter) -> AppResul
                  LEFT JOIN users u ON a.reviewer_id = u.id
                  WHERE a.application_type = $1
                  ORDER BY a.created_at DESC
-                 LIMIT $2 OFFSET $3"
+                 LIMIT $2 OFFSET $3",
             )
             .bind(app_type)
             .bind(limit)
@@ -253,7 +257,7 @@ async fn build_list_query(pool: &PgPool, filter: &ApplicationFilter) -> AppResul
                  LEFT JOIN users u ON a.reviewer_id = u.id
                  WHERE a.applicant_id = $1
                  ORDER BY a.created_at DESC
-                 LIMIT $2 OFFSET $3"
+                 LIMIT $2 OFFSET $3",
             )
             .bind(applicant_id)
             .bind(limit)
@@ -271,7 +275,7 @@ async fn build_list_query(pool: &PgPool, filter: &ApplicationFilter) -> AppResul
                  FROM applications a
                  LEFT JOIN users u ON a.reviewer_id = u.id
                  ORDER BY a.created_at DESC
-                 LIMIT $1 OFFSET $2"
+                 LIMIT $1 OFFSET $2",
             )
             .bind(limit)
             .bind(offset)
@@ -279,7 +283,7 @@ async fn build_list_query(pool: &PgPool, filter: &ApplicationFilter) -> AppResul
             .await?
         }
     };
-    
+
     Ok(rows)
 }
 
@@ -296,27 +300,27 @@ pub async fn approve(
 
     // Get the application
     let app: Option<(String, i64, String, String)> = sqlx::query_as(
-        "SELECT id, applicant_id, application_type, status FROM applications WHERE id = $1"
+        "SELECT id, applicant_id, application_type, status FROM applications WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
 
-    let (app_id, applicant_id, app_type, status) = app.ok_or_else(|| {
-        AppError::NotFound("Application not found".to_string())
-    })?;
+    let (app_id, applicant_id, app_type, status) =
+        app.ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
 
     if status != "pending" {
-        return Err(AppError::InvalidState(
-            format!("Application is already {}", status),
-        ));
+        return Err(AppError::InvalidState(format!(
+            "Application is already {}",
+            status
+        )));
     }
 
     // Update application status
     sqlx::query(
         "UPDATE applications 
          SET status = 'approved', reviewer_id = $2, reviewer_notes = $3, reviewed_at = NOW()
-         WHERE id = $1"
+         WHERE id = $1",
     )
     .bind(id)
     .bind(reviewer_id)
@@ -325,19 +329,21 @@ pub async fn approve(
     .await?;
 
     // Update user role
-    sqlx::query(
-        "UPDATE users SET role = $2 WHERE id = $1"
-    )
-    .bind(applicant_id)
-    .bind(&app_type)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE users SET role = $2 WHERE id = $1")
+        .bind(applicant_id)
+        .bind(&app_type)
+        .execute(&mut *tx)
+        .await?;
 
     // Log to role_history
-    let old_role = if app_type == "admin" { "player" } else { "player" };
+    let old_role = if app_type == "admin" {
+        "player"
+    } else {
+        "player"
+    };
     sqlx::query(
         "INSERT INTO role_history (user_id, from_role, to_role, changed_by, application_id, reason)
-         VALUES ($1, $2, $3, $4, $5, $6)"
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(applicant_id)
     .bind(old_role)
@@ -361,7 +367,9 @@ pub async fn approve(
 
     tx.commit().await?;
 
-    get(pool, id).await?.ok_or_else(|| AppError::Internal(anyhow::anyhow!("Application disappeared")))
+    get(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("Application disappeared")))
 }
 
 /// Reject an application. Only Owner can call this.
@@ -372,27 +380,26 @@ pub async fn reject(
     reviewer_username: &str,
     notes: Option<&str>,
 ) -> AppResult<ApplicationRow> {
-    let app: Option<(String, String)> = sqlx::query_as(
-        "SELECT id, status FROM applications WHERE id = $1"
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
+    let app: Option<(String, String)> =
+        sqlx::query_as("SELECT id, status FROM applications WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
 
-    let (app_id, status) = app.ok_or_else(|| {
-        AppError::NotFound("Application not found".to_string())
-    })?;
+    let (app_id, status) =
+        app.ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
 
     if status != "pending" {
-        return Err(AppError::InvalidState(
-            format!("Application is already {}", status),
-        ));
+        return Err(AppError::InvalidState(format!(
+            "Application is already {}",
+            status
+        )));
     }
 
     sqlx::query(
         "UPDATE applications 
          SET status = 'rejected', reviewer_id = $2, reviewer_notes = $3, reviewed_at = NOW()
-         WHERE id = $1"
+         WHERE id = $1",
     )
     .bind(id)
     .bind(reviewer_id)
@@ -410,44 +417,43 @@ pub async fn reject(
     )
     .await?;
 
-    get(pool, id).await?.ok_or_else(|| AppError::Internal(anyhow::anyhow!("Application disappeared")))
+    get(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("Application disappeared")))
 }
 
 /// Withdraw an application. Only the applicant can call this.
-pub async fn withdraw(
-    pool: &PgPool,
-    id: &str,
-    applicant_id: i64,
-) -> AppResult<ApplicationRow> {
-    let app: Option<(String, i64, String)> = sqlx::query_as(
-        "SELECT id, applicant_id, status FROM applications WHERE id = $1"
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
+pub async fn withdraw(pool: &PgPool, id: &str, applicant_id: i64) -> AppResult<ApplicationRow> {
+    let app: Option<(String, i64, String)> =
+        sqlx::query_as("SELECT id, applicant_id, status FROM applications WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
 
-    let (app_id, owner_id, status) = app.ok_or_else(|| {
-        AppError::NotFound("Application not found".to_string())
-    })?;
+    let (app_id, owner_id, status) =
+        app.ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
 
     if owner_id != applicant_id {
-        return Err(AppError::Forbidden("You can only withdraw your own applications".to_string()));
-    }
-
-    if status != "pending" {
-        return Err(AppError::InvalidState(
-            format!("Application is already {}", status),
+        return Err(AppError::Forbidden(
+            "You can only withdraw your own applications".to_string(),
         ));
     }
 
-    sqlx::query(
-        "UPDATE applications SET status = 'withdrawn' WHERE id = $1"
-    )
-    .bind(id)
-    .execute(pool)
-    .await?;
+    if status != "pending" {
+        return Err(AppError::InvalidState(format!(
+            "Application is already {}",
+            status
+        )));
+    }
 
-    get(pool, id).await?.ok_or_else(|| AppError::Internal(anyhow::anyhow!("Application disappeared")))
+    sqlx::query("UPDATE applications SET status = 'withdrawn' WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+
+    get(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("Application disappeared")))
 }
 
 /// Revoke a previously approved application. Only Owner can call this.
@@ -461,15 +467,14 @@ pub async fn revoke(
     let mut tx = pool.begin().await?;
 
     let app: Option<(String, i64, String, String)> = sqlx::query_as(
-        "SELECT id, applicant_id, application_type, status FROM applications WHERE id = $1"
+        "SELECT id, applicant_id, application_type, status FROM applications WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
 
-    let (app_id, applicant_id, app_type, status) = app.ok_or_else(|| {
-        AppError::NotFound("Application not found".to_string())
-    })?;
+    let (app_id, applicant_id, app_type, status) =
+        app.ok_or_else(|| AppError::NotFound("Application not found".to_string()))?;
 
     if status != "approved" {
         return Err(AppError::InvalidState(
@@ -480,7 +485,7 @@ pub async fn revoke(
     sqlx::query(
         "UPDATE applications 
          SET status = 'revoked', reviewer_notes = $2, revoked_at = NOW()
-         WHERE id = $1"
+         WHERE id = $1",
     )
     .bind(id)
     .bind(notes)
@@ -488,22 +493,24 @@ pub async fn revoke(
     .await?;
 
     // Reset user role to player
-    sqlx::query(
-        "UPDATE users SET role = 'player' WHERE id = $1"
-    )
-    .bind(applicant_id)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE users SET role = 'player' WHERE id = $1")
+        .bind(applicant_id)
+        .execute(&mut *tx)
+        .await?;
 
     sqlx::query(
         "INSERT INTO role_history (user_id, from_role, to_role, changed_by, application_id, reason)
-         VALUES ($1, $2, 'player', $3, $4, $5)"
+         VALUES ($1, $2, 'player', $3, $4, $5)",
     )
     .bind(applicant_id)
     .bind(&app_type)
     .bind(reviewer_id)
     .bind(id)
-    .bind(format!("Role revoked by {}: {}", reviewer_username, notes.unwrap_or("")))
+    .bind(format!(
+        "Role revoked by {}: {}",
+        reviewer_username,
+        notes.unwrap_or("")
+    ))
     .execute(&mut *tx)
     .await?;
 
@@ -519,7 +526,9 @@ pub async fn revoke(
 
     tx.commit().await?;
 
-    get(pool, id).await?.ok_or_else(|| AppError::Internal(anyhow::anyhow!("Application disappeared")))
+    get(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("Application disappeared")))
 }
 
 /// Get application statistics.
@@ -534,7 +543,7 @@ pub async fn stats(pool: &PgPool) -> AppResult<ApplicationStatsRow> {
             COUNT(*) FILTER (WHERE status = 'revoked') as revoked,
             COUNT(*) FILTER (WHERE application_type = 'cheater') as cheater_applications,
             COUNT(*) FILTER (WHERE application_type = 'admin') as admin_applications
-         FROM applications"
+         FROM applications",
     )
     .fetch_one(pool)
     .await?;
