@@ -27,6 +27,29 @@ PR, который меняет структуру.
   (Redis pub/sub, RAG, DDA). Не подключены к сборке; изолируются фичей
   `experimental`, а не удаляются.
 
+## 1a. Legacy-сервер не собирается <a id="legacy-server"></a>
+
+`crates/server` (пакет `brainstorm`) исключён из `[workspace]`: он входит ни в
+сборку, ни в тесты. Исходники остаются в дереве, ничего не удалено.
+
+Причина: этот слой писался под прежнюю модель домена и под неё не обновлялся.
+Он обращается к `Room.id`, `Room.name`, `Room.mode`, `Room.players`,
+`Room.spectators`, `Room.game`, `Room.round_seconds`, `AppState.connections` —
+ни одного из этих полей в `forgebrain-domain` нет, а `services/` и `routes/`
+к тому же компилируются двумя разными деревьями модулей (`lib.rs` и `main.rs`).
+Из-за этого `cargo check --workspace` не проходил ни разу.
+
+Всё, что он отдавал (`/api/applications`, `/api/admin/**`, `/api/owner/**`,
+каталог сил), уже обслуживает `crates/app` — на нём же работает образ из
+`crates/server/Dockerfile`. Крейт остаётся источником для переноса HTTP/WS-слоя
+(раздел 2), но перенос идёт переписыванием под текущий домен, а не компиляцией
+как есть. Тесты, бенчмарки и `experimental/` внутри него импортируют
+`brainstorm::domain::{mode,player,room}` — подмодули, которых больше нет, поэтому
+они не являются источником истины по поведению.
+
+Чтобы вернуть крейт в сборку, уберите `exclude` в `Cargo.toml` и почините
+`services/` и `routes/` под текущий API `forgebrain-domain`.
+
 ## 2. Миграция на workspace: карта кода
 
 Целевая структура описана в issue «Phase 1: workspace skeleton». Таблица ниже —
