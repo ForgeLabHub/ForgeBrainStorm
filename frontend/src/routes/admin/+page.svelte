@@ -19,9 +19,21 @@ let loading = $state(true);
 let denied = $state(false);
 // The viewer's own role: only an owner may promote somebody to owner.
 let myRole = $state<Role>('player');
-let roleChoices = $derived<Role[]>(
-myRole === 'owner' ? ['player', 'cheater', 'admin', 'owner'] : ['player', 'cheater', 'admin']
+// Mirrors the server ladder (`Role::can_manage_account`): an account can only be
+// acted on from strictly above it, and only an owner may touch an owner.
+const ROLE_LEVEL: Record<Role, number> = { player: 0, cheater: 1, admin: 2, owner: 3 };
+function canManage(user: AdminUser): boolean {
+return myRole === 'owner' || ROLE_LEVEL[user.role] < ROLE_LEVEL[myRole];
+}
+// Roles this viewer may hand to this account: below themselves, plus the
+// demotion to player that an admin is allowed to perform.
+function assignableRoles(user: AdminUser): Role[] {
+if (!canManage(user)) return [user.role];
+const ceiling = myRole === 'owner' ? ROLE_LEVEL.owner : ROLE_LEVEL[myRole] - 1;
+return (['player', 'cheater', 'admin', 'owner'] as Role[]).filter(
+(role) => role === user.role || (ROLE_LEVEL[role] <= ceiling && role !== 'owner')
 );
+}
 let tab = $state<Tab>('overview');
 let notice = $state('');
 let busy = $state(false);
@@ -190,11 +202,12 @@ busy = false;
 }
 
 function setRole(user: AdminUser, role: Role) {
-if (user.role === role) return;
+if (user.role === role || !canManage(user)) return;
 act(() => api.adminSetRole(user.user_id, role), `${user.username}: роль «${ROLE_LABEL[role]}»`);
 }
 
 function ban(user: AdminUser, minutes: number) {
+if (!canManage(user)) return;
 act(() => api.adminBan(String(user.user_id), minutes, 'нарушение правил'), `${user.username} заблокирован`);
 }
 
@@ -203,10 +216,12 @@ act(() => api.adminUnban(String(user.user_id)), `${user.username} разблок
 }
 
 function reset(user: AdminUser) {
+if (!canManage(user)) return;
 act(() => api.adminResetUser(user.user_id), `${user.username}: статистика обнулена`);
 }
 
 async function remove(user: AdminUser) {
+if (!canManage(user)) return;
 const ok = await confirmAction({
 title: `Удалить аккаунт ${user.username}?`,
 body: 'Партии, очки и сессии исчезнут вместе с ним. Отменить это нельзя.',
@@ -541,11 +556,13 @@ class="rounded-md border border-line px-2 py-1 disabled:opacity-40"
 <span class="shrink-0 rounded-md border px-2 py-0.5 text-xs {ROLE_STYLE[user.role]}">{ROLE_LABEL[user.role]}</span>
 </div>
 <div class="mt-3 flex flex-wrap gap-2 text-xs">
-{#each roleChoices as role (role)}
+{#if canManage(user)}
+{#each assignableRoles(user) as role (role)}
 <button onclick={() => setRole(user, role)} disabled={busy || user.role === role} class="rounded-md border border-line px-2 py-1 text-dim disabled:opacity-40">
 {ROLE_LABEL[role]}
 </button>
 {/each}
+{#if canManage(user)}
 {#if user.banned}
 <button onclick={() => unban(user)} class="rounded-md border border-mint/40 px-2 py-1 text-mint">Разбан</button>
 {:else}
@@ -553,6 +570,12 @@ class="rounded-md border border-line px-2 py-1 disabled:opacity-40"
 {/if}
 <button onclick={() => reset(user)} class="rounded-md border border-line px-2 py-1 text-dim">Сброс</button>
 <button onclick={() => remove(user)} class="rounded-md border border-coral/30 px-2 py-1 text-coral">Удалить</button>
+{:else}
+<span class="text-xs text-dim">недоступно: роль выше или равна вашей</span>
+{/if}
+{:else}
+<p class="text-xs text-dim">Этот аккаунт равен вам или выше по роли — действовать может только владелец.</p>
+{/if}
 </div>
 </article>
 {/each}
@@ -579,23 +602,20 @@ class="rounded-md border border-line px-2 py-1 disabled:opacity-40"
 <td class="px-4 py-3">
 <select
 value={user.role}
-disabled={busy}
+disabled={busy || !canManage(user)}
 onchange={(event) => setRole(user, (event.currentTarget as HTMLSelectElement).value as Role)}
-class="rounded-md border border-line bg-ink-850 px-2 py-1 text-xs"
+class="rounded-md border border-line bg-ink-850 px-2 py-1 text-xs disabled:opacity-40"
 >
-<option value="player">Игрок</option>
-<option value="cheater">Читер</option>
-<option value="admin">Админ</option>
-<!-- Only the owner may hand out the owner role; the server enforces it too. -->
-{#if myRole === 'owner'}
-<option value="owner">Владелец</option>
-{/if}
+{#each assignableRoles(user) as role (role)}
+<option value={role}>{ROLE_LABEL[role]}</option>
+{/each}
 </select>
 </td>
 <td class="px-4 py-3 text-dim">{user.games_played} · {user.wins} побед</td>
 <td class="px-4 py-3 text-dim">{user.xp}</td>
 <td class="px-4 py-3">
 <div class="flex flex-wrap gap-2 text-xs">
+{#if canManage(user)}
 {#if user.banned}
 <button onclick={() => unban(user)} class="rounded-md border border-mint/40 px-2 py-1 text-mint">Разбан</button>
 {:else}
@@ -603,6 +623,9 @@ class="rounded-md border border-line bg-ink-850 px-2 py-1 text-xs"
 {/if}
 <button onclick={() => reset(user)} class="rounded-md border border-line px-2 py-1 text-dim">Сброс</button>
 <button onclick={() => remove(user)} class="rounded-md border border-coral/30 px-2 py-1 text-coral">Удалить</button>
+{:else}
+<span class="text-xs text-dim">недоступно: роль выше или равна вашей</span>
+{/if}
 </div>
 </td>
 </tr>

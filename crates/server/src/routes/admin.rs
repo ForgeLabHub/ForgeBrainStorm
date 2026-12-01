@@ -800,17 +800,12 @@ async fn set_role(
         .fetch_optional(state.db.pool())
         .await?;
     let current = current.ok_or_else(|| AppError::NotFound("Пользователь не найден"))?;
+    let current_role = Role::parse(&current)
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("unknown role: {current}")))?;
 
-    // Only the owner may hand out the owner role, and nobody else may touch an
-    // owner account: otherwise any admin could demote the person who runs the
-    // deployment.
-    if !auth.role.is_owner()
-        && (role.is_owner() || Role::parse(&current).is_some_and(Role::is_owner))
-    {
-        return Err(AppError::Forbidden(
-            "Только владелец может управлять ролью владельца",
-        ));
-    }
+    // Nobody acts on an owner or on a peer: an admin demoting another admin, or
+    // an admin demoting the owner, is exactly the takeover this guards against.
+    ensure_can_manage(auth.role, current_role)?;
     // The ladder, not just the owner case: an admin may demote someone to
     // player, never mint a cheater or another admin. Without this an ordinary
     // admin could create hidden accounts that survive their own demotion.
@@ -857,11 +852,51 @@ struct UserRef {
     user_id: i64,
 }
 
+/// Role the account currently holds, or 404 if there is no such account.
+///
+/// Every handler that mutates another account calls this first and then
+/// [`Role::can_manage_account`]: an administrator must never be able to delete,
+/// ban, reset or sign out the owner, and peers must not be able to do it to each
+/// other either.
+async fn managed_role(state: &AppState, user_id: i64) -> AppResult<Role> {
+    sqlx::query_scalar::<_, String>("SELECT role FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(state.db.pool())
+        .await?
+        .as_deref()
+        .and_then(Role::parse)
+        .ok_or_else(|| AppError::NotFound("Пользователь не найден"))
+}
+
+fn ensure_can_manage(actor: Role, target: Role) -> AppResult<()> {
+    if actor.can_manage_account(target) {
+        return Ok(());
+    }
+    Err(AppError::Forbidden(if target.is_owner() {
+        "Управлять владельцем может только владелец"
+    } else {
+        "Этот аккаунт равен вам или выше по роли"
+    }))
+}
+
+/// Whether an owner account has ever signed in from this address.
+async fn ip_belongs_to_owner(state: &AppState, ip: &std::net::IpAddr) -> AppResult<bool> {
+    let seen: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE u.role = 'owner' AND s.ip_address = $1::inet LIMIT 1",
+    )
+    .bind(ip.to_string())
+    .fetch_optional(state.db.pool())
+    .await?;
+    Ok(seen.is_some())
+}
+
 async fn reset_user(
     Extension(auth): Extension<AuthContext>,
     State(state): State<AppState>,
     Json(input): Json<UserRef>,
 ) -> AppResult<impl axum::response::IntoResponse> {
+    ensure_can_manage(auth.role, managed_role(&state, input.user_id).await?)?;
     let target: Option<String> = sqlx::query_scalar(
         "UPDATE users SET xp = 0, coins = 50, games_played = 0, wins = 0, total_score = 0
          WHERE id = $1 RETURNING username",
@@ -899,6 +934,7 @@ async fn delete_user(
     if input.user_id == auth.user_id {
         return Err(AppError::Forbidden("Нельзя удалить свой аккаунт"));
     }
+    ensure_can_manage(auth.role, managed_role(&state, input.user_id).await?)?;
     let target: Option<String> =
         sqlx::query_scalar("DELETE FROM users WHERE id = $1 RETURNING username")
             .bind(input.user_id)
@@ -909,6 +945,9 @@ async fn delete_user(
     // Sessions cascade with the user row, but the in-memory cache would keep
     // answering for them until its TTL runs out.
     state.session_cache.invalidate_user(input.user_id);
+    // The account is gone; a player still sitting in a room would keep the slot
+    // and the score until the disconnect grace period runs out.
+    kick_from_rooms(&state, input.user_id, "Аккаунт удалён администратором");
 
     audit::log(
         state.db.pool(),
@@ -955,11 +994,20 @@ async fn ban_user(
         if id == auth.user_id {
             return Err(AppError::Forbidden("Нельзя заблокировать себя"));
         }
+        ensure_can_manage(auth.role, managed_role(&state, id).await?)?;
         (id.to_string(), Some(id))
     } else {
         let ip: std::net::IpAddr = input.identifier.trim().parse().map_err(|_| {
             AppError::Validation(ValidationError::new("identifier", "Неверный IP-адрес"))
         })?;
+        // An IP ban catches every account behind it, so it is the one ban that
+        // can reach the owner by the back door: refuse when an owner has been
+        // seen on that address and the actor is not one.
+        if !auth.role.is_owner() && ip_belongs_to_owner(&state, &ip).await? {
+            return Err(AppError::Forbidden(
+                "На этом IP заходил владелец — блокировать может только он",
+            ));
+        }
         (ip.to_string(), None)
     };
 
@@ -1117,7 +1165,7 @@ async fn kick_player(
     };
 
     let needle = input.username.as_deref().map(|name| name.to_lowercase());
-    let (name, sid) = {
+    let (name, sid, target_user) = {
         let room = room.read();
         let found = room.players.values().find(|player| {
             input.user_id.is_some_and(|id| player.user_id == Some(id))
@@ -1126,10 +1174,22 @@ async fn kick_player(
                     .is_some_and(|name| player.display_name.to_lowercase() == name)
         });
         match found {
-            Some(player) => (player.display_name.clone(), player.sid.clone()),
+            Some(player) => (
+                player.display_name.clone(),
+                player.sid.clone(),
+                player.user_id,
+            ),
             None => return Err(AppError::NotFound("Игрок не в комнате")),
         }
     };
+    // Kicking the owner out of every room is an admin's way of shutting them
+    // out of the game, so the ladder applies to room actions too. Guests have no
+    // account and are always fair game.
+    if let Some(target_id) = target_user {
+        if let Ok(role) = managed_role(&state, target_id).await {
+            ensure_can_manage(auth.role, role)?;
+        }
+    }
 
     let reason = input
         .reason
@@ -1406,6 +1466,17 @@ async fn revoke_session(
     Json(input): Json<SessionRevokeInput>,
 ) -> AppResult<impl axum::response::IntoResponse> {
     if let Some(token) = input.token.as_deref().filter(|token| !token.is_empty()) {
+        // Signing the owner out is the same power as locking them out, so the
+        // token form needs the same ladder check as the user_id form.
+        let owner_of_token: Option<String> = sqlx::query_scalar(
+            "SELECT u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = $1",
+        )
+        .bind(token)
+        .fetch_optional(state.db.pool())
+        .await?;
+        if let Some(role) = owner_of_token.as_deref().and_then(Role::parse) {
+            ensure_can_manage(auth.role, role)?;
+        }
         state.session_cache.invalidate(token);
         sqlx::query(
             "UPDATE sessions SET revoked_at = NOW() WHERE token = $1 AND revoked_at IS NULL",
@@ -1428,6 +1499,7 @@ async fn revoke_session(
     let user_id = input.user_id.ok_or_else(|| {
         AppError::Validation(ValidationError::new("user_id", "Нужен user_id или token"))
     })?;
+    ensure_can_manage(auth.role, managed_role(&state, user_id).await?)?;
     let revoked = revoke_sessions(&state, user_id).await?;
     audit::log(
         state.db.pool(),

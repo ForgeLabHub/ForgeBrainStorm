@@ -99,6 +99,15 @@ pub struct Settings {
     /// Disconnect grace period in seconds.
     #[serde(default = "default_grace_period")]
     pub disconnect_grace_secs: u64,
+
+    /// Secret that promotes the account using it to `owner`.
+    ///
+    /// Meant for bootstrapping a fresh deployment: the first person to register
+    /// (or sign in) with this password becomes the owner, after which the role
+    /// is handed out from the panel as usual. Empty disables the path entirely,
+    /// which is the right setting once an owner exists.
+    #[serde(default)]
+    pub owner_code: String,
 }
 
 /// AI provider configuration.
@@ -246,6 +255,12 @@ impl Settings {
                 self.listen.set_port(port);
             }
         }
+        // Bootstrap code for the owner role; kept out of the `BRAINSTORM_`
+        // namespace as well so a plain `OWNER_CODE=` in a deployment manifest
+        // works like the other bare names here.
+        if let Some(v) = var("OWNER_CODE") {
+            self.owner_code = v;
+        }
 
         // Provider credentials. Fill the matching provider's key only when it
         // is still empty so an explicit config value wins.
@@ -289,6 +304,11 @@ impl Settings {
             if !self.session_cookie_secure {
                 return Err(ConfigError::Insecure(
                     "SESSION_COOKIE_SECURE must be true in production",
+                ));
+            }
+            if !self.owner_code.is_empty() && self.owner_code.chars().count() < 12 {
+                return Err(ConfigError::Insecure(
+                    "OWNER_CODE must be at least 12 characters in production",
                 ));
             }
         }
@@ -349,7 +369,18 @@ mod tests {
             max_rooms: 200,
             max_players: 30,
             disconnect_grace_secs: 30,
+            owner_code: String::new(),
         }
+    }
+
+    #[test]
+    fn production_rejects_a_short_owner_code() {
+        let mut s = minimal_settings();
+        s.env = Environment::Production;
+        s.owner_code = "1778".into();
+        assert!(s.validate().is_err());
+        s.owner_code = "177817781778".into();
+        assert!(s.validate().is_ok());
     }
 
     #[test]

@@ -125,6 +125,16 @@ impl Role {
         }
     }
 
+    /// Can this role act on an account that currently holds `target`?
+    ///
+    /// Strictly below only: an admin may manage cheaters and players but never
+    /// another admin, and the owner is the only role that may manage an owner.
+    /// Equal roles are peers — letting peers delete or ban each other is how a
+    /// single compromised admin account takes the deployment over.
+    pub fn can_manage_account(self, target: Role) -> bool {
+        self.is_owner() || self > target
+    }
+
     /// Check if this role can approve applications for hidden roles.
     pub fn can_approve_applications(self) -> bool {
         self == Role::Owner
@@ -256,5 +266,41 @@ mod tests {
 
         assert!(!Role::Cheater.can_approve_applications());
         assert!(!Role::Player.can_approve_applications());
+    }
+
+    #[test]
+    fn an_admin_cannot_manage_the_owner() {
+        assert!(!Role::Admin.can_manage_account(Role::Owner));
+        assert!(!Role::Cheater.can_manage_account(Role::Owner));
+        assert!(!Role::Player.can_manage_account(Role::Owner));
+    }
+
+    #[test]
+    fn peers_cannot_manage_each_other() {
+        // The owner is the deliberate exception: it is the one role allowed to
+        // act on another owner, otherwise a rogue owner could never be removed.
+        for role in [Role::Player, Role::Cheater, Role::Admin] {
+            assert!(
+                !role.can_manage_account(role),
+                "{role:?} must not be able to manage another {role:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_owner_manages_owners() {
+        assert!(Role::Owner.can_manage_account(Role::Owner));
+    }
+
+    #[test]
+    fn management_follows_the_ladder() {
+        assert!(Role::Owner.can_manage_account(Role::Admin));
+        assert!(Role::Owner.can_manage_account(Role::Player));
+        assert!(Role::Admin.can_manage_account(Role::Cheater));
+        assert!(Role::Admin.can_manage_account(Role::Player));
+        assert!(Role::Cheater.can_manage_account(Role::Player));
+        assert!(!Role::Admin.can_manage_account(Role::Admin));
+        assert!(!Role::Cheater.can_manage_account(Role::Cheater));
+        assert!(!Role::Player.can_manage_account(Role::Cheater));
     }
 }

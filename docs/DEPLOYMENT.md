@@ -164,10 +164,11 @@ SESSION_COOKIE_SECURE="false"
 OPENAI_API_KEY="sk-..."
 ANTHROPIC_API_KEY="sk-ant-..."
 
-# Hidden roles are not granted by env vars: after the first registration an
-# operator promotes the account with
+# First owner: either set OWNER_CODE for the first registration/sign-in (clear it
+# afterwards), or promote the account from a shell with
 #   psql "$DATABASE_URL" -c "UPDATE users SET role='owner' WHERE username='<name>'"
-# and from then on the owner assigns roles in /admin (see docs/roles.md).
+# From then on the owner assigns roles in /admin (see docs/roles.md).
+# OWNER_CODE=
 ```
 
 ### 5. Build and Run Backend
