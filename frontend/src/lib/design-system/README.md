@@ -445,7 +445,7 @@ CSS переменные для:
 
 ## Ссылки
 
-- [Architecture Decision Record](../../../docs/adr/0004-design-system.md)
+- [Architecture Decision Record](../../../../docs/adr/0004-design-system.md)
 - [Design Tokens](./tokens.css)
 - [Components](./)
 - [Icons](./icons/)

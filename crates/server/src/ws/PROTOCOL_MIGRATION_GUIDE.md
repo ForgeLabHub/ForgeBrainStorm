@@ -254,7 +254,7 @@ Not:
 
 ## Resources
 
-- [Protocol Crate Documentation](../../protocol/README.md)
-- [ADR-0003: Protocol Crate](../../../docs/adr/0003-protocol-crate.md)
+- [Protocol Crate Documentation](../../../protocol/README.md)
+- [ADR-0003: Protocol Crate](../../../../docs/adr/0003-protocol-crate.md)
 - [WebSocket Handler](./mod.rs)
 - [Integration Helpers](./protocol_integration.rs)

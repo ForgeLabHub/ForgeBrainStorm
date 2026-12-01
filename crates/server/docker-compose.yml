@@ -1,59 +1,36 @@
-# Local development stack: BrainStorm + PostgreSQL + Redis.
-# Usage: docker compose up
-
+# Local stack for the ForgeBrain runtime (crates/app).
+#
+#   docker compose -f crates/server/docker-compose.yml up --build
+#
+# One service. The runtime keeps its state in a JSON file under `var/`, so there
+# is no database to wait for; the named volume is what survives a rebuild.
 services:
-  postgres:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: brainstorm
-      POSTGRES_PASSWORD: brainstorm
-      POSTGRES_DB: brainstorm
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U brainstorm"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
   app:
     # The crate is a workspace member: the build context is the repo root.
     build:
       context: ../..
       dockerfile: crates/server/Dockerfile
+    image: forgebrain:local
     ports:
-      - "5000:5000"
+      - "8080:8080"
     environment:
-      BRAINSTORM_ENV: development
-      BRAINSTORM_DATABASE_URL: postgres://brainstorm:brainstorm@postgres:5432/brainstorm
-      BRAINSTORM_REDIS_URL: redis://redis:6379
-      BRAINSTORM_SECRET_KEY: dev-secret-for-local-testing-only-change-in-production
-      BRAINSTORM_ADMIN_SECRET_KEY: admin-secret-for-local-testing
-      BRAINSTORM_GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
-      BRAINSTORM_TRUST_PROXY: "false"
-      BRAINSTORM_SESSION_COOKIE_SECURE: "false"
-      BRAINSTORM_CORS_ORIGINS: '["http://localhost:5173","http://localhost:3000"]'
-      RUST_LOG: brainstorm=info,tower_http=debug
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      FORGEBRAIN_PORT: "8080"
+      FORGEBRAIN_ROOT: /srv/forgebrain
+      # Development only. Leave it unset and the server generates a password and
+      # prints it once; never commit a real one.
+      FORGEBRAIN_OWNER_PASSWORD: local-owner-password-change-me
+      FORGEBRAIN_OWNER_USERNAME: owner
+      FORGEBRAIN_BASE_URL: http://localhost:8080
     volumes:
-      - ./config:/app/config:ro
-      - ./migrations:/app/migrations:ro
+      # Room state, accounts and the audit log.
+      - forgebrain-data:/srv/forgebrain/var
+    healthcheck:
+      test: ["CMD", "forgebrain", "--health-check"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
 
 volumes:
-  postgres_data:
+  forgebrain-data:

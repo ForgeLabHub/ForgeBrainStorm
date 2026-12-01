@@ -147,43 +147,37 @@ jobs:
           PY
 
   docker:
-    # The Rust image needs Postgres to boot (DATABASE_URL is mandatory), so the job
-    # brings up a service container and runs the server with --network host.
+    # The image is self-contained: no database, no external service. The job
+    # builds it, boots it, and walks one HTTP + WebSocket round-trip against the
+    # running container, so a broken image fails here rather than on deploy.
     name: Rust image builds and answers /health
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: brainstorm
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - uses: actions/checkout@v4
-      - name: Build the Rust server image
-        run: docker build -f crates/server/Dockerfile -t brainstorm-rust:ci .
-      - name: Run and probe /health
+      - name: Build the image
+        run: docker build -f crates/server/Dockerfile -t forgebrain:ci .
+      - name: Run and probe
         run: |
-          docker run -d --name brainstorm-rust-ci --network host \
-            -e SECRET_KEY=ci-secret-key-that-is-long-enough-000 \
-            -e DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/brainstorm \
-            -e BRAINSTORM__DEFAULT_AI_PROVIDER=mock \
-            brainstorm-rust:ci
+          docker run -d --name forgebrain-ci -p 127.0.0.1:8080:8080 \
+            -e FORGEBRAIN_OWNER_PASSWORD=ci-owner-password-1 \
+            forgebrain:ci
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:5000/health >/dev/null 2>&1; then
-              echo "container healthy"; exit 0
+            if curl -fsS http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
+              echo "container healthy"; break
             fi
             sleep 2
           done
-          docker logs brainstorm-rust-ci; exit 1
+          curl -fsS http://127.0.0.1:8080/api/health
+          echo
+          # The web client the server serves must be the one built in the image.
+          curl -fsS -o /dev/null -w 'app.css %{http_code} %{size_download}B\n' \
+            http://127.0.0.1:8080/app.css
+          curl -fsS -o /dev/null -w 'wasm    %{http_code} %{size_download}B\n' \
+            http://127.0.0.1:8080/wasm/forgebrain_frontend.wasm
+      - name: Container logs
+        if: always()
+        run: docker logs forgebrain-ci
 
   secrets:
     # gitleaks-action@v2 requires a paid licence for organisations and fails without

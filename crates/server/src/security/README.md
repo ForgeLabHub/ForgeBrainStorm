@@ -315,7 +315,7 @@ CsrfProtection {
 
 ## References
 
-- [ADR-0008: Security Hardening](../../../docs/adr/0008-security-hardening.md)
+- [ADR-0008: Security Hardening](../../../../docs/adr/0008-security-hardening.md)
 - [OWASP Top 10](https://owasp.org/www-project-top-ten/)
 - [CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 - [Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html)
