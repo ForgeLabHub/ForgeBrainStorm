@@ -26,6 +26,8 @@ RUN for crate in ai domain protocol storage server; do \
     && mkdir -p xtask/src \
     && echo "fn main() {}" > crates/server/src/main.rs \
     && echo "fn main() {}" > xtask/src/main.rs \
+    && mkdir -p crates/server/benches \
+    && echo "fn main() {}" > crates/server/benches/performance.rs \
     && cargo build --release -p brainstorm \
     && rm -rf crates/ai/src crates/domain/src crates/protocol/src crates/storage/src crates/server/src
 
