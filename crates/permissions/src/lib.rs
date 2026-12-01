@@ -169,6 +169,8 @@ pub enum Capability {
     LeaderboardRead,
     /// Submit a private application for a hidden tier.
     RoleApplicationSubmit,
+    /// Fill one's own room with bots so it is playable alone.
+    BotSummon,
     /// Read the status of one's own application.
     RoleApplicationReadSelf,
 
@@ -201,6 +203,8 @@ pub enum Capability {
     GameControl,
     /// Apply a power from the panel, bypassing the budget.
     PowerAdmin,
+    /// Drop bots into any room, whoever is playing in it.
+    BotDeploy,
     /// Read and revoke sessions.
     SessionsManage,
     /// Read moderation queues and act on them.
@@ -249,7 +253,7 @@ impl Capability {
     /// Every capability. Exhaustive by construction: the test
     /// `every_capability_is_classified` walks this list and fails if a new
     /// variant is added without a tier, so the table cannot silently drift.
-    pub const ALL: [Capability; 42] = [
+    pub const ALL: [Capability; 44] = [
         Capability::RoomCreate,
         Capability::RoomJoin,
         Capability::GamePlay,
@@ -258,6 +262,7 @@ impl Capability {
         Capability::ProfileUpdateSelf,
         Capability::LeaderboardRead,
         Capability::RoleApplicationSubmit,
+        Capability::BotSummon,
         Capability::RoleApplicationReadSelf,
         Capability::PowerUse,
         Capability::PowerBudgetRead,
@@ -272,6 +277,7 @@ impl Capability {
         Capability::RoomsControl,
         Capability::GameControl,
         Capability::PowerAdmin,
+        Capability::BotDeploy,
         Capability::SessionsManage,
         Capability::ModerationManage,
         Capability::AiRead,
@@ -305,6 +311,7 @@ impl Capability {
             Capability::ProfileUpdateSelf => "profile.update_self",
             Capability::LeaderboardRead => "leaderboard.read",
             Capability::RoleApplicationSubmit => "application.submit",
+            Capability::BotSummon => "bot.summon",
             Capability::RoleApplicationReadSelf => "application.read_self",
             Capability::PowerUse => "power.use",
             Capability::PowerBudgetRead => "power.budget_read",
@@ -319,6 +326,7 @@ impl Capability {
             Capability::RoomsControl => "rooms.control",
             Capability::GameControl => "game.control",
             Capability::PowerAdmin => "power.admin",
+            Capability::BotDeploy => "bot.deploy",
             Capability::SessionsManage => "sessions.manage",
             Capability::ModerationManage => "moderation.manage",
             Capability::AiRead => "ai.read",
@@ -358,11 +366,13 @@ impl Capability {
             | Capability::ProfileUpdateSelf
             | Capability::LeaderboardRead
             | Capability::RoleApplicationSubmit
+            | Capability::BotSummon
             | Capability::RoleApplicationReadSelf => Tier::Player,
 
-            Capability::PowerUse | Capability::PowerBudgetRead | Capability::PowerPeek => {
-                Tier::Cheater
-            }
+            Capability::PowerUse
+            | Capability::PowerBudgetRead
+            | Capability::PowerPeek
+            | Capability::BotDeploy => Tier::Cheater,
 
             Capability::AdminAccess
             | Capability::AdminOverviewRead

@@ -299,6 +299,11 @@ pub struct Response {
 }
 
 impl Response {
+    /// The body as text, for assertions in tests.
+    pub fn body_text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
     /// An empty response with a status.
     pub fn status(code: u16) -> Self {
         Self {

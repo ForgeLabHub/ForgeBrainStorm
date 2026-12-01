@@ -104,6 +104,10 @@ impl Client {
         self.request(method, path, body).status
     }
 
+    fn delete(&mut self, path: &str) -> u16 {
+        self.request("DELETE", path, Value::Null).status
+    }
+
     /// Create an account. Registration signs the *new* account in, so a client
     /// that is already authenticated gets its own session back afterwards.
     fn register(&mut self, name: &str, password: &str) -> u16 {
@@ -124,6 +128,18 @@ impl Client {
                 obj! { "username" => name, "password" => password },
             )
             .status;
+        if status == 200 && saved.is_none() {
+            // Registration signs the new account in. Its tier is the one the
+            // store recorded — a role code is how a privileged account is born.
+            let (id, tier) = self
+                .app
+                .store
+                .user_by_name(name)
+                .map(|user| (user.id, user.tier))
+                .unwrap_or((0, Tier::Player));
+            self.user_id = id;
+            self.tier = tier;
+        }
         if let Some((token, csrf, user_id, tier)) = saved {
             self.token = token;
             self.csrf = csrf;
@@ -182,12 +198,25 @@ impl Client {
     }
 }
 
-/// The Owner client: the bootstrapped account, whose password the test sets.
-fn owner() -> Client {
-    std::env::set_var("FORGEBRAIN_OWNER_PASSWORD", "owner-password-123");
+/// Role codes: the environment is the only place they live, so tests set it
+/// explicitly instead of relying on an ambient value.
+const OWNER_CODE: &str = "test-owner-code-1234";
+const ADMIN_CODE: &str = "test-admin-code-1234";
+const CHEATER_CODE: &str = "test-cheater-code-1234";
+
+fn set_role_codes() {
+    std::env::set_var("FORGEBRAIN_OWNER_CODE", OWNER_CODE);
+    std::env::set_var("FORGEBRAIN_ADMIN_CODE", ADMIN_CODE);
+    std::env::set_var("FORGEBRAIN_CHEATER_CODE", CHEATER_CODE);
     std::env::set_var("FORGEBRAIN_OWNER_USERNAME", "owner");
+}
+
+fn owner() -> Client {
+    set_role_codes();
     let mut client = Client::guest(app());
-    assert_eq!(client.login("owner", "owner-password-123"), 200);
+    // The bootstrap created the account from the code; logging in proves the
+    // code is the password, not a separate secret.
+    assert_eq!(client.login("owner", OWNER_CODE), 200);
     assert_eq!(client.tier, Tier::Owner);
     client
 }
@@ -479,7 +508,7 @@ fn an_application_is_submitted_reviewed_and_audited() {
         409
     );
     let mut owner = Client::guest(bob.app);
-    assert_eq!(owner.login("owner", "owner-password-123"), 200);
+    assert_eq!(owner.login("owner", OWNER_CODE), 200);
     let (status, queue) = owner.json("GET", "/api/owner/applications?status=pending", Value::Null);
     assert_eq!(status, 200);
     assert_eq!(queue.get("items").as_array().map(Vec::len), Some(1));
@@ -1073,4 +1102,337 @@ fn per_account_rate_limiting_protects_the_api() {
         }
     }
     assert!(limited, "the limiter must engage");
+}
+
+// ── Role codes ─────────────────────────────────────────────
+
+#[test]
+fn the_owner_is_reachable_only_through_the_code() {
+    set_role_codes();
+    let mut client = Client::guest(app());
+    // The bootstrap account exists, but its password is the code and nothing
+    // else: the old separate owner password no longer opens it.
+    assert_eq!(client.login("owner", "owner-password-123"), 401);
+    assert_eq!(client.login("owner", "not-the-code"), 401);
+    assert_eq!(client.login("owner", OWNER_CODE), 200);
+}
+
+#[test]
+fn registration_earns_the_tier_its_code_names() {
+    set_role_codes();
+    let mut client = Client::guest(app());
+    assert_eq!(client.register("ann", "longenough1"), 200);
+    assert_eq!(client.tier, Tier::Player);
+
+    let mut cheater = Client::guest(app());
+    assert_eq!(cheater.register("chet", CHEATER_CODE), 200);
+    assert_eq!(cheater.tier, Tier::Cheater);
+
+    let mut admin = Client::guest(app());
+    assert_eq!(admin.register("ada", ADMIN_CODE), 200);
+    assert_eq!(admin.tier, Tier::Admin);
+}
+
+#[test]
+fn the_owner_code_cannot_mint_a_second_owner() {
+    set_role_codes();
+    let _owner = owner();
+    let mut impostor = Client::guest(app());
+    // Registration succeeds, but the tier is not granted: the code is spent.
+    assert_eq!(impostor.register("mallory", OWNER_CODE), 200);
+    assert_eq!(impostor.tier, Tier::Player);
+}
+
+#[test]
+fn a_short_owner_code_is_ignored_rather_than_honoured() {
+    std::env::set_var("FORGEBRAIN_OWNER_CODE", "abc");
+    let app = app();
+    assert!(
+        app.store.owner_count() == 0,
+        "a three-character owner code must not create an owner"
+    );
+    let mut client = Client::guest(app);
+    // "abc" is under the password floor and earns no tier, so it is refused
+    // outright — a short code is not a privilege, it is not even a password.
+    assert_eq!(client.register("ann", "abc"), 400);
+    assert_eq!(client.register("ann", "longenough1"), 200);
+    assert_eq!(client.tier, Tier::Player);
+}
+
+// ── The owner is invisible to an admin ─────────────────────
+
+#[test]
+fn an_admin_cannot_see_the_owner_in_the_user_list() {
+    set_role_codes();
+    let mut world = Client::guest(app());
+    assert_eq!(world.register("ada", ADMIN_CODE), 200);
+    let mut ada = Client::guest(app());
+    ada.app = std::mem::replace(&mut world.app, App::in_memory(std::env::temp_dir()));
+    assert_eq!(ada.login("ada", ADMIN_CODE), 200);
+    assert_eq!(ada.tier, Tier::Admin);
+
+    let (status, body) = ada.json("GET", "/api/admin/users", Value::Null);
+    assert_eq!(status, 200);
+    let names: Vec<String> = body
+        .get("items")
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row.get("username").as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        !names.iter().any(|name| name == "owner"),
+        "the owner must not appear in the admin list: {names:?}"
+    );
+    assert!(names.iter().any(|name| name == "ada"), "{names:?}");
+}
+
+#[test]
+fn an_admin_cannot_delete_the_owner() {
+    set_role_codes();
+    let mut world = Client::guest(app());
+    assert_eq!(world.register("ada", ADMIN_CODE), 200);
+    let mut ada = Client::guest(app());
+    ada.app = std::mem::replace(&mut world.app, App::in_memory(std::env::temp_dir()));
+    assert_eq!(ada.login("ada", ADMIN_CODE), 200);
+    let owner_id = ada
+        .app
+        .store
+        .user_by_name("owner")
+        .map(|user| user.id)
+        .unwrap_or(0);
+    assert!(owner_id > 0, "the owner exists");
+    // Deleting an account is `UsersDelete`, which an Admin does not hold at all:
+    // the refusal comes from the capability table before any lookup happens, so
+    // it cannot be used to probe whether the target exists.
+    assert_eq!(ada.delete(&format!("/api/admin/users/{owner_id}")), 403);
+    assert!(
+        ada.app.store.user_by_name("owner").is_some(),
+        "the owner survived"
+    );
+}
+
+#[test]
+fn an_admin_cannot_moderate_or_reset_the_owner() {
+    set_role_codes();
+    let mut world = Client::guest(app());
+    assert_eq!(world.register("ada", ADMIN_CODE), 200);
+    let mut ada = Client::guest(app());
+    ada.app = std::mem::replace(&mut world.app, App::in_memory(std::env::temp_dir()));
+    assert_eq!(ada.login("ada", ADMIN_CODE), 200);
+    let owner_id = ada
+        .app
+        .store
+        .user_by_name("owner")
+        .map(|user| user.id)
+        .unwrap_or(0);
+    assert_eq!(
+        ada.status(
+            "POST",
+            "/api/admin/users/moderate",
+            obj! { "user_id" => owner_id, "action" => "ban", "reason" => "test" }
+        ),
+        403
+    );
+    assert_eq!(
+        ada.status(
+            "POST",
+            "/api/admin/users/reset",
+            obj! { "user_id" => owner_id }
+        ),
+        403
+    );
+}
+
+#[test]
+fn an_admin_cannot_see_the_owner_in_the_audit_trail() {
+    set_role_codes();
+    let mut world = Client::guest(app());
+    assert_eq!(world.register("ada", ADMIN_CODE), 200);
+    let mut ada = Client::guest(app());
+    ada.app = std::mem::replace(&mut world.app, App::in_memory(std::env::temp_dir()));
+    assert_eq!(ada.login("ada", ADMIN_CODE), 200);
+    let (status, body) = ada.json("GET", "/api/admin/audit", Value::Null);
+    assert_eq!(status, 200);
+    let text = body.to_string();
+    assert!(
+        !text.contains("system.bootstrap"),
+        "the owner's bootstrap must not leak through the audit trail"
+    );
+}
+
+#[test]
+fn the_owner_can_still_see_itself() {
+    set_role_codes();
+    let mut owner_client = owner();
+    let (status, body) = owner_client.json("GET", "/api/admin/users", Value::Null);
+    assert_eq!(status, 200);
+    let text = body.to_string();
+    assert!(
+        text.contains("owner"),
+        "the owner must see the owner in its own list"
+    );
+}
+
+// ── Bots ───────────────────────────────────────────────────
+
+/// Move `from`'s world into `into`, so the second caller acts in the first's
+/// store. `from` is left with a fresh, empty world.
+fn adopt(from: &mut Client, into: &mut Client) {
+    into.app = std::mem::replace(&mut from.app, App::in_memory(std::env::temp_dir()));
+}
+
+/// The other direction: give `target` the world `source` is already holding,
+/// leaving `source` with an empty one.
+fn hand_over(source: &mut Client, target: &mut Client) {
+    target.app = std::mem::replace(&mut source.app, App::in_memory(std::env::temp_dir()));
+}
+
+#[test]
+fn a_host_fills_its_own_lobby_with_bots() {
+    set_role_codes();
+    let mut host = Client::guest(app());
+    assert_eq!(host.register("ann", "longenough1"), 200);
+    host.create_room("BOT001");
+    assert_eq!(
+        host.status(
+            "POST",
+            "/api/rooms/bots",
+            obj! { "room" => "BOT001", "count" => 3 }
+        ),
+        200
+    );
+    let seated = host
+        .app
+        .rooms
+        .get("BOT001")
+        .map(|room| room.session.seated_count())
+        .unwrap_or(0);
+    assert_eq!(seated, 3);
+}
+
+#[test]
+fn only_the_host_may_fill_a_lobby() {
+    set_role_codes();
+    let mut host = Client::guest(app());
+    assert_eq!(host.register("ann", "longenough1"), 200);
+    host.create_room("BOT002");
+    let mut stranger = Client::guest(app());
+    adopt(&mut host, &mut stranger);
+    assert_eq!(stranger.register("bob", "longenough1"), 200);
+    assert_eq!(
+        stranger.status(
+            "POST",
+            "/api/rooms/bots",
+            obj! { "room" => "BOT002", "count" => 2 }
+        ),
+        403,
+        "a player may not stuff someone else's room"
+    );
+}
+
+#[test]
+fn a_cheater_drops_bots_on_any_room() {
+    set_role_codes();
+    let mut world = Client::guest(app());
+    assert_eq!(world.register("ann", "longenough1"), 200);
+    world.create_room("BOT003");
+
+    let mut cheater = Client::guest(app());
+    adopt(&mut world, &mut cheater);
+    assert_eq!(cheater.register("chet", CHEATER_CODE), 200);
+    assert_eq!(cheater.tier, Tier::Cheater);
+    assert_eq!(
+        cheater.status(
+            "POST",
+            "/api/admin/bots",
+            obj! { "room" => "BOT003", "count" => 4 }
+        ),
+        200
+    );
+    let seated = cheater
+        .app
+        .rooms
+        .get("BOT003")
+        .map(|room| room.session.seated_count())
+        .unwrap_or(0);
+    assert_eq!(seated, 4);
+}
+
+#[test]
+fn a_plain_player_cannot_deploy_bots() {
+    set_role_codes();
+    let mut host = Client::guest(app());
+    assert_eq!(host.register("ann", "longenough1"), 200);
+    host.create_room("BOT004");
+    assert_eq!(
+        host.status(
+            "POST",
+            "/api/admin/bots",
+            obj! { "room" => "BOT004", "count" => 1 }
+        ),
+        403,
+        "BotDeploy is staff-only"
+    );
+}
+
+#[test]
+fn staff_can_deploy_into_every_room_at_once() {
+    set_role_codes();
+    let mut world = Client::guest(app());
+    assert_eq!(world.register("ann", "longenough1"), 200);
+    world.create_room("BOT005");
+    world.create_room("BOT006");
+
+    // The owner code must be configured before any world is built, because the
+    // bootstrap account is created when the store is opened.
+    let mut owner_client = owner();
+    hand_over(&mut world, &mut owner_client);
+    assert_eq!(
+        owner_client.login("owner", OWNER_CODE),
+        200,
+        "the owner exists in the shared world"
+    );
+    assert_eq!(
+        owner_client.status("POST", "/api/admin/bots", obj! { "count" => 2 }),
+        200
+    );
+    for code in ["BOT005", "BOT006"] {
+        let bots = owner_client
+            .app
+            .rooms
+            .get(code)
+            .map(|room| room.session.bot_count())
+            .unwrap_or(0);
+        assert_eq!(bots, 2, "{code}");
+    }
+}
+
+#[test]
+fn a_host_cannot_fill_a_running_game() {
+    set_role_codes();
+    let mut host = Client::guest(app());
+    assert_eq!(host.register("ann", "longenough1"), 200);
+    host.create_room("BOT007");
+    if let Some(room) = host.app.rooms.get_mut("BOT007") {
+        room.session
+            .start(vec![forgebrain_game::Question::new(
+                "Вопрос?".to_string(),
+                vec!["A".into(), "B".into()],
+                0,
+            )
+            .expect("valid")])
+            .expect("start");
+    }
+    assert_eq!(
+        host.status(
+            "POST",
+            "/api/rooms/bots",
+            obj! { "room" => "BOT007", "count" => 1 }
+        ),
+        409,
+        "a live game is not the host's to stuff; staff use the panel"
+    );
 }

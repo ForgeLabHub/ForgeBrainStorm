@@ -27,6 +27,10 @@
 
 use std::collections::BTreeMap;
 
+pub mod bots;
+
+pub use bots::Bot;
+
 use forgebrain_json::{obj, Value};
 use forgebrain_powers::{Activation, Effect, Perk, Power, PowerState, Rejection, RewritePayload};
 
@@ -291,6 +295,8 @@ pub struct PlayerState {
     pub disconnected: bool,
     /// Ghost observer: present in the room, invisible to players.
     pub ghost: bool,
+    /// Set when this seat is driven by a bot rather than a socket.
+    pub bot: Option<Bot>,
 }
 
 impl PlayerState {
@@ -321,6 +327,7 @@ impl PlayerState {
             hidden_options: Vec::new(),
             disconnected: false,
             ghost: false,
+            bot: None,
         }
     }
 
@@ -346,6 +353,7 @@ impl PlayerState {
             "muted" => self.muted,
             "shielded" => self.shield,
             "blinded" => self.blind_until.is_some_and(|until| until > now),
+            "bot" => self.bot.is_some(),
         }
     }
 }
@@ -829,6 +837,154 @@ impl Session {
         self.meters.insert(sid, PowerState::new());
         self.log(format!("{name} вошёл в комнату"), user_id);
         Ok(vec![Event::Players])
+    }
+
+    /// How many seats are taken by players (bots included, ghosts excluded).
+    pub fn seated_count(&self) -> usize {
+        self.seated().count()
+    }
+
+    /// How many bots are seated in this room.
+    pub fn bot_count(&self) -> usize {
+        self.players
+            .iter()
+            .filter(|player| player.bot.is_some())
+            .count()
+    }
+
+    /// Seat one more bot, from `seed` and the room's own state.
+    ///
+    /// Returns `None` when the room is full or already holds
+    /// [`bots::MAX_BOTS_PER_ROOM`] bots. A bot is a normal seat: it counts
+    /// against `max_players` and appears in the standings.
+    pub fn add_bot(&mut self) -> Option<&PlayerState> {
+        if self.closed || self.bot_count() >= bots::MAX_BOTS_PER_ROOM {
+            return None;
+        }
+        if self.seated().count() >= self.settings.max_players {
+            return None;
+        }
+        let id = self.next_bot_id();
+        let bot = bots::Bot::new(
+            id,
+            bots::name_for(id),
+            bots::default_skill(self.seed, id),
+            bots::default_hesitation(self.seed, id),
+        );
+        let mut seat = bot.seating();
+        if self.settings.mode.is_team() {
+            seat.team = Some((self.seated().count() % 2) as u8);
+        }
+        seat.lives = self.settings.mode.lives().unwrap_or(1);
+        let sid = seat.sid.clone();
+        let name = seat.name.clone();
+        self.players.push(seat);
+        self.meters.insert(sid, PowerState::new());
+        self.log(format!("{name} вошёл в комнату"), None);
+        self.players.last()
+    }
+
+    /// Fill the lobby up to `total` seats with bots, stopping at the room limit.
+    ///
+    /// Returns how many were actually seated.
+    pub fn add_lobby_bots(&mut self, total: usize) -> usize {
+        let mut seated = 0;
+        while self.seated().count() < total {
+            if self.add_bot().is_none() {
+                break;
+            }
+            seated += 1;
+        }
+        seated
+    }
+
+    /// Send `count` bots into this room, whoever is playing in it.
+    ///
+    /// This is the staff action: it works in any phase, by design — a Cheater
+    /// or the Owner may drop bots on a live game. The hard cap still applies.
+    pub fn send_bot(&mut self, count: usize) -> usize {
+        let mut sent = 0;
+        for _ in 0..count {
+            if self.add_bot().is_none() {
+                break;
+            }
+            sent += 1;
+        }
+        sent
+    }
+
+    /// Remove the most recently seated bot, freeing its seat.
+    pub fn remove_bot(&mut self) -> bool {
+        let Some(index) = self.players.iter().rposition(|player| player.bot.is_some()) else {
+            return false;
+        };
+        let sid = self.players[index].sid.clone();
+        let name = self.players[index].name.clone();
+        self.players.remove(index);
+        self.meters.remove(&sid);
+        self.log(format!("{name} удалён"), None);
+        true
+    }
+
+    /// Remove every bot in the room.
+    pub fn clear_bots(&mut self) -> usize {
+        let before = self.bot_count();
+        self.players.retain(|player| player.bot.is_none());
+        self.meters
+            .retain(|sid, _| self.players.iter().any(|player| &player.sid == sid));
+        before
+    }
+
+    /// Seats whose bot should answer by `now`.
+    ///
+    /// The room clock calls this once a second and then calls [`Session::answer`]
+    /// for each returned id — the same entry point a socket uses, so a bot can
+    /// never bypass a rule.
+    pub fn bots_ready_to_answer(&self, now: u64) -> Vec<String> {
+        if self.phase != Phase::Playing || self.closed || self.paused_remaining.is_some() {
+            return Vec::new();
+        }
+        if self.questions.get(self.current).is_none() {
+            return Vec::new();
+        }
+        let timer = self.settings.timer_secs.max(1);
+        let elapsed = self
+            .deadline
+            .map(|deadline| timer.saturating_sub(deadline.saturating_sub(now)))
+            .unwrap_or(timer);
+        self.players
+            .iter()
+            .filter(|player| !player.spectator && !player.answered && !player.disconnected)
+            .filter_map(|player| {
+                let bot = player.bot.as_ref()?;
+                if bot.wants_to_answer(self.seed, self.current, timer, elapsed) {
+                    Some(player.sid.clone())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// The option slot a seated bot picks for the live question.
+    pub fn bot_choice(&self, sid: &str) -> Option<usize> {
+        let player = self.player(sid)?;
+        let bot = player.bot.as_ref()?;
+        let question = self.questions.get(self.current)?;
+        Some(bot.choose(
+            self.seed,
+            self.current,
+            question.options.len(),
+            question.correct_index,
+        ))
+    }
+
+    fn next_bot_id(&self) -> u32 {
+        self.players
+            .iter()
+            .filter_map(|player| player.bot.as_ref().map(|bot| bot.id))
+            .max()
+            .map_or(0, |id| id + 1)
     }
 
     /// Remove a player (leave).

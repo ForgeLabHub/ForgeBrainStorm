@@ -6,12 +6,12 @@
 //! accounts are Cheaters or which one is the Owner.
 
 use forgebrain_json::{obj, Value};
-use forgebrain_permissions::Capability;
+use forgebrain_permissions::{Capability, Tier};
 
 use super::{number, opt_text, require_auth, text, ApiError, Page};
 use crate::http::{Request, Response};
 use crate::state::{App, Auth};
-use crate::store::{now_iso, now_secs};
+use crate::store::{now_iso, now_secs, UserRow};
 
 /// `GET /api/admin/overview`
 pub fn overview(app: &App) -> Response {
@@ -38,14 +38,47 @@ pub fn overview(app: &App) -> Response {
     Response::json(&metrics)
 }
 
+/// Whether `auth` may see, act on, or even learn about `target`.
+///
+/// An Owner is invisible to anyone below Owner: no admin endpoint returns one,
+/// lists one, or acts on one. That is stricter than "cannot modify" — an Admin
+/// cannot confirm the account exists, so a probe cannot be used to find who the
+/// owner is.
+pub(crate) fn appears_to(auth: &Auth, target: &UserRow) -> bool {
+    if target.tier == Tier::Owner && auth.tier != Tier::Owner {
+        return false;
+    }
+    true
+}
+
+/// Whether `auth` may exercise intrusive powers over `target`.
+///
+/// Peers and superiors are out of reach: an Admin cannot moderate, reset, ban or
+/// delete another Admin, and cannot touch an Owner at all.
+pub(crate) fn may_act_on(auth: &Auth, target: &UserRow) -> bool {
+    // Out of sight is out of reach.
+    if !appears_to(auth, target) {
+        return false;
+    }
+    // An Owner outranks everyone, so the peer rule below would otherwise stop
+    // them acting on themselves; they still may not edit their own role.
+    if auth.tier == Tier::Owner {
+        return target.id != auth.user_id;
+    }
+    // Peers and superiors are out of reach in both directions.
+    !target.tier.at_least(auth.tier)
+}
+
 /// `GET /api/admin/users` — search, filter, page.
-pub fn users(app: &App, request: &Request) -> Result<Response, ApiError> {
+pub fn users(app: &App, request: &Request, auth: Option<&Auth>) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
     let page = Page::from(request);
     let status = request.query_param("status").unwrap_or_default();
     let mut rows: Vec<Value> = app
         .store
         .users
         .iter()
+        .filter(|user| appears_to(auth, user))
         .filter(|user| page.query.is_empty() || user.username.to_lowercase().contains(&page.query))
         .filter(|user| match status.as_str() {
             "banned" => user.banned,
@@ -84,10 +117,10 @@ pub fn moderate_user(
     let Some(target) = app.store.user(user_id) else {
         return Err(ApiError::not_found("пользователь не найден"));
     };
-    // An Admin can never touch a peer or a superior. The check is tier-based,
-    // on the server, and does not reveal which tier the target holds: the
-    // answer is the same whatever the reason.
-    if target.tier.at_least(auth.tier) {
+    // An Owner does not exist to an Admin, and nobody below Owner may touch a
+    // peer or a superior. The answer is the same whatever the reason, so the
+    // refusal cannot be used to probe who holds which tier.
+    if !may_act_on(auth, target) {
         app.audit_denied(
             auth,
             "admin.user.moderate",
@@ -188,7 +221,7 @@ pub fn reset_user(
     let Some(target) = app.store.user(user_id) else {
         return Err(ApiError::not_found("пользователь не найден"));
     };
-    if target.tier.at_least(auth.tier) {
+    if !may_act_on(auth, target) {
         app.audit_denied(
             auth,
             "admin.user.reset",
@@ -226,7 +259,13 @@ pub fn delete_user(
     let Some(target) = app.store.user(id) else {
         return Err(ApiError::not_found("пользователь не найден"));
     };
-    if target.tier == forgebrain_permissions::Tier::Owner && app.store.owner_count() <= 1 {
+    // An Admin cannot delete an Owner: for them the account does not exist.
+    if !appears_to(auth, target) {
+        return Err(ApiError::not_found("пользователь не найден"));
+    }
+    // Even an Owner cannot remove the last one, which would leave the
+    // deployment unadministrable for good.
+    if target.tier == Tier::Owner && app.store.owner_count() <= 1 {
         return Err(ApiError::unprocessable("нельзя удалить последнего Owner"));
     }
     let name = target.username.clone();
@@ -344,7 +383,7 @@ pub fn revoke_session(
         .map_err(|error| ApiError::bad_request(error.message))?;
     let user_id = number(&body, "user_id")?;
     if let Some(user) = app.store.user(user_id) {
-        if user.tier.at_least(auth.tier) {
+        if !appears_to(auth, user) || (user.id != auth.user_id && !may_act_on(auth, user)) {
             return Err(ApiError::forbidden("недостаточно прав для этого аккаунта"));
         }
     }
@@ -422,7 +461,8 @@ pub fn switch_ai(
 }
 
 /// `GET /api/admin/audit`
-pub fn audit(app: &App, request: &Request) -> Response {
+pub fn audit(app: &App, request: &Request, auth: Option<&Auth>) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
     let page = Page::from(request);
     let action = request.query_param("action");
     let actor = request
@@ -432,6 +472,10 @@ pub fn audit(app: &App, request: &Request) -> Response {
         .store
         .audit_page(action.as_deref(), actor, 5_000)
         .into_iter()
+        // The trail names accounts. For an Admin, every row written by or about
+        // an Owner is dropped, so the log cannot be used to find them after the
+        // user list has been closed off.
+        .filter(|row| auth.tier == Tier::Owner || !mentions_an_owner(app, row))
         .filter(|row| {
             page.query.is_empty()
                 || row.action.to_lowercase().contains(&page.query)
@@ -440,5 +484,17 @@ pub fn audit(app: &App, request: &Request) -> Response {
         })
         .map(|row| row.to_value())
         .collect();
-    Response::json(&super::paged(rows, &page))
+    Ok(Response::json(&super::paged(rows, &page)))
+}
+
+/// Whether an audit row was written by or about an Owner.
+fn mentions_an_owner(app: &App, row: &crate::store::AuditRow) -> bool {
+    app.store
+        .user(row.actor)
+        .is_some_and(|user| user.tier == Tier::Owner)
+        || app
+            .store
+            .users
+            .iter()
+            .any(|user| user.tier == Tier::Owner && user.id.to_string() == row.target)
 }

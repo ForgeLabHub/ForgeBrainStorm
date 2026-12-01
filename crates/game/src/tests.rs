@@ -1008,3 +1008,131 @@ fn standings_are_sorted_by_score() {
     assert_eq!(standings[1].0, "carol");
     assert_eq!(standings[2].0, "alice");
 }
+
+// ── Bots ────────────────────────────────────────────────────
+
+#[test]
+fn a_lobby_fills_with_bots_up_to_the_requested_seats() {
+    let mut lobby = Session::new("BOT001", 1, SessionSettings::for_mode(Mode::Classic), 7);
+    lobby.join(Some(1), "s-host", "host").expect("join host");
+    // The host asked for four seats in total: three bots join.
+    assert_eq!(lobby.add_lobby_bots(4), 3);
+    assert_eq!(lobby.bot_count(), 3);
+    assert_eq!(lobby.seated().count(), 4);
+    // Asking for fewer than already seated adds nothing.
+    assert_eq!(lobby.add_lobby_bots(2), 0);
+}
+
+#[test]
+fn a_bot_occupies_a_real_seat_and_is_visible_as_one() {
+    let mut lobby = Session::new("BOT002", 1, SessionSettings::for_mode(Mode::Classic), 7);
+    lobby.add_bot().expect("bot");
+    let seat = lobby.players.first().expect("seat");
+    assert!(seat.bot.is_some());
+    assert_eq!(seat.user_id, None);
+    assert!(seat.sid.starts_with("bot:"));
+    // The wire shape flags it so the client can style the row, and nothing else.
+    let value = seat.to_value(0);
+    assert!(value.get("bot").as_bool().unwrap_or(false));
+}
+
+#[test]
+fn bots_are_capped_per_room() {
+    let mut lobby = Session::new("BOT003", 1, SessionSettings::for_mode(Mode::Classic), 7);
+    lobby.settings.max_players = 100;
+    lobby.send_bot(bots::MAX_BOTS_PER_ROOM + 10);
+    assert_eq!(lobby.bot_count(), bots::MAX_BOTS_PER_ROOM);
+}
+
+#[test]
+fn a_full_room_refuses_bots() {
+    let mut lobby = Session::new("BOT004", 1, SessionSettings::for_mode(Mode::Classic), 7);
+    lobby.settings.max_players = 2;
+    lobby.join(Some(1), "s-a", "a").expect("join a");
+    lobby.join(Some(2), "s-b", "b").expect("join b");
+    assert_eq!(lobby.send_bot(5), 0);
+}
+
+#[test]
+fn staff_can_send_bots_into_a_running_game() {
+    let mut live = session();
+    let before = live.seated().count();
+    // The game is already playing: a lobby-only action would refuse here.
+    assert_eq!(live.phase, Phase::Playing);
+    assert_eq!(live.send_bot(2), 2);
+    assert_eq!(live.seated().count(), before + 2);
+}
+
+#[test]
+fn bots_come_and_go_without_disturbing_humans() {
+    let mut live = session();
+    live.send_bot(3);
+    let humans = live.seated().filter(|p| p.bot.is_none()).count();
+    assert_eq!(humans, 3);
+    assert!(live.remove_bot());
+    assert_eq!(live.bot_count(), 2);
+    assert_eq!(live.clear_bots(), 2);
+    assert_eq!(live.bot_count(), 0);
+    assert_eq!(live.seated().count(), 3, "humans are untouched");
+    // Clearing an empty pen changes nothing.
+    assert_eq!(live.clear_bots(), 0);
+    assert!(!live.remove_bot());
+}
+
+#[test]
+fn a_bot_answers_through_the_same_door_as_a_human() {
+    let mut live = session();
+    live.send_bot(1);
+    let sid = live
+        .players
+        .iter()
+        .find(|p| p.bot.is_some())
+        .expect("bot")
+        .sid
+        .clone();
+    let slot = live.bot_choice(&sid).expect("choice");
+
+    // Not before its moment: the bot must wait like anyone else.
+    let early = live.bots_ready_to_answer(0);
+    assert!(!early.contains(&sid) || slot < 4);
+
+    // At the buzzer every seated bot has answered.
+    let buzzer = live.now + live.settings.timer_secs;
+    for ready in live.bots_ready_to_answer(buzzer) {
+        let choice = live.bot_choice(&ready).expect("choice");
+        live.answer(&ready, choice, buzzer).expect("bot answered");
+    }
+    assert!(live
+        .players
+        .iter()
+        .filter(|p| p.bot.is_some())
+        .all(|p| p.answered));
+}
+
+#[test]
+fn a_bot_never_answers_while_the_room_is_paused() {
+    let mut live = session();
+    live.send_bot(2);
+    live.pause();
+    let buzzer = live.now + live.settings.timer_secs + 100;
+    assert!(live.bots_ready_to_answer(buzzer).is_empty());
+}
+
+#[test]
+fn a_bot_never_answers_before_the_game_starts() {
+    let mut lobby = Session::new("BOT005", 1, SessionSettings::for_mode(Mode::Classic), 7);
+    lobby.add_bot().expect("bot");
+    assert!(lobby.bots_ready_to_answer(1_000).is_empty());
+}
+
+#[test]
+fn bots_survive_a_lobby_staying_until_the_game_starts() {
+    let mut lobby = Session::new("BOT006", 1, SessionSettings::for_mode(Mode::Classic), 7);
+    lobby.add_lobby_bots(3);
+    assert_eq!(lobby.seated().count(), 3);
+    lobby
+        .start(vec![question("Один?", 0), question("Два?", 1)])
+        .expect("start");
+    assert_eq!(lobby.bot_count(), 3, "bots are seated players, not filler");
+    assert!(lobby.seated().all(|p| !p.answered));
+}
