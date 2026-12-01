@@ -2,10 +2,12 @@
 
 pub mod admin;
 pub mod ai;
+pub mod applications;
 pub mod auth;
 pub mod health;
 pub mod leaderboard;
 pub mod owner;
+pub mod owner_panel;
 pub mod profile;
 pub mod rooms;
 

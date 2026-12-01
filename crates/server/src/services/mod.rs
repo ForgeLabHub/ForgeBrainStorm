@@ -9,3 +9,6 @@ pub mod question_bank;
 pub mod questions;
 pub mod registry;
 pub mod round;
+pub mod applications;
+pub mod ghost;
+pub mod owner_dashboard;
