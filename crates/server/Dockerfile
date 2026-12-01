@@ -18,12 +18,11 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 # have to be readable too. The lockfile then matches exactly as committed, so no
 # re-resolution (and no registry round-trip) is needed.
 #
-# The legacy crates are members even though this image does not ship them:
-# `crates/server` depends on `forgebrain-ai`, which depends on `forgebrain-domain`
-# and `forgebrain-storage`; cargo loads every manifest in the graph before it
-# decides what to build. Omitting any one of them fails with "failed to load
-# manifest for workspace member".
-COPY crates/server/Cargo.toml crates/server/Cargo.toml
+# `ai`, `domain`, `protocol` and `storage` are workspace members even though this
+# image never compiles them: cargo loads every member manifest before it decides
+# what to build, and omitting one fails with "failed to load manifest for
+# workspace member". `crates/server` is *not* here — it is excluded from the
+# workspace (see ARCHITECTURE.md), so cargo never looks at it.
 COPY crates/ai/Cargo.toml crates/ai/Cargo.toml
 COPY crates/domain/Cargo.toml crates/domain/Cargo.toml
 COPY crates/protocol/Cargo.toml crates/protocol/Cargo.toml
@@ -40,8 +39,8 @@ COPY xtask/Cargo.toml xtask/Cargo.toml
 
 # Warm the registry so a change to the runtime code does not re-download ~400
 # crates. `cargo fetch --locked` reads the lockfile and downloads what *all*
-# workspace members need, including the legacy crates the image never compiles —
-# which is what makes the line below sufficient once the real sources arrive.
+# workspace members need, including the ones this image never compiles — which is
+# what makes the line below sufficient once the real sources arrive.
 #
 # Deliberately not `cargo build` here. Building the binary from stubs would
 # compile `crates/app` and its siblings against the empty `lib.rs` files, and
@@ -49,16 +48,15 @@ COPY xtask/Cargo.toml xtask/Cargo.toml
 # the final build step). Nothing between here and the final step compiles the
 # runtime crates.
 RUN set -eu; \
-    for crate in ai domain protocol storage server app frontend game json \
+    for crate in ai domain protocol storage app frontend game json \
         operator permissions powers proto; do \
         mkdir -p "crates/$crate/src" && : > "crates/$crate/src/lib.rs"; \
-        if [ "$crate" = server ] || [ "$crate" = app ]; then \
+        if [ "$crate" = app ]; then \
             echo "fn main() {}" > "crates/$crate/src/main.rs"; \
         fi; \
     done; \
-    mkdir -p xtask/src crates/server/benches; \
+    mkdir -p xtask/src; \
     echo "fn main() {}" > xtask/src/main.rs; \
-    echo "fn main() {}" > crates/server/benches/performance.rs; \
     cargo fetch --locked
 
 # The wasm client embeds the power icons from `web/public/icons/` with
