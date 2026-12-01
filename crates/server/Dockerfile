@@ -12,11 +12,22 @@ FROM rust:1.89-slim AS builder
 
 WORKDIR /build
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY xtask/Cargo.toml xtask/Cargo.toml
 
-# Every workspace member's manifest has to be present: cargo resolves the whole
-# graph even when it only builds one package.
-COPY crates/server/Cargo.toml crates/server/Cargo.toml
+# Trim the workspace to the runtime crates only. The manifests of the legacy
+# crates (server, ai, storage, domain, protocol) pull in axum, sqlx and their
+# transitive dependencies, which the runtime never links; building this image
+# should not need the network for a single one of them. CI's `rust` job still
+# builds and tests the full workspace — this file only has to produce a working
+# server image.
+#
+# `sed` is already in the base image: a python heredoc would need the interpreter.
+RUN sed -i '/^members = \[/,/^\]/c\
+members = [\
+    "crates/json", "crates/permissions", "crates/powers", "crates/operator",\
+    "crates/game", "crates/proto", "crates/frontend", "crates/app", "xtask",\
+]' Cargo.toml \
+    && grep -A3 '^members' Cargo.toml
+
 COPY crates/app/Cargo.toml crates/app/Cargo.toml
 COPY crates/frontend/Cargo.toml crates/frontend/Cargo.toml
 COPY crates/game/Cargo.toml crates/game/Cargo.toml
@@ -25,30 +36,25 @@ COPY crates/operator/Cargo.toml crates/operator/Cargo.toml
 COPY crates/permissions/Cargo.toml crates/permissions/Cargo.toml
 COPY crates/powers/Cargo.toml crates/powers/Cargo.toml
 COPY crates/proto/Cargo.toml crates/proto/Cargo.toml
-COPY crates/ai/Cargo.toml crates/ai/Cargo.toml
-COPY crates/domain/Cargo.toml crates/domain/Cargo.toml
-COPY crates/protocol/Cargo.toml crates/protocol/Cargo.toml
-COPY crates/storage/Cargo.toml crates/storage/Cargo.toml
+COPY xtask/Cargo.toml xtask/Cargo.toml
 
 # Compile the dependency graph once against stub sources, so edits to the real
-# code do not invalidate ~400 crates. Every member needs its stub, including the
-# legacy ones: their manifests are workspace members, so cargo expects a target
-# for each.
-RUN for crate in ai domain protocol storage server app frontend game json \
-        operator permissions powers proto; do \
+# code do not invalidate ~400 crates.
+#
+# The lockfile still lists the legacy crates, but they are no longer workspace
+# members here, so cargo ignores them — and, more importantly, ignores their
+# dependencies.
+RUN set -eu; \
+    for crate in app frontend game json operator permissions powers proto; do \
         mkdir -p "crates/$crate/src" && : > "crates/$crate/src/lib.rs"; \
-    done \
-    && mkdir -p xtask/src \
-    && echo "fn main() {}" > xtask/src/main.rs \
-    && echo "fn main() {}" > crates/server/src/main.rs \
-    && echo "fn main() {}" > crates/app/src/main.rs \
-    && mkdir -p crates/server/benches \
-    && echo "fn main() {}" > crates/server/benches/performance.rs \
-    && cargo build --release -p forgebrain \
-    && rm -rf crates/*/src
+    done; \
+    echo "fn main() {}" > crates/app/src/main.rs; \
+    mkdir -p xtask/src; \
+    echo "fn main() {}" > xtask/src/main.rs; \
+    cargo build --release --bin forgebrain
 
-# The real sources. `COPY` can restore older mtimes, and cargo would then treat
-# the stub artifacts as fresh, so drop them before the second build.
+# The real sources for the runtime. The legacy crates keep their stubs, so a
+# cargo `--bin forgebrain` build never pulls their (heavy, unused) dependencies.
 COPY crates/app/src/ crates/app/src/
 COPY crates/frontend/src/ crates/frontend/src/
 COPY crates/game/src/ crates/game/src/
@@ -57,7 +63,11 @@ COPY crates/operator/src/ crates/operator/src/
 COPY crates/permissions/src/ crates/permissions/src/
 COPY crates/powers/src/ crates/powers/src/
 COPY crates/proto/src/ crates/proto/src/
-RUN cargo clean --release -p forgebrain && cargo build --release -p forgebrain
+# `COPY` restores the sources' original mtimes, so cargo can consider the stub
+# artefacts fresh. Drop only this package's artefacts and rebuild for real.
+RUN touch crates/app/src/main.rs \
+    && cargo clean --release -p forgebrain-app \
+    && cargo build --release --bin forgebrain
 
 # The web client. Built from the same sources in the same image, so the wasm and
 # the server always match; no prebuilt artefact is trusted.
