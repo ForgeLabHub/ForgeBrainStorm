@@ -1296,6 +1296,20 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                                 true
                             }
                         }
+                        // Declared by the domain palette but not wired into the
+                        // server yet: report it and refund rather than pretend.
+                        CheatPower::Chaos
+                        | CheatPower::Shield
+                        | CheatPower::Rewind
+                        | CheatPower::Magnet
+                        | CheatPower::Portal
+                        | CheatPower::Overclock
+                        | CheatPower::Phantom
+                        | CheatPower::Curse
+                        | CheatPower::Crown
+                        | CheatPower::Reroll
+                        | CheatPower::Decoy
+                        | CheatPower::Nova => false,
                     };
 
                     if !applied {
@@ -1961,6 +1975,18 @@ fn cheat_no_effect_message(power: CheatPower) -> &'static str {
         CheatPower::Hijack => "Взять этого игрока не удалось",
         CheatPower::Rewrite => "Вопрос не заменён",
         CheatPower::Freeze | CheatPower::Peek | CheatPower::Hint => "Сейчас это не сработает",
+        CheatPower::Chaos
+        | CheatPower::Shield
+        | CheatPower::Rewind
+        | CheatPower::Magnet
+        | CheatPower::Portal
+        | CheatPower::Overclock
+        | CheatPower::Phantom
+        | CheatPower::Curse
+        | CheatPower::Crown
+        | CheatPower::Reroll
+        | CheatPower::Decoy
+        | CheatPower::Nova => "Эта способность ещё не подключена на сервере",
     }
 }
 
