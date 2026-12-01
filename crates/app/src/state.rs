@@ -715,8 +715,54 @@ impl App {
 
     /// Set a configuration key, returning the previous value.
     pub fn set_config(&mut self, key: &str, value: Value) -> Option<Value> {
+        // The readers of these keys compare against a concrete type, so a
+        // string smuggled in from a console form would silently do nothing
+        // ("true" is not `true`). Coerce to the key's declared shape.
+        let value = coerce_config(key, value);
         self.store.config.insert(key.to_string(), value)
     }
+}
+
+/// Config keys whose readers expect a boolean.
+const BOOLEAN_CONFIG: [&str; 4] = [
+    "maintenance",
+    "registration_open",
+    "chat_enabled",
+    "owner_ghost_default",
+];
+
+/// The value a key really stores, given what a caller sent.
+fn coerce_config(key: &str, value: Value) -> Value {
+    if BOOLEAN_CONFIG.contains(&key) {
+        if let Some(flag) = value.as_bool() {
+            return Value::Bool(flag);
+        }
+        if let Some(text) = value.as_str() {
+            return match text.trim().to_lowercase().as_str() {
+                "true" | "on" | "yes" | "1" => Value::Bool(true),
+                "false" | "off" | "no" | "0" => Value::Bool(false),
+                _ => Value::Bool(false),
+            };
+        }
+        if let Some(number) = value.as_i64() {
+            return Value::Bool(number != 0);
+        }
+        return Value::Bool(false);
+    }
+    if key == "rate_limit_per_minute" {
+        if let Some(number) = value.as_i64() {
+            return Value::from(number);
+        }
+        if let Some(text) = value.as_str() {
+            if let Ok(number) = text.trim().parse::<i64>() {
+                return Value::from(number);
+            }
+        }
+        // An unparseable limit keeps the safe default rather than turning the
+        // limiter off.
+        return Value::from(240);
+    }
+    value
 }
 
 fn load_average() -> (f64, f64, f64) {
@@ -827,6 +873,15 @@ impl ApiError {
         Self {
             status: 429,
             code: "rate_limited",
+            message: message.into(),
+        }
+    }
+
+    /// 503.
+    pub fn service_unavailable(message: impl Into<String>) -> Self {
+        Self {
+            status: 503,
+            code: "maintenance",
             message: message.into(),
         }
     }

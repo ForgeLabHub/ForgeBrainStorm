@@ -21,6 +21,14 @@ use forgebrain_proto::Endpoint;
 use crate::http::{Cookie, Request, Response};
 use crate::state::{ApiError, App, Auth, CSRF_COOKIE, SESSION_COOKIE, SESSION_TTL_SECS};
 
+/// Routes that stay reachable while maintenance mode is on.
+const MAINTENANCE_EXEMPT: [&str; 4] = [
+    "/api/health",
+    "/api/version",
+    "/api/csrf",
+    "/api/auth/login",
+];
+
 /// Route an `/api` request.
 pub fn dispatch(app: &mut App, request: &mut Request) -> Response {
     app.counters
@@ -56,6 +64,26 @@ pub fn dispatch(app: &mut App, request: &mut Request) -> Response {
     else {
         return error_response(app, request, &ApiError::not_found("неизвестный маршрут"));
     };
+    // Maintenance closes the product for everyone below Admin, but must leave
+    // the way in (health, version, csrf, login) open so an operator with a
+    // session can still turn it off.
+    if app
+        .store
+        .config
+        .get("maintenance")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && auth
+            .as_ref()
+            .is_none_or(|auth| !auth.tier.at_least(Tier::Admin))
+        && !MAINTENANCE_EXEMPT.contains(&endpoint.path)
+    {
+        return error_response(
+            app,
+            request,
+            &ApiError::service_unavailable("идут технические работы, зайдите позже"),
+        );
+    }
     // `/api/rooms/:code` handlers read `params`; without this every such route
     // answers 404 even though it matched.
     request.params = params;
@@ -574,11 +602,6 @@ pub mod lobby {
         auth: Option<&Auth>,
     ) -> Result<Response, ApiError> {
         let auth = require_auth(auth)?;
-        if app.store.config.get("maintenance").and_then(Value::as_bool) == Some(true)
-            && !auth.tier.at_least(Tier::Admin)
-        {
-            return Err(ApiError::forbidden("идёт техническое обслуживание"));
-        }
         let body = request.json().unwrap_or(Value::Null);
         let mode = crate::rooms::mode_from(body.get("mode").as_str().unwrap_or("classic"));
         if app.rooms.len() >= MAX_OPEN_ROOMS {
@@ -586,13 +609,22 @@ pub mod lobby {
                 "слишком много открытых комнат, попробуйте позже",
             ));
         }
-        // A room per host at a time keeps the lobby readable.
-        if app
-            .rooms
-            .values()
-            .any(|room| !room.closed && room.session.host_user_id == auth.user_id)
-        {
-            return Err(ApiError::conflict("у вас уже есть открытая комната"));
+        // A room per host at a time keeps the lobby readable. A room the host
+        // has already left is not theirs to be blocked by: an abandoned room
+        // would otherwise lock the account out of the product for good.
+        // The host counts as present while their socket is attached; an
+        // abandoned room stays open for the idle sweep but must not lock the
+        // account out of creating another.
+        let occupied = app.rooms.values().find(|room| {
+            !room.closed
+                && room.session.host_user_id == auth.user_id
+                && room.is_present(auth.user_id)
+        });
+        if let Some(room) = occupied {
+            return Err(ApiError::conflict(format!(
+                "у вас уже есть открытая комната {}",
+                room.code
+            )));
         }
         let questions = body
             .get("questions")
@@ -617,6 +649,9 @@ pub mod lobby {
         // the same questions are replayed rather than silently regenerated.
         room.question_bank = crate::rooms::starter_bank(&topic);
         app.rooms.insert(code.clone(), room);
+        if let Some(user) = app.store.user_mut(auth.user_id) {
+            user.room = code.clone();
+        }
         app.audit_ok(
             auth,
             "room.create",

@@ -90,11 +90,10 @@ impl ToolSpec {
             "description" => self.description,
             "inputSchema" => obj! {
                 "type" => "object",
-                "properties" => obj! {
-                    // The schema is validated in Rust (see `ArgSchema`), so the
-                    // wire form advertises the object shape clients need to
-                    // build a call; field-level rules live in `describe_fields`.
-                },
+                // A client builds its argument form from this, so every
+                // declared field is advertised with its JSON type; the finer
+                // rules (lengths, ranges, choices) are enforced in Rust.
+                "properties" => self.properties_value(),
                 "required" => Value::Array(
                     self.schema.required.iter().map(|key| Value::from(*key)).collect()
                 ),
@@ -106,6 +105,44 @@ impl ToolSpec {
                 "forgebrain/sandbox" => self.touches_sandbox,
             },
         }
+    }
+
+    /// The `properties` object of the MCP `inputSchema`.
+    fn properties_value(&self) -> Value {
+        let mut properties = Value::Object(Default::default());
+        for field in self.schema.fields {
+            let mut spec = obj! {
+                "type" => field.kind.json_type(),
+            };
+            if let Some(choices) = field.choices {
+                spec.set(
+                    "enum",
+                    Value::Array(choices.iter().map(|choice| Value::from(*choice)).collect()),
+                );
+            }
+            if let Some(min) = field.min {
+                // Strings and arrays are bounded by length, numbers by value.
+                let key = if field.kind.is_text() {
+                    "minLength"
+                } else {
+                    "minimum"
+                };
+                spec.set(key, Value::from(min));
+            }
+            if let Some(max) = field.max {
+                let key = if field.kind.is_text() {
+                    "maxLength"
+                } else {
+                    "maximum"
+                };
+                spec.set(key, Value::from(max));
+            }
+            if matches!(field.kind, FieldType::StringArray) {
+                spec.set("items", obj! { "type" => "string" });
+            }
+            properties.set(field.name, spec);
+        }
+        properties
     }
 
     /// Field descriptions for the operator UI (the human-readable half of the
@@ -149,6 +186,21 @@ pub enum FieldType {
 }
 
 impl FieldType {
+    /// JSON Schema type name; `StringArray` is an `array` of `string`.
+    pub const fn json_type(self) -> &'static str {
+        match self {
+            FieldType::String => "string",
+            FieldType::Integer => "integer",
+            FieldType::Bool => "boolean",
+            FieldType::StringArray => "array",
+        }
+    }
+
+    /// True for fields bounded by length rather than by value.
+    pub const fn is_text(self) -> bool {
+        matches!(self, FieldType::String | FieldType::StringArray)
+    }
+
     /// Wire name used by the UI.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1594,6 +1646,70 @@ impl Operator {
 mod tests {
     use super::*;
     use forgebrain_permissions::Tier;
+
+    #[test]
+    fn every_tool_advertises_a_usable_input_schema() {
+        for spec in TOOLS {
+            let descriptor = spec.to_value();
+            let schema = descriptor.get("inputSchema");
+            assert_eq!(schema.get("type").as_str(), Some("object"), "{}", spec.name);
+            let properties = schema.get("properties");
+            assert!(
+                properties.is_object(),
+                "{} has no properties object",
+                spec.name
+            );
+            // Every declared field must appear with a JSON Schema type that a
+            // client can build a form from, and every required field must be
+            // among them.
+            for field in spec.schema.fields {
+                let property = properties.get(field.name);
+                let kind = property.get("type").as_str().unwrap_or_default();
+                assert!(
+                    matches!(kind, "string" | "integer" | "boolean" | "array"),
+                    "{}:{} has wire type {kind:?}",
+                    spec.name,
+                    field.name
+                );
+                assert!(
+                    !spec.schema.required.contains(&field.name) || property.is_object(),
+                    "{}: required field {} is not advertised",
+                    spec.name,
+                    field.name
+                );
+                let bounds = ["minLength", "maxLength", "minimum", "maximum"];
+                for key in bounds {
+                    if !property.get(key).is_null() {
+                        assert!(
+                            property.get(key).as_i64().is_some(),
+                            "{}:{} has a non-numeric {key}",
+                            spec.name,
+                            field.name
+                        );
+                    }
+                }
+                if kind == "array" {
+                    assert_eq!(
+                        property.get("items").get("type").as_str(),
+                        Some("string"),
+                        "{}:{} array items are not strings",
+                        spec.name,
+                        field.name
+                    );
+                }
+            }
+            for required in spec.schema.required {
+                assert!(
+                    spec.schema
+                        .fields
+                        .iter()
+                        .any(|field| field.name == *required),
+                    "{}: required {required} is not a declared field",
+                    spec.name
+                );
+            }
+        }
+    }
 
     /// Test helper: parse a JSON literal into the shared value type.
     fn json(text: &str) -> Value {
