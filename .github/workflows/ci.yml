@@ -204,9 +204,18 @@ jobs:
         run: bash tools/dev/ci-report.sh "docker build" /tmp/docker.log
       - name: Run and probe
         run: |
+          set -o pipefail
+          exec > >(tee /tmp/probe.log) 2>&1
           docker run -d --name forgebrain-ci -p 127.0.0.1:8080:8080 \
             -e FORGEBRAIN_OWNER_PASSWORD=ci-owner-password-1 \
             forgebrain:ci
+          # If the container dies on startup the port probe below only says
+          # "connection refused", so surface the real reason first.
+          sleep 3
+          echo "--- container state:"
+          docker inspect -f 'running={{.State.Running}} exit={{.State.ExitCode}}' forgebrain-ci || true
+          echo "--- container logs:"
+          docker logs forgebrain-ci 2>&1 || true
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
               echo "container healthy"; break
@@ -220,6 +229,12 @@ jobs:
             http://127.0.0.1:8080/app.css
           curl -fsS -o /dev/null -w 'wasm    %{http_code} %{size_download}B\n' \
             http://127.0.0.1:8080/wasm/forgebrain_frontend.wasm
+      - name: Report probe failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "docker probe" /tmp/probe.log
       - name: Container logs
         if: always()
         run: docker logs forgebrain-ci
