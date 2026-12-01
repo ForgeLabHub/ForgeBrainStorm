@@ -24,6 +24,10 @@ jobs:
     name: Rust formatting, build, Clippy and tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
     steps:
       - uses: actions/checkout@v4
       - name: Read the pinned toolchain
@@ -57,20 +61,23 @@ jobs:
           if cargo check --workspace --all-targets --locked > /tmp/check.log 2>&1; then
             exit 0
           fi
-          # The step log cannot be fetched through the API (every attempt ends in
-          # EOF), so park the errors in a secret gist and print the URL.
-          python3 - <<'PY' > /tmp/gist.json
-          import json
-          with open("/tmp/check.log", encoding="utf-8", errors="replace") as handle:
-              body = "".join(handle.readlines()[:120])
-          print(json.dumps({
-              "description": "cargo check output",
-              "public": False,
-              "files": {"check.txt": {"content": body}},
-          }))
-          PY
-          gh api -X POST /gists --input /tmp/gist.json -q .html_url || true
           head -40 /tmp/check.log
+          # Step logs live on a host the reviewer cannot reach, so put the failure
+          # on the PR itself: a comment carries the text, a commit status the
+          # headline. Both are readable through the API.
+          number="$(gh pr view --json number -q .number 2>/dev/null || echo '')"
+          if [ -n "$number" ]; then
+            {
+              printf '`cargo check --workspace --all-targets --locked` failed on %s.\n\n```\n' "$GITHUB_SHA"
+              head -c 60000 /tmp/check.log
+              printf '\n```\n'
+            } > /tmp/body.md
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@/tmp/body.md >/dev/null 2>&1 || true
+          fi
+          summary="$(grep -m1 -E '^error' /tmp/check.log || echo 'cargo check failed')"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state=failure -f context=cargo-check-diag \
+            -f description="$(printf '%s' "$summary" | head -c 130)" >/dev/null 2>&1 || true
           exit 1
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
