@@ -600,7 +600,10 @@ impl CheatPowers {
 
     /// Uses the palette starts the game with.
     pub fn total(&self) -> u16 {
-        CheatPower::ALL.iter().map(|power| u16::from(power.budget())).sum()
+        CheatPower::ALL
+            .iter()
+            .map(|power| u16::from(power.budget()))
+            .sum()
     }
 }
 
@@ -646,7 +649,10 @@ mod tests {
         let mut powers = CheatPowers::new();
         let start: u16 = powers.total();
         assert_eq!(powers.remaining_total(), start);
-        let from_table: u16 = CheatPower::ALL.iter().map(|power| u16::from(power.budget())).sum();
+        let from_table: u16 = CheatPower::ALL
+            .iter()
+            .map(|power| u16::from(power.budget()))
+            .sum();
         assert_eq!(start, from_table);
         // The ceilings never move, the remaining total does.
         let limits = powers.limits_json();

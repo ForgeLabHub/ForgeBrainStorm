@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
+	import { api, describeError } from '$lib/api';
 	import { goto } from '$app/navigation';
 	import SparklesIcon from '$lib/design-system/icons/SparklesIcon.svelte';
 
@@ -41,7 +41,7 @@
 				error = response.error || 'Не удалось зарегистрироваться';
 			}
 		} catch (e: any) {
-			error = e.message || 'Ошибка соединения с сервером';
+			error = describeError(e, 'Не удалось создать аккаунт. Попробуйте снова.');
 		} finally {
 			loading = false;
 		}

@@ -690,7 +690,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthContext) {
                     // snapshot needs the room immutably, the reset needs it mutably.
                     for sid in room.players.keys().cloned().collect::<Vec<_>>() {
                         let outbox = room.players.get(&sid).and_then(|p| p.outbox.clone());
-                        if let (Some(outbox), Some(state)) = (outbox, cheat_state_event(&room, &sid)) {
+                        if let (Some(outbox), Some(state)) =
+                            (outbox, cheat_state_event(&room, &sid))
+                        {
                             hands.push((outbox, state));
                         }
                     }

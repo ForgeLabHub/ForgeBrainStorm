@@ -21,6 +21,11 @@ pub enum AppError {
     #[error("authentication required")]
     Unauthorized,
 
+    /// Wrong username or password. Distinct from [`AppError::Unauthorized`] so
+    /// the login form can say what went wrong instead of "требуется авторизация".
+    #[error("invalid credentials")]
+    InvalidCredentials,
+
     #[error("forbidden: {0}")]
     Forbidden(&'static str),
 
@@ -87,6 +92,11 @@ impl IntoResponse for AppError {
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
                 "Требуется авторизация".to_string(),
+            ),
+            AppError::InvalidCredentials => (
+                StatusCode::UNAUTHORIZED,
+                "invalid_credentials",
+                "Неверный логин или пароль".to_string(),
             ),
             AppError::Forbidden(reason) => (StatusCode::FORBIDDEN, "forbidden", reason.to_string()),
             AppError::NotFound(what) => (

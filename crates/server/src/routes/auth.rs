@@ -134,7 +134,7 @@ async fn login(
 
     let (user_id, stored_hash) = match row {
         Some(r) => r,
-        None => return Err(AppError::Unauthorized),
+        None => return Err(AppError::InvalidCredentials),
     };
 
     let parsed = argon2::PasswordHash::new(&stored_hash)
@@ -143,7 +143,7 @@ async fn login(
         .verify_password(input.password.as_bytes(), &parsed)
         .is_err()
     {
-        return Err(AppError::Unauthorized);
+        return Err(AppError::InvalidCredentials);
     }
 
     let token = create_session(state.db.pool(), user_id, &ip).await?;

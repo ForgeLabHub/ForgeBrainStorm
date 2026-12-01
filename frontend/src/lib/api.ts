@@ -115,13 +115,40 @@ return match ? decodeURIComponent(match[1]) : '';
 async function ensureCsrfCookie(): Promise<string> {
 const existing = csrfToken();
 if (existing) return existing;
-await fetch(`${API_BASE}/api/csrf`, { credentials: 'include' });
+await send('/api/csrf', undefined, '');
 return csrfToken();
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-const send = async (token: string) =>
-fetch(`${API_BASE}${path}`, {
+export class ApiError extends Error {
+constructor(
+message: string,
+readonly status: number,
+readonly code: string
+) {
+super(message);
+this.name = 'ApiError';
+}
+}
+
+/// Message to show a player for any thrown value. Server messages are already
+/// in Russian and specific ("Неверный логин или пароль"), so they win; anything
+/// else falls back instead of printing "Failed to fetch" or "[object Object]".
+export function describeError(e: unknown, fallback = 'Не удалось выполнить запрос'): string {
+if (e instanceof Error && e.message) return e.message;
+if (typeof e === 'string' && e) return e;
+return fallback;
+}
+
+// The network can fail in ways that produce no response at all: the tab woke up
+// offline, the dev server or the reverse proxy dropped the connection. Those must
+// not read the same as "wrong password", so they get their own message.
+async function send(
+path: string,
+options: RequestInit | undefined,
+token: string
+): Promise<Response> {
+try {
+return await fetch(`${API_BASE}${path}`, {
 credentials: 'include',
 headers: {
 'Content-Type': 'application/json',
@@ -130,15 +157,25 @@ headers: {
 },
 ...options,
 });
+} catch {
+throw new ApiError(
+'Нет связи с сервером. Проверьте подключение и попробуйте снова.',
+0,
+'network_error'
+);
+}
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 const method = (options?.method || 'GET').toUpperCase();
-let response = await send(method === 'GET' ? '' : await ensureCsrfCookie());
+let response = await send(path, options, method === 'GET' ? '' : await ensureCsrfCookie());
 
 // The token may have expired between page load and this call.
 if (response.status === 403 && method !== 'GET') {
 const body = await response.clone().json().catch(() => null);
 if (body?.error === 'csrf_error') {
-response = await send(await ensureCsrfCookie());
+response = await send(path, options, await ensureCsrfCookie());
 }
 }
 
@@ -146,7 +183,14 @@ if (!response.ok) {
 const body = await response.json().catch(() => null);
 const raw = body?.error;
 const message = typeof raw === 'string' ? raw : raw?.message;
-throw new Error(message || `HTTP ${response.status}`);
+const code = typeof raw === 'string' ? '' : raw?.code ?? '';
+// A 5xx without our JSON envelope means the request never reached the handler —
+// the proxy answered instead. Say that rather than "HTTP 502".
+const fallback =
+response.status >= 500
+? `Сервер временно недоступен (HTTP ${response.status}). Попробуйте позже.`
+: `Запрос отклонён (HTTP ${response.status}).`;
+throw new ApiError(message || fallback, response.status, code || 'http_error');
 }
 
 return response.json();
