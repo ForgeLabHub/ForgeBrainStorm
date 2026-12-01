@@ -71,10 +71,26 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: bash tools/dev/ci-report.sh "cargo check" /tmp/check.log
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee /tmp/clippy.log
+      - name: Report clippy failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "cargo clippy" /tmp/clippy.log
       - name: Tests
         # Tests that need a live database are #[ignore]d and require DATABASE_URL.
-        run: cargo test --workspace --locked
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked 2>&1 | tee /tmp/test.log
+      - name: Report test failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash tools/dev/ci-report.sh "cargo test" /tmp/test.log
 
   security-audit:
     name: Security audit (cargo audit)
