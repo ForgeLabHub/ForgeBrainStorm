@@ -2,9 +2,11 @@
 
 pub mod admin;
 pub mod ai;
+pub mod applications;
 pub mod auth;
 pub mod health;
 pub mod leaderboard;
+pub mod owner;
 pub mod profile;
 pub mod rooms;
 
@@ -22,6 +24,8 @@ pub fn build_router(state: AppState) -> Router<AppState> {
         .nest("/api/rooms", rooms::routes())
         .nest("/api/ai", ai::routes())
         .nest("/api/profile", profile::routes())
+        .nest("/api/applications", applications::routes())
+        .nest("/api/owner", owner::routes())
         .route(
             "/api/csrf",
             axum::routing::get(crate::security::csrf::csrf_token_handler),

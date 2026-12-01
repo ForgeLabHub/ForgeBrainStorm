@@ -59,6 +59,24 @@ pub struct Player {
     pub hijacked: bool,
     /// Until when a cheater's `blind` keeps this player from answering.
     pub blind_until: Option<Instant>,
+    /// Shield: protects from one incoming cheat ability.
+    pub shield_active: bool,
+    /// Magnet: gains bonus points when others answer correctly.
+    pub magnet_active: bool,
+    /// Decoy: next answer doesn't count (misleads others).
+    pub decoy_active: bool,
+    /// Chaos: exempt from option shuffling until this time.
+    pub chaos_exempt_until: Option<Instant>,
+    /// Overclock: speed bonus multiplier increased until this time.
+    pub overclock_until: Option<Instant>,
+    /// Phantom: actions hidden from notifications until this time.
+    pub phantom_until: Option<Instant>,
+    /// Curse: streak bonus reduced until this time.
+    pub curse_until: Option<Instant>,
+    /// Last answer points (for rewind).
+    pub last_answer_points: Option<i64>,
+    /// Last answer time in milliseconds (for crown).
+    pub last_answer_time_ms: Option<u64>,
     /// This player's own socket. Private events (a hand, hidden options) must
     /// not go through the room broadcast or everyone would see them.
     pub outbox: Option<UnboundedSender<String>>,
@@ -134,6 +152,15 @@ impl Player {
             jinxed: false,
             hijacked: false,
             blind_until: None,
+            shield_active: false,
+            magnet_active: false,
+            decoy_active: false,
+            chaos_exempt_until: None,
+            overclock_until: None,
+            phantom_until: None,
+            curse_until: None,
+            last_answer_points: None,
+            last_answer_time_ms: None,
             outbox: None,
         }
     }
@@ -234,6 +261,15 @@ impl Player {
         self.jinxed = false;
         self.hijacked = false;
         self.blind_until = None;
+        self.shield_active = false;
+        self.magnet_active = false;
+        self.decoy_active = false;
+        self.chaos_exempt_until = None;
+        self.overclock_until = None;
+        self.phantom_until = None;
+        self.curse_until = None;
+        self.last_answer_points = None;
+        self.last_answer_time_ms = None;
         self.power_ups = PowerUp::STARTING_HAND.to_vec();
         self.cheat.reset();
     }
