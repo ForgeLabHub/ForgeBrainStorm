@@ -1,7 +1,22 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "xtask"]
-default-members = ["crates/server"]
+members = [
+    "crates/json",
+    "crates/permissions",
+    "crates/powers",
+    "crates/operator",
+    "crates/game",
+    "crates/proto",
+    "crates/frontend",
+    "crates/app",
+    "crates/server",
+    "crates/ai",
+    "crates/storage",
+    "crates/domain",
+    "crates/protocol",
+    "xtask",
+]
+default-members = ["crates/app"]
 
 [workspace.package]
 version = "0.1.0"

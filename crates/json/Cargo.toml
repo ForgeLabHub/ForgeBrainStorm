@@ -1,0 +1,13 @@
+[package]
+name = "forgebrain-json"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Dependency-free JSON value, parser and canonical serialiser shared by every ForgeBrain crate"
+license.workspace = true
+
+[lib]
+name = "forgebrain_json"
+path = "src/lib.rs"
+
+[dependencies]

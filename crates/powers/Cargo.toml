@@ -1,0 +1,14 @@
+[package]
+name = "forgebrain-powers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The 24 Cheater powers: catalogue, cost/cooldown rules and a pure effect engine"
+license.workspace = true
+
+[lib]
+name = "forgebrain_powers"
+path = "src/lib.rs"
+
+[dependencies]
+forgebrain-json = { path = "../json" }

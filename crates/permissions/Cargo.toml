@@ -1,0 +1,13 @@
+[package]
+name = "forgebrain-permissions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Centralised capability/permission model for ForgeBrain (pure, no I/O, no deps)"
+license.workspace = true
+
+[lib]
+name = "forgebrain_permissions"
+path = "src/lib.rs"
+
+[dependencies]
