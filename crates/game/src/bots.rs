@@ -212,18 +212,6 @@ impl Temper {
             Temper::Versatile => 0,
         }
     }
-
-    /// How much a bot of this temper believes a weak guess. Risky bots guess
-    /// far more often; analysts only when they actually know something.
-    const fn guess_threshold(self) -> u32 {
-        match self {
-            Temper::Calm => 28,
-            Temper::Fast => 45,
-            Temper::Analyst => 18,
-            Temper::Risky => 70,
-            Temper::Versatile => 40,
-        }
-    }
 }
 
 /// Canned avatars a bot may wear.
