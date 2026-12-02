@@ -173,6 +173,10 @@ fn route(
         "/api/me/history" => auth::history(app, request, auth),
         "/api/leaderboard" => Ok(lobby::leaderboard(app)),
         "/api/rooms/bots" => game::room_bots(app, request, auth),
+        "/api/rooms/bots/list" => game::bots_list(app, request, auth),
+        "/api/rooms/bots/update" => game::bots_update(app, request, auth),
+        "/api/rooms/bots/remove" => game::bots_update(app, request, auth),
+        "/api/rooms/bots/autofill" => game::bots_autofill(app, request, auth),
         "/api/rooms" => match request.method.as_str() {
             "POST" => lobby::create_room(app, request, auth),
             _ => Ok(lobby::rooms(app)),

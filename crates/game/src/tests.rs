@@ -1308,7 +1308,26 @@ fn a_paused_room_freezes_every_bot() {
 
 #[test]
 fn a_blinded_bot_misses_the_window_and_returns() {
-    let mut session = bot_session(2, Mode::Classic);
+    // The blind lasts ten seconds, longer than the whole round here, so the
+    // bot never gets a press in: the room clock must skip it and the round must
+    // still end on the timer rather than hang on a blinded seat.
+    let timer = 8;
+    let mut settings = SessionSettings::for_mode(Mode::Classic);
+    settings.timer_secs = timer;
+    let mut session = Session::new("BLIND1", 1, settings, 0xB11D);
+    session.join(Some(1), "s-human", "человек").expect("join");
+    session.add_bot().expect("bot");
+    let questions = (0..3)
+        .map(|index| {
+            Question::new(
+                format!("Вопрос {index}?"),
+                vec!["A".into(), "B".into(), "C".into(), "D".into()],
+                index % 4,
+            )
+            .expect("valid question")
+        })
+        .collect();
+    session.start(questions).expect("start");
     let bot_sid = session
         .players
         .iter()
@@ -1318,21 +1337,37 @@ fn a_blinded_bot_misses_the_window_and_returns() {
     session
         .activate_power("s-human", Power::Blind, Some(&bot_sid), None, 1)
         .expect("blind lands on a bot");
-    let mut blocked = 0;
-    for second in 1..=20u64 {
+    let mut skipped = 0;
+    for second in 1..timer {
         session.tick(second);
-        for sid in session.bots_ready_to_answer(second) {
-            if sid != bot_sid {
-                continue;
-            }
-            if let Some(choice) = session.bot_choice(&sid) {
-                if session.answer(&sid, choice, second) == Err(SessionError::Blinded) {
-                    blocked += 1;
-                }
-            }
+        // The bot is due by the clock but must not be offered to the pump.
+        if session.bots_wanting_answer(second).contains(&bot_sid) {
+            skipped += 1;
+        }
+        assert!(
+            !session.bots_ready_to_answer(second).contains(&bot_sid),
+            "a blinded bot was handed to the room clock at {second}s"
+        );
+        // And even a caller that ignored the filter is refused by the rules.
+        assert_eq!(
+            session.answer(&bot_sid, 0, second),
+            Err(SessionError::Blinded),
+            "the answer of a blinded bot was accepted at {second}s"
+        );
+        if session.remaining() == 0 {
+            session.reveal();
         }
     }
-    assert!(blocked > 0, "the blind had no effect on the bot");
+    assert!(skipped > 0, "the blind never covered a due press");
+    // Once the blind wears off the bot is playable again.
+    session
+        .activate_power("s-human", Power::Steal, Some(&bot_sid), None, 1)
+        .ok();
+    session.tick(30);
+    assert!(
+        !session.is_bot_blinded(&bot_sid, 30),
+        "the blind never expires"
+    );
 }
 
 #[test]
@@ -1387,25 +1422,49 @@ fn every_mode_accepts_bots_and_plays_a_round() {
 
 #[test]
 fn bot_accuracy_bands_keep_a_game_winnable_and_lost() {
-    use crate::bots::{Bot, MAX_SKILL, MIN_SKILL};
+    use crate::bots::{Bot, BotView, Difficulty, Temper, MAX_SKILL, MIN_SKILL};
     // Difficulty is expressed as an accuracy band. A hard bot must still miss,
-    // and an easy bot must still sometimes score.
-    let easy = Bot::new(1, "лёгкий", MIN_SKILL, 50);
-    let hard = Bot::new(2, "сложный", MAX_SKILL, 50);
-    let easy_hits = (0..2_000).filter(|q| easy.is_right(7, *q)).count();
-    let hard_hits = (0..2_000).filter(|q| hard.is_right(7, *q)).count();
+    // and an easy bot must still sometimes score. The bot decides from the
+    // public view only, so a "hit" here means it recognised the option, exactly
+    // as at the table.
+    let options = ["Париж".to_string(), "Лион".to_string()];
+    let view = BotView {
+        question: "Столица Франции?",
+        options: &options,
+        hidden: &[],
+    };
+    let easy = Bot::new(1, "лёгкий", Difficulty::Easy, Temper::Versatile);
+    let hard = Bot::new(2, "сложный", Difficulty::Hard, Temper::Versatile);
+    let expert = Bot::new(3, "эксперт", Difficulty::Expert, Temper::Analyst);
+    let hits = |bot: &Bot| {
+        (0..2_000)
+            .filter(|q| bot.decide(7, *q, &view).slot == 0)
+            .count()
+    };
+    let easy_hits = hits(&easy);
+    let hard_hits = hits(&hard);
+    let expert_hits = hits(&expert);
     assert!(easy_hits > 0, "an easy bot never scores");
     assert!(
-        hard_hits < 2_000,
-        "a hard bot answered every question perfectly"
+        expert_hits < 2_000,
+        "an expert bot answered every question perfectly"
     );
     assert!(hard_hits > easy_hits, "difficulty does not change accuracy");
-    // The band a room hands out covers both ends over a large lobby.
+    assert!(expert_hits >= hard_hits, "expert is not the best band");
+    // A lobby hands out every difficulty, so a big room covers both ends.
+    let levels: Vec<crate::bots::Difficulty> = (0..60)
+        .map(|id| crate::bots::default_difficulty(31, id))
+        .collect();
+    for level in crate::bots::Difficulty::ALL {
+        assert!(
+            levels.contains(&level),
+            "a lobby never seated a {level:?} bot"
+        );
+    }
     let skills: Vec<u8> = (0..200)
         .map(|id| crate::bots::default_skill(31, id))
         .collect();
-    assert!(skills.iter().any(|s| *s <= MIN_SKILL + 8), "no easy bot");
-    assert!(skills.iter().any(|s| *s >= MAX_SKILL - 8), "no hard bot");
+    assert!(skills.iter().all(|s| (MIN_SKILL..=MAX_SKILL).contains(s)));
 }
 
 #[test]
@@ -1536,16 +1595,10 @@ fn a_bot_scores_by_its_own_board_when_options_are_shuffled() {
                 .iter()
                 .position(|original| *original == question_live.correct_index)
                 .unwrap_or(question_live.correct_index);
-            let bot_wanted_right = {
-                let seat = session
-                    .player(&sid)
-                    .expect("seat")
-                    .bot
-                    .clone()
-                    .expect("bot");
-                seat.is_right(session.seed, session.current)
-            };
-            if bot_wanted_right && choice != correct_slot {
+            // What the bot believed it recognised, translated to a slot on its
+            // own board. The engine must read the press the same way.
+            let decision = session.bot_decision(&sid).expect("decision");
+            if decision.confident && choice != correct_slot {
                 mismatches += 1;
             }
             let _ = pressed;
@@ -1625,4 +1678,127 @@ fn a_board_change_goes_only_to_the_seat_it_belongs_to() {
         !targets.contains(&Audience::Player("s-alice".to_string())),
         "chaos hit the caster's own board"
     );
+}
+
+#[test]
+fn a_honest_full_match_rates_each_difficulty() {
+    use crate::bots::{Bot, BotView, Difficulty, Temper};
+    // The bot only ever sees the question text and its own board; the harness
+    // scores it against the key, which the bot never reads. This is the only
+    // place the key and the decision meet.
+    let text = "Столица Франции?";
+    let options = [
+        "Париж".to_string(),
+        "Лион".to_string(),
+        "Марсель".to_string(),
+        "Ницца".to_string(),
+    ];
+    let view = BotView {
+        question: text,
+        options: &options,
+        hidden: &[],
+    };
+    let hits = |difficulty: Difficulty, temper: Temper| {
+        let bot = Bot::new(1, "x", difficulty, temper);
+        (0..2_000)
+            .filter(|q| bot.decide(424242, *q, &view).slot == 0)
+            .count()
+            * 100
+            / 2_000
+    };
+    let easy = hits(Difficulty::Easy, Temper::Versatile);
+    let medium = hits(Difficulty::Medium, Temper::Versatile);
+    let hard = hits(Difficulty::Hard, Temper::Versatile);
+    let expert = hits(Difficulty::Expert, Temper::Versatile);
+    assert!(
+        easy < medium && medium < hard && hard < expert,
+        "bands are not ordered: easy={easy} medium={medium} hard={hard} expert={expert}"
+    );
+    assert!(expert < 100, "an expert answered every question: {expert}%");
+    assert!(easy >= 10, "an easy bot never scores: {easy}%");
+    // Tempers move the same difficulty up and down, not just the timing.
+    let calm = hits(Difficulty::Medium, Temper::Calm);
+    let analyst = hits(Difficulty::Medium, Temper::Analyst);
+    let risky = hits(Difficulty::Medium, Temper::Risky);
+    let fast = hits(Difficulty::Medium, Temper::Fast);
+    assert!(
+        analyst >= risky,
+        "the analyst is weaker than the risk-taker: {analyst} vs {risky}"
+    );
+    assert!(
+        calm > risky,
+        "the calm bot guesses as wildly as the risk-taker: {calm} vs {risky}"
+    );
+    assert!(
+        fast < calm,
+        "temper has no effect on accuracy: {fast} vs {calm}"
+    );
+    eprintln!(
+        "difficulty accuracy: easy {easy}% / medium {medium}% / hard {hard}% / expert {expert}%"
+    );
+    eprintln!(
+        "medium by temper: calm {calm}% / analyst {analyst}% / risky {risky}% / fast {fast}%"
+    );
+}
+
+#[test]
+fn a_second_reveal_does_not_replay_the_last_round() {
+    // The pump reveals when the timer runs out; a late answer can reveal at the
+    // same moment. Both used to run, which played the final round twice and
+    // counted every bot's match twice.
+    let mut session = bot_session(2, Mode::Classic);
+    for _ in 0..session.settings.question_count {
+        session.tick(5);
+        session.reveal();
+    }
+    assert_eq!(session.phase, Phase::Finished);
+    let before: Vec<u32> = session
+        .players
+        .iter()
+        .filter_map(|player| player.bot.as_ref().map(|bot| bot.matches))
+        .collect();
+    let extra = session.reveal();
+    assert!(
+        extra.is_empty(),
+        "a reveal after the final round produced events"
+    );
+    let after: Vec<u32> = session
+        .players
+        .iter()
+        .filter_map(|player| player.bot.as_ref().map(|bot| bot.matches))
+        .collect();
+    assert_eq!(before, after, "the finished match was counted twice");
+    assert_eq!(before, vec![1, 1], "a bot did not record exactly one match");
+}
+
+#[test]
+fn a_finished_match_marks_bot_rows_and_names_winners_once() {
+    let mut session = bot_session(2, Mode::Classic);
+    let mut finished = None;
+    for _ in 0..session.settings.question_count {
+        session.tick(4);
+        for event in session.reveal() {
+            if let Event::Finished { standings } = event {
+                finished = Some(standings);
+            }
+        }
+    }
+    let standings = finished.expect("a finished event");
+    let rows = standings.as_array().expect("rows");
+    assert_eq!(rows.len(), 3, "the table lost a row");
+    let bot_rows = rows
+        .iter()
+        .filter(|row| row.get("bot").as_bool() == Some(true))
+        .count();
+    assert_eq!(bot_rows, 2, "bot rows are not labelled");
+    assert!(
+        rows.iter()
+            .any(|row| row.get("bot").as_bool() != Some(true)),
+        "the human row was labelled a bot"
+    );
+    for row in rows {
+        if row.get("bot").as_bool() == Some(true) {
+            assert!(!row.get("profile").is_null(), "a bot row has no profile");
+        }
+    }
 }

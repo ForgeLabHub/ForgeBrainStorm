@@ -141,7 +141,11 @@ select {
   min-width: 0;
 }
 
-.brand { min-width: 0; }
+/* The brand keeps its size and the nav scrolls: without this the two flex
+   children were equally squeezed and "Forge Brain" rode on top of "Лобби"
+   on a 390px phone. */
+.brand { flex: 0 0 auto; min-width: 0; }
+.sidebar-footer { flex: 0 0 auto; }
 
 .brand-link {
   display: flex;
@@ -563,7 +567,100 @@ select {
 
 .dot--host { color: var(--amber); }
 .dot--shield { color: var(--cyan); }
+/* The bot mark. Deliberately high-contrast and never hidden: a bot must be
+   readable as a bot at a glance, in either theme. */
+.dot--bot {
+  color: var(--bg);
+  background: var(--cyan);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.dot--difficulty { color: var(--text-faint); }
+.player-row--bot .player-name { color: var(--text); }
+/* On a phone the row must stay one line: the name is what matters, so the
+   difficulty tag steps aside and the bot mark stays. Never the other way
+   round — the mark is a promise, the level is a detail. */
+@media (max-width: 430px) {
+  .dot--difficulty { display: none; }
+  .player-avatar { width: 1.4rem; height: 1.4rem; font-size: 0.85rem; }
+}
+.player-id { display: flex; align-items: center; gap: 0.4rem; flex: 1 1 auto; min-width: 0; }
+.player-avatar {
+  flex: 0 0 auto;
+  width: 1.6rem;
+  height: 1.6rem;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+}
+
+/* A bot's avatar is a letter token in a ring: distinct from a human row even
+   before the name is read, and it needs no emoji font to render. */
+.player-avatar--bot {
+  background: transparent;
+  border: 1.5px solid var(--cyan);
+  color: var(--cyan);
+}
 .player-score { font-variant-numeric: tabular-nums; font-weight: 650; color: var(--text-dim); }
+
+/* Bot panel: the host's control surface. Everything wraps, nothing overflows,
+   and the row actions stay at least 36px tall so they are tappable. */
+.bots-panel {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  padding: 0.75rem;
+  display: block;
+  min-width: 0;
+}
+
+.bots-body { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.bots-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; min-width: 0; }
+.bots-head .btn { margin-left: auto; }
+
+.bots-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.bots-controls .input { flex: 1 1 9rem; min-width: 0; }
+
+.bot-list { display: flex; flex-direction: column; gap: 0.35rem; max-height: 18rem; overflow-y: auto; }
+
+.bot-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  min-width: 0;
+}
+
+.bot-ident { display: flex; align-items: center; gap: 0.45rem; min-width: 0; flex-wrap: wrap; }
+.bot-stats { color: var(--text-dim); font-size: 0.8rem; overflow-wrap: anywhere; }
+.bot-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+
+.bot-actions .btn { min-height: 2.25rem; }
+
+@media (min-width: 640px) {
+  .bot-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) auto;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .bot-actions { justify-content: flex-end; }
+}
 
 .chat-log { display: flex; flex-direction: column; gap: 0.2rem; max-height: 12rem; overflow-y: auto; font-size: 0.9rem; }
 .chat-line { overflow-wrap: anywhere; }
@@ -1076,4 +1173,26 @@ html[data-motion="reduced"] *::after,
 /* Print: the question and options only. */
 @media print {
   .fb-sidebar, .meter-strip, .toasts, .sheet-backdrop { display: none !important; }
+}
+
+/* Light theme: the OS setting wins, and the bot mark keeps its contrast
+   because it is the one colour a player must never have to hunt for. */
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f6f7fb;
+    --bg-elev: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #eef1f8;
+    --line: #d7dced;
+    --line-soft: #e4e8f3;
+    --text: #111528;
+    --text-dim: #4b5573;
+    --text-faint: #6b7490;
+    --shadow: 0 18px 40px -24px rgba(17, 21, 40, 0.25);
+    color-scheme: light;
+  }
+
+  .dot--bot { color: #ffffff; background: #0b7285; }
+  .player-row--answered { background: rgba(16, 148, 110, 0.1); }
+  .btn--danger { border-color: rgba(185, 28, 28, 0.45); color: #b91c1c; }
 }

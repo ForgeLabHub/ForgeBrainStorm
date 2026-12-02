@@ -611,6 +611,14 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint::new("GET", "/api/me/history", Capability::ProfileReadSelf),
     Endpoint::new("GET", "/api/powers", Capability::PowerBudgetRead),
     Endpoint::new("POST", "/api/rooms/bots", Capability::BotSummon),
+    // The bot panel: one contract for adding, editing and removing bots.
+    // Every path is served with the caller's own tier checked *and* the room
+    // ownership checked inside the handler, so a host can never reach another
+    // host's room.
+    Endpoint::new("GET", "/api/rooms/bots/list", Capability::BotSummon),
+    Endpoint::new("POST", "/api/rooms/bots/update", Capability::BotSummon),
+    Endpoint::new("POST", "/api/rooms/bots/remove", Capability::BotSummon),
+    Endpoint::new("POST", "/api/rooms/bots/autofill", Capability::BotSummon),
     Endpoint::new(
         "POST",
         "/api/applications",

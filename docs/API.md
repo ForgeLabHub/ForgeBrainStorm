@@ -10,6 +10,7 @@ Complete API reference for ForgeBrainStorm backend.
 
 - [Authentication](#authentication)
 - [Rooms](#rooms)
+- [Bots](#bots)
 - [Leaderboard](#leaderboard)
 - [Profile](#profile)
 - [AI](#ai)
@@ -304,6 +305,90 @@ Get room details by code.
 ```bash
 curl http://localhost:3000/api/rooms/ABC123
 ```
+
+---
+
+## Bots
+
+The bot panel. Every action is a real server call; the roster is never computed
+on the client. A bot is a normal seat that is **always labelled** — it never
+poses as a person, never writes chat as a human and never holds a role.
+
+**Who may manage:** the room's host, and `Admin`/`Owner` in any room. The role is
+read from the stored session, never from the body; `room` is only an address.
+A player in the room may read the roster but not change it.
+
+**Errors** use the standard envelope `{"error": {"code", "message"}}`:
+`403` not allowed, `404` unknown room or bot, `409` closed/locked/finished room,
+duplicate name or no free seat, `400` a field failed validation (message names it).
+
+### GET /api/rooms/bots/list?room=CODE
+
+**Authentication:** required.
+
+```json
+{
+  "ok": true,
+  "room": "NE5YHK",
+  "bots": [
+    {
+      "id": 0, "sid": "bot:0", "name": "Ада", "avatar": "B",
+      "difficulty": "expert", "difficulty_title": "Эксперт",
+      "temper": "analyst", "temper_title": "Аналитик",
+      "skill": 90, "hesitation": 28,
+      "wins": 5, "losses": 7, "matches": 12,
+      "accuracy": 71, "mean_wait_secs": 6, "bot": true
+    }
+  ],
+  "count": 1, "seated": 4, "max_players": 8, "max_bots": 20,
+  "can_manage": true, "autofill": false, "lock": false, "closed": false,
+  "phase": "lobby",
+  "difficulties": [{"id": "easy", "title": "Лёгкий", "accuracy": 40, "hesitation": 68}],
+  "tempers": [{"id": "calm", "title": "Спокойный"}],
+  "avatars": ["A", "B", "C"]
+}
+```
+
+`accuracy`, `mean_wait_secs`, `wins`, `losses`, `matches`, `skill` and
+`hesitation` are omitted for a caller who cannot manage the room: a rival sees
+the same row a human would.
+
+### POST /api/rooms/bots/update
+
+One contract, `action` is the verb.
+
+| `action` | Fields | Effect |
+| --- | --- | --- |
+| `add` | `count` (1–20), `difficulty`, `temper`, `avatar`, `name` | seat new bots; `name`/`avatar` only with `count=1` |
+| `configure` | `bot` (sid), any of `name`, `difficulty`, `temper`, `avatar` | change one bot; only the sent fields change |
+| `remove` | `bot` (sid) | remove one bot |
+| `remove_all` | — | remove every bot |
+| `autofill` | `on` (bool) | switch auto top-up on/off |
+
+```bash
+curl -X POST http://localhost:3000/api/rooms/bots/update \
+  -H "Content-Type: application/json" -H "x-csrf-token: $TOKEN" -b cookies \
+  -d '{"room":"NE5YHK","action":"add","count":2,"difficulty":"hard","temper":"calm"}'
+```
+
+Response: `ok`, `added` (seat ids), `removed`, `bots`, `seated`, `autofill`,
+`profiles` (the full roster, same shape as the list).
+
+### POST /api/rooms/bots/autofill
+
+Top the lobby up to `target` seats with bots. Refused with `409` when
+auto-fill is off for the room. Never exceeds `max_players` or the 20-bot cap.
+
+```bash
+curl -X POST http://localhost:3000/api/rooms/bots/autofill \
+  -H "Content-Type: application/json" -H "x-csrf-token: $TOKEN" -b cookies \
+  -d '{"room":"NE5YHK","target":6}'
+```
+
+**WebSocket sync:** every change is broadcast as `players_updated` plus
+`bots_changed` carrying `epoch`; a client drops a frame whose epoch it already
+has. Staff also receive `bot_report` after each reveal with that bot's live
+numbers (never public).
 
 ---
 

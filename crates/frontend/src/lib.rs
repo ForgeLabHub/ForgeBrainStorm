@@ -586,6 +586,12 @@ pub struct PlayerRow {
     pub disconnected: bool,
     /// Shielded.
     pub shielded: bool,
+    /// True when the seat is driven by a bot, so the row can be labelled.
+    pub bot: bool,
+    /// The bot's avatar token, when it has one.
+    pub avatar: Option<String>,
+    /// The bot's difficulty, when it has one.
+    pub difficulty: Option<String>,
 }
 
 impl PlayerRow {
@@ -601,6 +607,80 @@ impl PlayerRow {
             host: value.get("is_host").as_bool().unwrap_or(false),
             disconnected: value.get("disconnected").as_bool().unwrap_or(false),
             shielded: value.get("shielded").as_bool().unwrap_or(false),
+            // Bots look like players everywhere except this label: they never
+            // pass themselves off as people.
+            bot: value.get("is_bot").as_bool().unwrap_or(false),
+            avatar: value.get("avatar").as_str().map(str::to_string),
+            difficulty: value.get("difficulty").as_str().map(str::to_string),
+        }
+    }
+}
+
+/// One bot in the room panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotRow {
+    /// Seat id (`bot:<n>`), the handle every panel action uses.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Avatar token.
+    pub avatar: String,
+    /// Difficulty id (`easy`, `medium`, `hard`, `expert`).
+    pub difficulty: String,
+    /// Character id (`calm`, `fast`, `analyst`, `risky`, `versatile`).
+    pub temper: String,
+    /// Lifetime accuracy, percent. Zero when the server withheld it.
+    pub accuracy: u8,
+    /// Mean seconds waited before answering.
+    pub mean_wait_secs: u32,
+    /// Matches played.
+    pub matches: u32,
+    /// Matches won.
+    pub wins: u32,
+    /// Matches lost.
+    pub losses: u32,
+}
+
+impl BotRow {
+    fn from_value(value: &Value) -> Self {
+        Self {
+            id: value.get("sid").as_str().unwrap_or_default().to_string(),
+            name: value.get("name").as_str().unwrap_or_default().to_string(),
+            avatar: value.get("avatar").as_str().unwrap_or_default().to_string(),
+            difficulty: value
+                .get("difficulty")
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            temper: value.get("temper").as_str().unwrap_or_default().to_string(),
+            accuracy: value.get("accuracy").as_u64().unwrap_or_default() as u8,
+            mean_wait_secs: value.get("mean_wait_secs").as_u64().unwrap_or_default() as u32,
+            matches: value.get("matches").as_u64().unwrap_or_default() as u32,
+            wins: value.get("wins").as_u64().unwrap_or_default() as u32,
+            losses: value.get("losses").as_u64().unwrap_or_default() as u32,
+        }
+    }
+
+    /// Human title for the difficulty.
+    pub fn difficulty_title(&self) -> &'static str {
+        match self.difficulty.as_str() {
+            "easy" => "лёгкий",
+            "medium" => "средний",
+            "hard" => "сложный",
+            "expert" => "эксперт",
+            _ => "—",
+        }
+    }
+
+    /// Human title for the character.
+    pub fn temper_title(&self) -> &'static str {
+        match self.temper.as_str() {
+            "calm" => "спокойный",
+            "fast" => "быстрый",
+            "analyst" => "аналитик",
+            "risky" => "рискованный",
+            "versatile" => "универсальный",
+            _ => "—",
         }
     }
 }
@@ -749,6 +829,29 @@ pub struct Ui {
     pub booted: bool,
     /// True when the viewport is phone-sized (drives layout hints).
     pub compact: bool,
+    /// Bots in the room, as the server last reported them.
+    pub bots: Vec<BotRow>,
+    /// The bot panel is open.
+    pub bots_open: bool,
+    /// Draft name for the next bot.
+    pub bot_name_draft: String,
+    /// Difficulty picked in the panel.
+    pub bot_difficulty: String,
+    /// Character picked in the panel.
+    pub bot_temper: String,
+    /// Avatar picked in the panel, empty means "let the server choose".
+    pub bot_avatar: String,
+    /// How many bots "add" asks for.
+    pub bot_count: u32,
+    /// Auto-fill switch, mirrored from the server.
+    pub bot_autofill: bool,
+    /// Seat limits, mirrored from the server so the panel cannot ask for too
+    /// many and be refused for no visible reason.
+    pub bot_max_players: usize,
+    /// Bot ceiling from the server.
+    pub bot_max_bots: usize,
+    /// Roster version, so duplicate `bots_changed` frames are ignored.
+    pub bot_epoch: u64,
 }
 
 impl Default for Ui {
@@ -808,6 +911,17 @@ impl Ui {
             register: false,
             booted: false,
             compact: false,
+            bots: Vec::new(),
+            bots_open: false,
+            bot_name_draft: String::new(),
+            bot_difficulty: "medium".to_string(),
+            bot_temper: "versatile".to_string(),
+            bot_avatar: String::new(),
+            bot_count: 1,
+            bot_autofill: false,
+            bot_max_players: 30,
+            bot_max_bots: 20,
+            bot_epoch: 0,
         }
     }
 
@@ -1134,6 +1248,122 @@ impl Ui {
         }
     }
 
+    /// Ask the server for the roster of the current room.
+    fn refresh_bots(&mut self) -> Vec<Effect> {
+        let Some(code) = self.room.clone() else {
+            return Vec::new();
+        };
+        vec![Effect::Http {
+            method: "GET",
+            path: format!("/api/rooms/bots/list?room={code}"),
+            body: None,
+            tag: "bots",
+        }]
+    }
+
+    /// One panel action against one room, with the room code filled in here so
+    /// a view can never address a room by accident.
+    fn bot_call(&mut self, tag: &'static str, body: Value) -> Vec<Effect> {
+        let Some(code) = self.room.clone() else {
+            self.toast("Сначала войдите в комнату", "error");
+            return Vec::new();
+        };
+        let mut body = body;
+        if let Value::Object(map) = &mut body {
+            map.insert("room".to_string(), Value::from(code));
+        }
+        vec![Effect::Http {
+            method: "POST",
+            path: "/api/rooms/bots/update".to_string(),
+            body: Some(body),
+            tag,
+        }]
+    }
+
+    /// Change one bot by seat id: difficulty, character, name or avatar.
+    ///
+    /// Only the field asked for is sent, so one press cannot clobber the rest
+    /// of the profile.
+    fn configure_bot_action(&mut self, sid: &str, field: &str, value: &str) -> Vec<Effect> {
+        let mut body = obj! { "action" => "configure", "bot" => sid.to_string() };
+        if let Value::Object(map) = &mut body {
+            match field {
+                "difficulty" => {
+                    map.insert("difficulty".to_string(), Value::from(value));
+                }
+                "temper" => {
+                    map.insert("temper".to_string(), Value::from(value));
+                }
+                "avatar" => {
+                    map.insert("avatar".to_string(), Value::from(value));
+                }
+                "name" => {
+                    map.insert("name".to_string(), Value::from(value));
+                }
+                _ => return Vec::new(),
+            }
+        }
+        self.bot_call("bots_configure", body)
+    }
+
+    /// Remove one bot by seat id.
+    fn remove_bot_action(&mut self, sid: &str) -> Vec<Effect> {
+        self.bot_call(
+            "bots_remove",
+            obj! { "action" => "remove", "bot" => sid.to_string() },
+        )
+    }
+
+    /// A `bot.<index>.<verb>` command from the panel, e.g. `bot.0.remove`.
+    fn bot_row_action(&mut self, command: &str) -> Vec<Effect> {
+        let mut parts = command.split('.');
+        if parts.next() != Some("bot") {
+            return Vec::new();
+        }
+        let Some(index) = parts.next().and_then(|raw| raw.parse::<usize>().ok()) else {
+            return Vec::new();
+        };
+        let Some(verb) = parts.next() else {
+            return Vec::new();
+        };
+        let Some(row) = self.bots.get(index).cloned() else {
+            return Vec::new();
+        };
+        match verb {
+            "remove" => self.remove_bot_action(&row.id),
+            "difficulty" => {
+                const LEVELS: [&str; 4] = ["easy", "medium", "hard", "expert"];
+                let next = LEVELS
+                    .iter()
+                    .position(|level| *level == row.difficulty)
+                    .map(|position| LEVELS[(position + 1) % LEVELS.len()])
+                    .unwrap_or("medium");
+                self.configure_bot_action(&row.id, "difficulty", next)
+            }
+            "temper" => {
+                const MOODS: [&str; 5] = ["calm", "fast", "analyst", "risky", "versatile"];
+                let next = MOODS
+                    .iter()
+                    .position(|mood| *mood == row.temper)
+                    .map(|position| MOODS[(position + 1) % MOODS.len()])
+                    .unwrap_or("versatile");
+                self.configure_bot_action(&row.id, "temper", next)
+            }
+            "avatar" => {
+                // Walk the safe avatar set; the server refuses anything else.
+                const AVATARS: [&str; 12] =
+                    ["A", "B", "C", "D", "E", "F", "G", "H", "K", "L", "M", "N"];
+                let next = AVATARS
+                    .iter()
+                    .position(|avatar| *avatar == row.avatar)
+                    .map(|position| AVATARS[(position + 1) % AVATARS.len()])
+                    .unwrap_or(AVATARS[0]);
+                self.configure_bot_action(&row.id, "avatar", next)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn submit_form(&mut self, form: &str) -> Vec<Effect> {
         match form {
             "login" => {
@@ -1226,6 +1456,33 @@ impl Ui {
         }
         let mut effects = Vec::new();
         match tag {
+            // The bot panel answers in one shape for every action, so a single
+            // branch keeps the roster in step.
+            "bots" | "bots_add" | "bots_remove" | "bots_configure" | "bots_autofill" => {
+                if let Some(list) = body.get("profiles").as_array() {
+                    self.bots = list.iter().map(BotRow::from_value).collect();
+                }
+                if let Some(list) = body.get("bots").as_array() {
+                    // `list` may be a count for some actions; only arrays carry
+                    // rows.
+                    self.bots = list.iter().map(BotRow::from_value).collect();
+                }
+                if let Some(count) = body.get("bots").as_u64() {
+                    let _ = count;
+                }
+                if body.get("autofill").as_bool().is_some() {
+                    self.bot_autofill = body.get("autofill").as_bool().unwrap_or(false);
+                }
+                if let Some(max) = body.get("max_players").as_u64() {
+                    self.bot_max_players = max as usize;
+                }
+                if let Some(max) = body.get("max_bots").as_u64() {
+                    self.bot_max_bots = max as usize;
+                }
+                if let Some(epoch) = body.get("epoch").as_u64() {
+                    self.bot_epoch = epoch;
+                }
+            }
             "auth" => {
                 let name = body
                     .get("username")
@@ -1405,6 +1662,39 @@ impl Ui {
                     .as_array()
                     .map(|list| list.iter().map(PlayerRow::from_value).collect())
                     .unwrap_or_default();
+            }
+            "bots_changed" => {
+                // Straight from the server: refetch only when the roster is
+                // visible. A duplicate frame with the same epoch is dropped, so
+                // two events for one change cannot double-add rows.
+                let epoch = data.get("epoch").as_u64().unwrap_or(self.bot_epoch + 1);
+                if epoch != self.bot_epoch {
+                    self.bot_epoch = epoch;
+                    if let Some(code) = self.room.clone() {
+                        effects.push(Effect::Http {
+                            method: "GET",
+                            path: format!("/api/rooms/bots/list?room={code}"),
+                            body: None,
+                            tag: "bots",
+                        });
+                    }
+                }
+            }
+            "bot_report" => {
+                // A bot's live numbers, staff only. Updated in place so the
+                // panel does not flicker on every reveal.
+                let sid = data.get("sid").as_str().unwrap_or_default();
+                if let Some(row) = self.bots.iter_mut().find(|row| row.id == sid) {
+                    row.accuracy =
+                        data.get("accuracy").as_u64().unwrap_or(row.accuracy as u64) as u8;
+                    row.mean_wait_secs =
+                        data.get("mean_wait_secs")
+                            .as_u64()
+                            .unwrap_or(row.mean_wait_secs as u64) as u32;
+                    row.matches = data.get("matches").as_u64().unwrap_or(row.matches as u64) as u32;
+                    row.wins = data.get("wins").as_u64().unwrap_or(row.wins as u64) as u32;
+                    row.losses = data.get("losses").as_u64().unwrap_or(row.losses as u64) as u32;
+                }
             }
             "question_emitted" => {
                 let question = data.get("question");
@@ -1667,6 +1957,80 @@ impl Ui {
             "code.apply" => self.update(Msg::ApplyPatch),
             "code.verify" => self.update(Msg::VerifyCode),
             "chat.send" => self.update(Msg::Submit("chat".to_string())),
+            // ---- Bot panel -------------------------------------------------
+            // Every one of these is a real server call. Nothing here computes
+            // a roster locally: the server is the only authority on who sits
+            // at the table.
+            "bots.open" => {
+                self.bots_open = true;
+                self.refresh_bots()
+            }
+            "bots.close" => {
+                self.bots_open = false;
+                Vec::new()
+            }
+            "bots.refresh" => self.refresh_bots(),
+            "bots.add" => self.bot_call(
+                "bots_add",
+                obj! {
+                    "action" => "add",
+                    "count" => self.bot_count,
+                    "difficulty" => self.bot_difficulty.clone(),
+                    "temper" => self.bot_temper.clone(),
+                },
+            ),
+            "bots.add_named" => {
+                let name = self.bot_name_draft.trim().to_string();
+                if name.is_empty() {
+                    self.toast("Введите имя бота", "error");
+                    return Vec::new();
+                }
+                self.bot_call(
+                    "bots_add",
+                    obj! {
+                        "action" => "add",
+                        "count" => 1,
+                        "name" => name,
+                        "difficulty" => self.bot_difficulty.clone(),
+                        "temper" => self.bot_temper.clone(),
+                        "avatar" => self.bot_avatar.clone(),
+                    },
+                )
+            }
+            "bots.remove_all" => self.bot_call("bots", obj! { "action" => "remove_all" }),
+            "bots.difficulty" => {
+                // Cycle easy -> medium -> hard -> expert for the *next* bot.
+                const LEVELS: [&str; 4] = ["easy", "medium", "hard", "expert"];
+                let index = LEVELS
+                    .iter()
+                    .position(|level| *level == self.bot_difficulty)
+                    .unwrap_or(1);
+                self.bot_difficulty = LEVELS[(index + 1) % LEVELS.len()].to_string();
+                Vec::new()
+            }
+            "bots.count" => {
+                let next = match self.bot_count {
+                    1 => 2,
+                    2 => 3,
+                    3 => 5,
+                    _ => 1,
+                };
+                self.bot_count = next.min(self.bot_max_bots as u32);
+                Vec::new()
+            }
+            "bots.autofill" => {
+                let on = !self.bot_autofill;
+                self.bot_autofill = on;
+                self.bot_call(
+                    "bots_autofill_toggle",
+                    obj! { "action" => "autofill", "on" => on },
+                )
+            }
+            "bots.fill" => self.bot_call(
+                "bots_autofill",
+                obj! { "target" => self.bot_max_players.max(2) },
+            ),
+            _ if action.starts_with("bot.") => self.bot_row_action(action),
             _ => Vec::new(),
         }
     }

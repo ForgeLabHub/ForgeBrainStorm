@@ -2,6 +2,7 @@
 //! on a live room (room control, question editing, state edits, powers, ghost
 //! mode, world pause, rewrite, chronicle, rollback).
 
+use forgebrain_game::bots::{Difficulty as BotsDifficulty, Temper as BotsTemper};
 use forgebrain_game::{Event, Phase, Question};
 use forgebrain_json::{obj, Value};
 use forgebrain_powers::Power;
@@ -712,5 +713,419 @@ pub fn deploy_bots(
         "ok" => true,
         "added" => total,
         "rooms" => Value::Array(per_room),
+    }))
+}
+
+/// Who may drive the bot panel of a room, and with what scope.
+///
+/// The decision is made here, on the server, from the stored session and the
+/// room's own host field. Nothing the client sends is trusted: a `room` code is
+/// only an address, never a permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BotRights {
+    /// Owns the room: may do anything to its bots.
+    Host,
+    /// Admin or Owner: may act in any room.
+    Staff,
+}
+
+/// Resolve the caller's rights over one room's bots.
+fn bot_rights(auth: &Auth, room: &crate::rooms::Room) -> Result<BotRights, ApiError> {
+    // Tier is read from the stored account, never from the request body.
+    if auth.tier.at_least(forgebrain_permissions::Tier::Admin) {
+        return Ok(BotRights::Staff);
+    }
+    if room.session.host_user_id == auth.user_id {
+        return Ok(BotRights::Host);
+    }
+    Err(ApiError::forbidden(
+        "управлять ботами может хозяин комнаты, администратор или владелец",
+    ))
+}
+
+/// The room a bot action addresses, with the caller's rights already settled.
+fn bot_room<'a>(
+    app: &'a mut App,
+    auth: &Auth,
+    code: &str,
+) -> Result<(BotRights, &'a mut crate::rooms::Room), ApiError> {
+    let code = code.trim().to_uppercase();
+    let Some(room) = app.rooms.get_mut(&code) else {
+        return Err(ApiError::not_found("комната не найдена"));
+    };
+    let rights = bot_rights(auth, room)?;
+    Ok((rights, room))
+}
+
+/// A room that has stopped taking new seats, whatever the caller's rights are.
+fn refuse_finished(room: &crate::rooms::Room) -> Result<(), ApiError> {
+    if room.closed || room.session.phase == Phase::Finished {
+        return Err(ApiError::conflict("комната закрыта"));
+    }
+    if room.locked {
+        return Err(ApiError::conflict("комната заблокирована"));
+    }
+    Ok(())
+}
+
+/// Turn request text into a difficulty, or a 400 that names the field.
+fn parse_difficulty(raw: &str) -> Result<BotsDifficulty, ApiError> {
+    BotsDifficulty::parse(raw)
+        .ok_or_else(|| ApiError::bad_request("сложность: easy, medium, hard или expert"))
+}
+
+/// Turn request text into a temper, or a 400 that names the field.
+fn parse_temper(raw: &str) -> Result<BotsTemper, ApiError> {
+    BotsTemper::parse(raw)
+        .ok_or_else(|| ApiError::bad_request("характер: calm, fast, analyst, risky или versatile"))
+}
+
+/// `GET /api/rooms/bots/list` — the panel state for one room.
+///
+/// Returns the bots with their profiles and the room's own limits, so the
+/// client never has to guess what the server will accept.
+pub fn bots_list(
+    app: &mut App,
+    request: &Request,
+    auth: Option<&Auth>,
+) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
+    let code = request
+        .query_param("room")
+        .map(|value| value.trim().to_uppercase())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::bad_request("поле «room» обязательно"))?;
+    let Some(room) = app.rooms.get(&code) else {
+        return Err(ApiError::not_found("комната не найдена"));
+    };
+    // Reading the roster is part of playing (everyone sees the seats); the
+    // detailed numbers are not, so they are gated separately.
+    let detailed = bot_rights(auth, room).is_ok();
+    let bots: Vec<Value> = room
+        .session
+        .bot_profiles()
+        .into_iter()
+        .map(|profile| {
+            if detailed {
+                return profile;
+            }
+            // A rival sees the same row a human would: name, avatar, seat and
+            // difficulty, but never the bot's numbers.
+            obj! {
+                "id" => profile.get("id").clone(),
+                "sid" => profile.get("sid").clone(),
+                "name" => profile.get("name").clone(),
+                "avatar" => profile.get("avatar").clone(),
+                "difficulty" => profile.get("difficulty").clone(),
+                "difficulty_title" => profile.get("difficulty_title").clone(),
+                "bot" => true,
+            }
+        })
+        .collect();
+    Ok(Response::json(&obj! {
+        "ok" => true,
+        "room" => code.clone(),
+        "bots" => Value::Array(bots),
+        "count" => room.session.bot_count(),
+        "seated" => room.session.seated_count(),
+        "max_players" => room.session.settings.max_players,
+        "max_bots" => forgebrain_game::bots::MAX_BOTS_PER_ROOM,
+        "can_manage" => detailed,
+        "autofill" => room.autofill_bots,
+        "lock" => room.locked,
+        "closed" => room.closed,
+        "phase" => room.session.phase.as_str(),
+        "difficulties" => Value::Array(
+            BotsDifficulty::ALL
+                .iter()
+                .map(|level| obj! {
+                    "id" => level.as_str(),
+                    "title" => level.title(),
+                    "accuracy" => level.base_accuracy(),
+                    "hesitation" => level.base_hesitation(),
+                })
+                .collect(),
+        ),
+        "tempers" => Value::Array(
+            BotsTemper::ALL
+                .iter()
+                .map(|temper| obj! { "id" => temper.as_str(), "title" => temper.title() })
+                .collect(),
+        ),
+        "avatars" => Value::Array(
+            forgebrain_game::bots::AVATARS
+                .iter()
+                .map(|avatar| Value::from(*avatar))
+                .collect(),
+        ),
+    }))
+}
+
+/// `POST /api/rooms/bots/update` — add, edit, remove, or toggle auto-fill.
+///
+/// One contract for the whole panel: `action` is the verb, everything else is
+/// the arguments for that verb. Every branch re-checks the caller's rights and
+/// the room's state; a refused action changes nothing. The room borrow is
+/// dropped before anything is delivered, so events can never be queued against
+/// a room that was edited halfway through.
+pub fn bots_update(
+    app: &mut App,
+    request: &Request,
+    auth: Option<&Auth>,
+) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
+    let code = text(&body, "room")?.to_uppercase();
+    let action = text(&body, "action")?;
+    let mut audit = String::from("room.bots.");
+    audit.push_str(&action);
+
+    // Everything the branch needs, computed under one borrow.
+    enum Outcome {
+        Changed { added: Vec<String>, removed: usize },
+        Unchanged,
+    }
+    let outcome = {
+        let (rights, room) = bot_room(app, auth, &code)?;
+        match action.as_str() {
+            "add" => {
+                refuse_finished(room)?;
+                let count = body
+                    .get("count")
+                    .as_i64()
+                    .map(|n| n.clamp(1, MAX_BOTS_PER_REQUEST as i64) as usize)
+                    .unwrap_or(1);
+                let difficulty = match body.get("difficulty").as_str() {
+                    Some(raw) => Some(parse_difficulty(raw)?),
+                    None => None,
+                };
+                let temper = match body.get("temper").as_str() {
+                    Some(raw) => Some(parse_temper(raw)?),
+                    None => None,
+                };
+                let avatar = body.get("avatar").as_str();
+                let name = opt_text(&body, "name");
+                if count > 1 && (name.is_some() || avatar.is_some()) {
+                    return Err(ApiError::bad_request(
+                        "имя и аватар задаются для одного бота",
+                    ));
+                }
+                // Validate the whole request before touching the roster, so a
+                // typo is a 400 that names the field, never a confusing
+                // "no room left". The order matters: shape, then identity, then
+                // capacity.
+                if let Some(avatar) = avatar {
+                    if !forgebrain_game::bots::AVATARS.contains(&avatar) {
+                        return Err(ApiError::bad_request("аватар вне безопасного набора"));
+                    }
+                }
+                if let Some(name) = &name {
+                    let name = name.trim();
+                    if name.is_empty() || name.chars().count() > 24 {
+                        return Err(ApiError::bad_request("имя бота: 1–24 символа"));
+                    }
+                    let taken = room
+                        .session
+                        .players
+                        .iter()
+                        .any(|player| player.name.eq_ignore_ascii_case(name));
+                    if taken {
+                        return Err(ApiError::conflict("имя уже занято в этой комнате"));
+                    }
+                    if room.session.seated_count() >= room.session.settings.max_players {
+                        return Err(ApiError::conflict("в комнате нет свободных мест для бота"));
+                    }
+                }
+                let mut added = Vec::new();
+                for _ in 0..count {
+                    let level = difficulty
+                        .unwrap_or_else(|| BotsDifficulty::ALL[room.session.bot_count() % 4]);
+                    let mood = temper.unwrap_or(BotsTemper::Versatile);
+                    // A name is taken from the palette unless one was asked for,
+                    // and the palette skips names already at the table, so two
+                    // bots in one room never share a label.
+                    let wanted = match &name {
+                        Some(name) => name.clone(),
+                        None => room.session.free_bot_name(),
+                    };
+                    match room.session.add_bot_with(&wanted, level, mood, avatar) {
+                        Some(sid) => added.push(sid),
+                        None => {
+                            if added.is_empty() {
+                                // Say which ceiling was hit; both are 409.
+                                let reason = if room.session.bot_count()
+                                    >= forgebrain_game::bots::MAX_BOTS_PER_ROOM
+                                {
+                                    "достигнут предел ботов в комнате"
+                                } else {
+                                    "в комнате нет свободных мест для бота"
+                                };
+                                return Err(ApiError::conflict(reason));
+                            }
+                            // A partial add is honest about what it did.
+                            break;
+                        }
+                    }
+                }
+                room.session.bump_bot_epoch();
+                let _ = rights;
+                Outcome::Changed { added, removed: 0 }
+            }
+            "remove" => {
+                let sid = text(&body, "bot")?;
+                if !room.session.remove_bot_by_sid(&sid) {
+                    return Err(ApiError::not_found("бот не найден"));
+                }
+                room.session.bump_bot_epoch();
+                Outcome::Changed {
+                    added: Vec::new(),
+                    removed: 1,
+                }
+            }
+            "remove_all" => {
+                let removed = room.session.clear_bots();
+                room.session.bump_bot_epoch();
+                Outcome::Changed {
+                    added: Vec::new(),
+                    removed,
+                }
+            }
+            "configure" => {
+                let sid = text(&body, "bot")?;
+                let difficulty = match body.get("difficulty").as_str() {
+                    Some(raw) => Some(parse_difficulty(raw)?),
+                    None => None,
+                };
+                let temper = match body.get("temper").as_str() {
+                    Some(raw) => Some(parse_temper(raw)?),
+                    None => None,
+                };
+                let avatar = body.get("avatar").as_str();
+                let name = opt_text(&body, "name");
+                let ok =
+                    room.session
+                        .configure_bot(&sid, name.as_deref(), difficulty, temper, avatar);
+                if !ok {
+                    // Either not a bot, or the name is taken: a refusal the
+                    // client can show, never a silent no-op.
+                    return Err(ApiError::conflict(
+                        "не удалось изменить бота: занятое имя или бот не найден",
+                    ));
+                }
+                room.session.bump_bot_epoch();
+                Outcome::Changed {
+                    added: Vec::new(),
+                    removed: 0,
+                }
+            }
+            "autofill" => {
+                refuse_finished(room)?;
+                let on = body.get("on").as_bool().unwrap_or(true);
+                room.autofill_bots = on;
+                Outcome::Unchanged
+            }
+            // An unlisted verb is refused here, so a typo cannot reach a branch.
+            _ => {
+                return Err(ApiError::bad_request(
+                    "действие: add, remove, remove_all, configure или autofill",
+                ));
+            }
+        }
+    };
+
+    // The room borrow is gone: deliver, audit, answer.
+    let (bots, seated, profiles, epoch) = {
+        let Some(room) = app.rooms.get(&code) else {
+            return Err(ApiError::not_found("комната не найдена"));
+        };
+        (
+            room.session.bot_count(),
+            room.session.seated_count(),
+            room.session.bot_profiles(),
+            room.session.bot_epoch(),
+        )
+    };
+    let autofill = app.rooms.get(&code).is_some_and(|room| room.autofill_bots);
+    if !matches!(outcome, Outcome::Unchanged) {
+        let events = vec![Event::Players, Event::BotsChanged { epoch }];
+        crate::transport::deliver(app, &code, &events, None);
+    }
+    let (added, removed) = match outcome {
+        Outcome::Changed { added, removed } => (added, removed),
+        Outcome::Unchanged => (Vec::new(), 0),
+    };
+    app.audit_ok(
+        auth,
+        &audit,
+        "room",
+        &code,
+        obj! { "added" => added.len(), "removed" => removed, "bots" => bots },
+    );
+    Ok(Response::json(&obj! {
+        "ok" => true,
+        "added" => Value::Array(added.iter().map(|sid| Value::from(sid.as_str())).collect()),
+        "removed" => removed,
+        "bots" => bots,
+        "seated" => seated,
+        "autofill" => autofill,
+        "profiles" => Value::Array(profiles),
+    }))
+}
+
+/// `POST /api/rooms/bots/autofill` — top a lobby up to a target size with bots.
+///
+/// Kept separate from `update` because it is the one action a room may perform
+/// on its own when a player trickles in; it still obeys `max_players` and the
+/// engine's bot ceiling.
+pub fn bots_autofill(
+    app: &mut App,
+    request: &Request,
+    auth: Option<&Auth>,
+) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
+    let code = text(&body, "room")?.to_uppercase();
+    let target = body
+        .get("target")
+        .as_i64()
+        .map(|n| n.clamp(1, 100) as usize)
+        .unwrap_or(4);
+    let (before, added, seated, bots, epoch) = {
+        let (_rights, room) = bot_room(app, auth, &code)?;
+        refuse_finished(room)?;
+        if !room.autofill_bots {
+            return Err(ApiError::conflict(
+                "автодобавление ботов выключено для этой комнаты",
+            ));
+        }
+        let before = room.session.seated_count();
+        let added = room.session.add_lobby_bots(target);
+        room.session.bump_bot_epoch();
+        (
+            before,
+            added,
+            room.session.seated_count(),
+            room.session.bot_count(),
+            room.session.bot_epoch(),
+        )
+    };
+    let events = vec![Event::Players, Event::BotsChanged { epoch }];
+    crate::transport::deliver(app, &code, &events, None);
+    app.audit_ok(
+        auth,
+        "room.bots.autofill",
+        "room",
+        &code,
+        obj! { "target" => target, "added" => added, "before" => before, "seated" => seated },
+    );
+    Ok(Response::json(&obj! {
+        "ok" => true,
+        "added" => added,
+        "seated" => seated,
+        "bots" => bots,
     }))
 }
