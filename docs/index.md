@@ -14,6 +14,7 @@
 | Где лежат данные | [database/storage.md](database/storage.md) |
 | API и ошибки | [api/conventions.md](api/conventions.md) |
 | Что делает модуль | [modules/](modules/) |
+| Боты: архитектура, баланс, аудит | [modules/bots.md](modules/bots.md) |
 | Развёртывание | [operations/deployment.md](operations/deployment.md) |
 | Наблюдаемость | [operations/monitoring.md](operations/monitoring.md) |
 | **Секреты и инцидент с ключом** | [security/secrets.md](security/secrets.md) |

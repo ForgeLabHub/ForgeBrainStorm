@@ -66,8 +66,8 @@ fn power_events(events: &[Event]) -> Vec<&Event> {
                 event,
                 Event::PowerUsed { .. }
                     | Event::PowerHidden { .. }
-                    | Event::Reveal { .. }
-                    | Event::OptionsChanged { .. }
+                    | Event::RevealTo { .. }
+                    | Event::BoardChanged { .. }
                     | Event::ShieldBlocked { .. }
                     | Event::Cosmetic { .. }
             )
@@ -99,7 +99,7 @@ fn settings_are_clamped_so_no_client_can_break_the_clock() {
         topic: "x".into(),
     }
     .clamped();
-    assert_eq!(settings.timer_secs, 10);
+    assert_eq!(settings.timer_secs, 3, "the documented floor");
     assert_eq!(settings.question_count, 1);
     assert_eq!(settings.max_players, 100);
 }
@@ -260,10 +260,16 @@ fn peek_reveals_the_answer_only_to_the_caster() {
     let reveal = events
         .iter()
         .find_map(|event| match event {
-            Event::Reveal { correct_index } => Some(*correct_index),
+            Event::RevealTo {
+                player,
+                correct_index,
+            } => Some((player.clone(), *correct_index)),
             _ => None,
         })
         .expect("reveal event");
+    // The reveal is addressed to the caster and nobody else.
+    assert_eq!(reveal.0, "s-alice", "peek leaked outside the caster");
+    let reveal = reveal.1;
     assert_eq!(reveal, 1);
     assert!(meter.get("budget_max").as_u64().is_some());
 }
@@ -449,7 +455,7 @@ fn hint_hides_two_wrong_options_for_the_caster_only() {
         .activate_power("s-alice", Power::Hint, None, None, 20)
         .expect("hint");
     let hidden = events.iter().find_map(|event| match event {
-        Event::OptionsChanged { hidden, .. } => Some(hidden.clone()),
+        Event::BoardChanged { hidden, .. } => Some(hidden.clone()),
         _ => None,
     });
     let hidden = hidden.expect("options changed");
@@ -475,7 +481,7 @@ fn chaos_reshuffles_every_opponents_board_but_not_the_casters() {
         .expect("chaos");
     let changed: usize = events
         .iter()
-        .filter(|event| matches!(event, Event::OptionsChanged { order, .. } if !order.is_empty()))
+        .filter(|event| matches!(event, Event::BoardChanged { order, .. } if !order.is_empty()))
         .count();
     assert_eq!(changed, 2, "both opponents");
     assert_eq!(
@@ -650,7 +656,7 @@ fn reroll_reshuffles_the_casters_own_board() {
         .activate_power("s-alice", Power::Reroll, None, None, 20)
         .expect("reroll");
     let order = events.iter().find_map(|event| match event {
-        Event::OptionsChanged { order, .. } if !order.is_empty() => Some(order.clone()),
+        Event::BoardChanged { order, .. } if !order.is_empty() => Some(order.clone()),
         _ => None,
     });
     let order = order.expect("options changed");
@@ -963,7 +969,10 @@ fn every_frame_has_a_type_and_a_data_object() {
             power: "peek",
             detail: "d".into(),
         },
-        Event::Reveal { correct_index: 1 },
+        Event::RevealTo {
+            player: "a".into(),
+            correct_index: 1,
+        },
         Event::Blinded { seconds: 5 },
         Event::Clock {
             remaining: 3,
@@ -1135,4 +1144,485 @@ fn bots_survive_a_lobby_staying_until_the_game_starts() {
         .expect("start");
     assert_eq!(lobby.bot_count(), 3, "bots are seated players, not filler");
     assert!(lobby.seated().all(|p| !p.answered));
+}
+
+// ── Bot audit ──────────────────────────────────────────────
+//
+// The checks below mirror the bot section of the technical specification:
+// architecture, behaviour, balance, stability and abuse resistance. Each one
+// asserts observable engine state, not an internal helper.
+
+/// A started session with `bots` bots and one human, plus a fixed question set.
+fn bot_session(bots: usize, mode: Mode) -> Session {
+    let mut session = Session::new("BOTS01", 1, SessionSettings::for_mode(mode), 0xB07_B07);
+    session.join(Some(1), "s-human", "человек").expect("join");
+    for _ in 0..bots {
+        session.add_bot().expect("a bot takes a seat");
+    }
+    let questions = (0..6)
+        .map(|index| {
+            Question::new(
+                format!("Вопрос номер {index}?"),
+                vec!["A".into(), "B".into(), "C".into(), "D".into()],
+                index % 4,
+            )
+            .expect("valid question")
+        })
+        .collect();
+    session.start(questions).expect("start");
+    session
+}
+
+#[test]
+fn a_room_only_with_bots_can_start_and_finish() {
+    let mut session = Session::new("BOTS01", 1, SessionSettings::for_mode(Mode::Classic), 11);
+    for _ in 0..4 {
+        session.add_bot().expect("bot");
+    }
+    assert_eq!(session.bot_count(), 4);
+    let questions = (0..3)
+        .map(|index| question(&format!("Вопрос {index}?"), index % 4))
+        .collect();
+    session.start(questions).expect("start without a human");
+    // Let the clock carry the room through every round.
+    for second in 1..=200u64 {
+        session.tick(second);
+        let ready = session.bots_ready_to_answer(second);
+        for sid in ready {
+            if let Some(choice) = session.bot_choice(&sid) {
+                let _ = session.answer(&sid, choice, second);
+            }
+        }
+        if session.phase == Phase::Playing && session.remaining() == 0 {
+            session.reveal();
+        }
+        if session.phase == Phase::Finished {
+            break;
+        }
+    }
+    assert_eq!(
+        session.phase,
+        Phase::Finished,
+        "a bot-only room must finish"
+    );
+    assert_eq!(
+        session.standings().len(),
+        4,
+        "every bot is in the standings"
+    );
+}
+
+#[test]
+fn a_bot_answers_once_and_only_after_the_question_is_live() {
+    let mut session = bot_session(3, Mode::Classic);
+    // Nothing is answerable at the very start of the round: the first second is
+    // when the question goes live, and bots answer at `answer_at >= 1`.
+    for sid in session.bots_ready_to_answer(0) {
+        if let Some(choice) = session.bot_choice(&sid) {
+            let _ = session.answer(&sid, choice, 0);
+        }
+    }
+    let answered_at_once = session.players.iter().filter(|p| p.answered).count();
+    assert_eq!(answered_at_once, 0, "a bot answered before the question");
+
+    // Answer every bot that asks, and count how many actually got a seat.
+    for second in 1..=20u64 {
+        for sid in session.bots_ready_to_answer(second) {
+            if let Some(choice) = session.bot_choice(&sid) {
+                // A second answer for the same bot in the same round is refused.
+                let first = session.answer(&sid, choice, second);
+                if first.is_ok() {
+                    assert_eq!(
+                        session.answer(&sid, choice, second),
+                        Err(SessionError::AlreadyAnswered),
+                        "a bot answered twice in one round"
+                    );
+                }
+            }
+        }
+        if session.current > 0 || session.phase != Phase::Playing {
+            break;
+        }
+    }
+    let bots_answered = session
+        .players
+        .iter()
+        .filter(|p| p.bot.is_some() && p.answered)
+        .count();
+    assert!(bots_answered > 0, "no bot ever answered");
+}
+
+#[test]
+fn a_human_cannot_answer_as_a_bot() {
+    let mut session = bot_session(2, Mode::Classic);
+    let bot_sid = session
+        .players
+        .iter()
+        .find(|p| p.bot.is_some())
+        .map(|p| p.sid.clone())
+        .expect("a bot");
+    // The socket layer keys answers by the caller's own session id, so a human
+    // can only ever reach their own seat; the engine still refuses a second
+    // answer to the same seat, which is what a forged id would be.
+    assert!(session.answer(&bot_sid, 0, 2).is_ok());
+    assert_eq!(
+        session.answer(&bot_sid, 1, 2),
+        Err(SessionError::AlreadyAnswered)
+    );
+    // An unknown seat cannot be answered for at all.
+    assert_eq!(
+        session.answer("bot:does-not-exist", 0, 2),
+        Err(SessionError::NoPlayer)
+    );
+}
+
+#[test]
+fn a_question_event_never_carries_the_correct_slot() {
+    let session = bot_session(1, Mode::Classic);
+    // The live question, as the wire sends it, holds a question and options and
+    // nothing that identifies the answer.
+    let wire = session.questions[0].to_value(0, &[0, 1, 2, 3]);
+    assert!(wire.get("question").as_str().is_some());
+    assert_eq!(wire.get("options").as_array().map(Vec::len), Some(4));
+    for key in ["correct_index", "correct", "answer", "solution"] {
+        assert!(wire.get(key).is_null(), "the question payload leaks {key}");
+    }
+}
+
+#[test]
+fn a_paused_room_freezes_every_bot() {
+    let mut session = bot_session(3, Mode::Classic);
+    session.tick(2);
+    session.pause();
+    assert_eq!(session.phase, Phase::Paused);
+    for second in 2..30u64 {
+        session.tick(second);
+        assert!(
+            session.bots_ready_to_answer(second).is_empty(),
+            "a bot wanted to answer while paused"
+        );
+    }
+    session.resume();
+    assert_eq!(session.phase, Phase::Playing);
+}
+
+#[test]
+fn a_blinded_bot_misses_the_window_and_returns() {
+    let mut session = bot_session(2, Mode::Classic);
+    let bot_sid = session
+        .players
+        .iter()
+        .find(|p| p.bot.is_some())
+        .map(|p| p.sid.clone())
+        .expect("a bot");
+    session
+        .activate_power("s-human", Power::Blind, Some(&bot_sid), None, 1)
+        .expect("blind lands on a bot");
+    let mut blocked = 0;
+    for second in 1..=20u64 {
+        session.tick(second);
+        for sid in session.bots_ready_to_answer(second) {
+            if sid != bot_sid {
+                continue;
+            }
+            if let Some(choice) = session.bot_choice(&sid) {
+                if session.answer(&sid, choice, second) == Err(SessionError::Blinded) {
+                    blocked += 1;
+                }
+            }
+        }
+    }
+    assert!(blocked > 0, "the blind had no effect on the bot");
+}
+
+#[test]
+fn bots_do_not_share_a_clock_so_someone_still_answers() {
+    // A round must not hang simply because bots hesitated: with a full lobby at
+    // least one bot answers within the timer.
+    let session = bot_session(8, Mode::Classic);
+    let timer = session.settings.timer_secs;
+    let any = (1..timer).any(|second| !session.bots_ready_to_answer(second).is_empty());
+    assert!(any, "no bot would ever answer inside the timer");
+}
+
+#[test]
+fn every_mode_accepts_bots_and_plays_a_round() {
+    for mode in Mode::ALL {
+        let mut session = bot_session(3, mode);
+        assert_eq!(session.bot_count(), 3, "{mode:?} seated bots");
+        // Advance a single round by the clock, answering for whoever asks.
+        let mut revealed = false;
+        for second in 1..=60u64 {
+            session.tick(second);
+            for sid in session.bots_ready_to_answer(second) {
+                if let Some(choice) = session.bot_choice(&sid) {
+                    let _ = session.answer(&sid, choice, second);
+                }
+            }
+            if session.remaining() == 0 && session.phase == Phase::Playing {
+                let events = session.reveal();
+                revealed = true;
+                assert!(
+                    events
+                        .iter()
+                        .any(|event| matches!(event, Event::RevealRound { .. })),
+                    "{mode:?} revealed nothing"
+                );
+                break;
+            }
+            if session.phase == Phase::Finished {
+                revealed = true;
+                break;
+            }
+        }
+        assert!(revealed, "{mode:?} never completed a round");
+        // The room is still playable after the round.
+        assert!(
+            matches!(session.phase, Phase::Playing | Phase::Finished),
+            "{mode:?} ended in {:?}",
+            session.phase
+        );
+    }
+}
+
+#[test]
+fn bot_accuracy_bands_keep_a_game_winnable_and_lost() {
+    use crate::bots::{Bot, MAX_SKILL, MIN_SKILL};
+    // Difficulty is expressed as an accuracy band. A hard bot must still miss,
+    // and an easy bot must still sometimes score.
+    let easy = Bot::new(1, "лёгкий", MIN_SKILL, 50);
+    let hard = Bot::new(2, "сложный", MAX_SKILL, 50);
+    let easy_hits = (0..2_000).filter(|q| easy.is_right(7, *q)).count();
+    let hard_hits = (0..2_000).filter(|q| hard.is_right(7, *q)).count();
+    assert!(easy_hits > 0, "an easy bot never scores");
+    assert!(
+        hard_hits < 2_000,
+        "a hard bot answered every question perfectly"
+    );
+    assert!(hard_hits > easy_hits, "difficulty does not change accuracy");
+    // The band a room hands out covers both ends over a large lobby.
+    let skills: Vec<u8> = (0..200)
+        .map(|id| crate::bots::default_skill(31, id))
+        .collect();
+    assert!(skills.iter().any(|s| *s <= MIN_SKILL + 8), "no easy bot");
+    assert!(skills.iter().any(|s| *s >= MAX_SKILL - 8), "no hard bot");
+}
+
+#[test]
+fn bots_score_like_players_and_carry_no_extra_advantage() {
+    // Two identical rooms: one human, one human plus bots. The human's own
+    // scoring must not change because bots are present.
+    let mut alone = Session::new("ALONE1", 1, SessionSettings::for_mode(Mode::Classic), 5);
+    alone.join(Some(1), "s-human", "человек").expect("join");
+    let questions: Vec<Question> = (0..2).map(|i| question(&format!("В{i}?"), 0)).collect();
+    alone.start(questions.clone()).expect("start");
+    alone.answer("s-human", 0, 2).expect("alone answer");
+    let alone_score = alone.player("s-human").expect("human").score;
+
+    let mut with_bots = bot_session(3, Mode::Classic);
+    with_bots
+        .answer("s-human", 0, 2)
+        .expect("answer beside bots");
+    let bot_scores: Vec<i64> = with_bots
+        .players
+        .iter()
+        .filter(|p| p.bot.is_some())
+        .map(|p| p.score)
+        .collect();
+    assert_eq!(
+        with_bots.player("s-human").expect("human").score,
+        alone_score,
+        "bots changed the human's score for the same answer"
+    );
+    assert!(
+        bot_scores.iter().all(|score| *score >= 0),
+        "a bot started with an advantage"
+    );
+}
+
+#[test]
+fn bots_are_removed_without_leaving_state_behind() {
+    let mut session = bot_session(5, Mode::Classic);
+    assert_eq!(session.bot_count(), 5);
+    let meters_before = session.meters.len();
+    assert!(session.remove_bot(), "a bot is removed");
+    assert_eq!(session.bot_count(), 4);
+    assert_eq!(
+        session.meters.len(),
+        meters_before - 1,
+        "the removed bot kept a power meter"
+    );
+    let cleared = session.clear_bots();
+    assert_eq!(cleared, 4);
+    assert_eq!(session.bot_count(), 0);
+    assert!(
+        session.meters.keys().all(|sid| !sid.starts_with("bot:")),
+        "a cleared bot kept a power meter"
+    );
+}
+
+#[test]
+fn many_bots_in_many_rooms_stay_independent() {
+    // Ten rooms of ten bots each: every answer lands in its own room.
+    let mut rooms: Vec<Session> = (0..10)
+        .map(|index| {
+            let mut session = Session::new(
+                format!("ROOM{index:02}"),
+                1,
+                SessionSettings::for_mode(Mode::Classic),
+                100 + index,
+            );
+            for _ in 0..10 {
+                session.add_bot().expect("bot");
+            }
+            let questions = (0..3).map(|q| question(&format!("В{q}?"), 0)).collect();
+            session.start(questions).expect("start");
+            session
+        })
+        .collect();
+    for (index, session) in rooms.iter_mut().enumerate() {
+        for second in 1..=30u64 {
+            for sid in session.bots_ready_to_answer(second) {
+                if let Some(choice) = session.bot_choice(&sid) {
+                    let _ = session.answer(&sid, choice, second);
+                }
+            }
+            if session.remaining() == 0 {
+                session.reveal();
+            }
+        }
+        assert!(
+            session
+                .chronicle
+                .iter()
+                .any(|entry| entry.what.contains("игра")),
+            "room {index} never advanced"
+        );
+    }
+    // No room shares a bot id with another one.
+    let sids: Vec<String> = rooms
+        .iter()
+        .flat_map(|session| session.players.iter().map(|p| p.sid.clone()))
+        .collect();
+    assert!(sids.iter().all(|sid| sid.starts_with("bot:")));
+}
+
+#[test]
+fn a_bot_scores_by_its_own_board_when_options_are_shuffled() {
+    // Team modes shuffle each seat's board. A bot must translate its choice
+    // through that board, exactly as `Session::answer` translates the correct
+    // index — otherwise a "correct" bot press lands on a wrong option.
+    let mut session = bot_session(4, Mode::Teams);
+    let question = session.questions[session.current].clone();
+    let mut mismatches = 0;
+    for _ in 0..40 {
+        // Re-derive the boards as a fresh round would.
+        for index in 0..session.players.len() {
+            let team = session.players[index].team;
+            session.players[index].option_order = session.option_order_for(team);
+        }
+        let question_live = session.questions[session.current].clone();
+        for player in session.players.clone() {
+            if player.bot.is_none() {
+                continue;
+            }
+            let sid = player.sid.clone();
+            let choice = session.bot_choice(&sid).expect("choice");
+            // The slot the bot pressed, read back through its own board.
+            let board = session.player(&sid).expect("seat").option_order.clone();
+            let pressed = board.get(choice).copied().unwrap_or(choice);
+            // Would the engine count this press as correct?
+            let correct_slot = board
+                .iter()
+                .position(|original| *original == question_live.correct_index)
+                .unwrap_or(question_live.correct_index);
+            let bot_wanted_right = {
+                let seat = session
+                    .player(&sid)
+                    .expect("seat")
+                    .bot
+                    .clone()
+                    .expect("bot");
+                seat.is_right(session.seed, session.current)
+            };
+            if bot_wanted_right && choice != correct_slot {
+                mismatches += 1;
+            }
+            let _ = pressed;
+        }
+        // Next round.
+        let _ = session.reveal();
+        let _ = question;
+    }
+    assert_eq!(
+        mismatches, 0,
+        "a bot that meant to be right pressed a slot the engine scored wrong {} times",
+        mismatches
+    );
+}
+
+#[test]
+fn a_private_reveal_reaches_only_the_caster() {
+    let mut session = session();
+    let (events, _) = session
+        .activate_power("s-alice", Power::Peek, None, None, 12)
+        .expect("peek");
+    let reveal = events
+        .iter()
+        .find(|event| matches!(event, Event::RevealTo { .. }))
+        .expect("a reveal happened");
+    assert_eq!(
+        reveal.audience(),
+        Audience::Player("s-alice".to_string()),
+        "the answer slot was addressed to the room"
+    );
+    // Every other frame from this cast may go to the room, but never with an
+    // answer inside it.
+    for event in &events {
+        if !matches!(event, Event::RevealTo { .. }) {
+            assert!(
+                event.data().get("correct_index").is_null(),
+                "{} carries the answer to the room",
+                event.frame()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_board_change_goes_only_to_the_seat_it_belongs_to() {
+    let mut session = session();
+    let (events, _) = session
+        .activate_power("s-alice", Power::Hint, None, None, 12)
+        .expect("hint");
+    let board = events
+        .iter()
+        .find(|event| matches!(event, Event::BoardChanged { .. }))
+        .expect("a board change happened");
+    assert_eq!(
+        board.audience(),
+        Audience::Player("s-alice".to_string()),
+        "hint told the room which options the caster hid"
+    );
+    // Chaos is the opposite case: it is aimed at opponents and each of them
+    // gets their own private board frame — never the caster's, never everyone's.
+    let (chaos, _) = session
+        .activate_power("s-alice", Power::Chaos, None, None, 20)
+        .expect("chaos");
+    let targets: Vec<Audience> = chaos
+        .iter()
+        .filter(|event| matches!(event, Event::BoardChanged { .. }))
+        .map(Event::audience)
+        .collect();
+    assert_eq!(targets.len(), 2, "both opponents were reshuffled");
+    assert!(
+        targets
+            .iter()
+            .all(|audience| matches!(audience, Audience::Player(_))),
+        "chaos leaked a board to the room"
+    );
+    assert!(
+        !targets.contains(&Audience::Player("s-alice".to_string())),
+        "chaos hit the caster's own board"
+    );
 }

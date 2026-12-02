@@ -873,6 +873,76 @@ fn a_config_flag_written_as_text_still_reads_as_a_boolean() {
     );
 }
 
+#[test]
+fn room_settings_from_the_documented_request_are_honoured() {
+    let mut host = player();
+    let (status, body) = host.json(
+        "POST",
+        "/api/rooms",
+        obj! { "topic" => "быстрая", "question_count" => 3, "timer_secs" => 5 },
+    );
+    assert_eq!(status, 200, "{body:?}");
+    let code = body.get("code").as_str().unwrap_or_default().to_string();
+    let room = host.app.rooms.get(&code).expect("the room exists");
+    // The documented field names must reach the engine, not be ignored.
+    assert_eq!(room.session.settings.question_count, 3);
+    assert_eq!(room.session.settings.timer_secs, 5);
+
+    // The legacy alias keeps working, and out-of-range values are clamped.
+    let (status, body) = host.json(
+        "POST",
+        "/api/rooms",
+        obj! { "questions" => 99, "timer_secs" => 1 },
+    );
+    // The first room is abandoned (nobody is seated), so this one may open.
+    if status == 200 {
+        let code = body.get("code").as_str().unwrap_or_default().to_string();
+        let room = host.app.rooms.get(&code).expect("the room exists");
+        assert_eq!(
+            room.session.settings.question_count, 30,
+            "clamped to the max"
+        );
+        assert_eq!(room.session.settings.timer_secs, 3, "clamped to the floor");
+    }
+}
+
+#[test]
+fn a_room_plays_exactly_the_questions_it_asked_for() {
+    let mut host = player();
+    let (status, body) = host.json(
+        "POST",
+        "/api/rooms",
+        obj! { "topic" => "код", "question_count" => 4, "timer_secs" => 20 },
+    );
+    assert_eq!(status, 200, "{body:?}");
+    let code = body.get("code").as_str().unwrap_or_default().to_string();
+    let room = host.app.rooms.get_mut(&code).expect("the room exists");
+    room.attach("sid-host", Some(host.user_id), "ann", false)
+        .expect("seat the host");
+    let want = room.session.settings.question_count;
+    let bank = crate::rooms::take_questions(room.question_bank.clone(), want);
+    assert_eq!(
+        bank.len(),
+        want,
+        "the bank ignored the room's question count"
+    );
+    room.session.start(bank).expect("start");
+    assert_eq!(
+        room.session.questions.len(),
+        want,
+        "the game holds a different number of questions than the room asked for"
+    );
+}
+
+#[test]
+fn a_short_bank_is_played_whole_rather_than_repeated() {
+    let bank = crate::rooms::starter_bank("космос");
+    let short = crate::rooms::take_questions(bank.clone(), 99);
+    assert_eq!(short.len(), bank.len());
+    let none = crate::rooms::take_questions(bank, 0);
+    assert!(!none.is_empty(), "an empty request must not empty the bank");
+}
+
 // ── AI operator and approvals ─────────────────────────────
 
 #[test]
