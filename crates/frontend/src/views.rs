@@ -403,6 +403,10 @@ impl Ui {
         if self.is_host {
             head_items.push(Node::button("room.start", "btn btn--primary", "Начать"));
         }
+        // The panel is the host's; staff reach any room through the same API.
+        if self.is_host || self.privileged() {
+            head_items.push(Node::button("bots.open", "btn btn--ghost", "Боты"));
+        }
         head_items.push(Node::button("room.leave", "btn btn--ghost", "Выйти"));
 
         let mut body = vec![Node::div("room-head", head_items)];
@@ -414,6 +418,9 @@ impl Ui {
             ));
         }
         body.push(self.render_game());
+        if self.bots_open && (self.is_host || self.privileged()) {
+            body.push(self.render_bots_panel());
+        }
         body.push(Node::div(
             "room-lower",
             vec![self.render_players(), self.render_chat()],
@@ -682,6 +689,9 @@ impl Ui {
                 if player.disconnected {
                     classes.push_str(" player-row--gone");
                 }
+                if player.bot {
+                    classes.push_str(" player-row--bot");
+                }
                 let mut marks = Vec::new();
                 if player.host {
                     marks.push(Node::span("dot dot--host", vec![Node::text("хост")]));
@@ -689,10 +699,33 @@ impl Ui {
                 if player.shielded {
                     marks.push(Node::span("dot dot--shield", vec![Node::text("щит")]));
                 }
+                // A bot is always marked. The tag is not decoration: it is the
+                // promise that a seat which plays like a person is still never
+                // mistaken for one.
+                if player.bot {
+                    marks.push(Node::span("dot dot--bot", vec![Node::text("БОТ")]));
+                    if let Some(difficulty) = &player.difficulty {
+                        marks.push(Node::span(
+                            "dot dot--difficulty",
+                            vec![Node::text(bot_difficulty_title(difficulty))],
+                        ));
+                    }
+                }
+                let mut head = Vec::new();
+                if let Some(avatar) = &player.avatar {
+                    head.push(Node::span(
+                        "player-avatar player-avatar--bot",
+                        vec![Node::text(avatar.clone())],
+                    ));
+                }
+                head.push(Node::span(
+                    "player-name",
+                    vec![Node::text(player.name.clone())],
+                ));
                 Node::div(
                     &classes,
                     vec![
-                        Node::span("player-name", vec![Node::text(player.name.clone())]),
+                        Node::div("player-id", head),
                         Node::div("player-marks", marks),
                         Node::span("player-score", vec![Node::text(player.score.to_string())]),
                     ],
@@ -709,6 +742,154 @@ impl Ui {
                 Node::h("h3", "panel-subtitle", vec![Node::text("Игроки")]),
                 Node::div("player-list", rows),
             ],
+        )
+    }
+
+    /// The bot panel: add, configure and remove, plus the switches that decide
+    /// whether the room fills itself.
+    ///
+    /// Every control emits a command; none of them edits the roster locally.
+    fn render_bots_panel(&self) -> Node {
+        let mut children = vec![
+            Node::div(
+                "bots-head",
+                vec![
+                    Node::h("h3", "panel-subtitle", vec![Node::text("Боты")]),
+                    Node::span(
+                        "chip chip--muted",
+                        vec![Node::text(format!(
+                            "ботов {} · лимит {}",
+                            self.bots.len(),
+                            self.bot_max_bots
+                        ))],
+                    ),
+                    Node::button("bots.close", "btn btn--ghost btn--small", "Закрыть"),
+                ],
+            ),
+            Node::div(
+                "bots-controls",
+                vec![
+                    Node::el(
+                        "input",
+                        vec![
+                            ("class".into(), "input".into()),
+                            ("type".into(), "text".into()),
+                            ("data-field".into(), "bot.name".into()),
+                            ("value".into(), self.bot_name_draft.clone()),
+                            ("autocomplete".into(), "off".into()),
+                            ("maxlength".into(), "24".into()),
+                            ("placeholder".into(), "Имя бота".into()),
+                            ("aria-label".into(), "Имя нового бота".into()),
+                        ],
+                        vec![],
+                    ),
+                    Node::button("bots.add_named", "btn btn--small", "Добавить с именем"),
+                    Node::button(
+                        "bots.difficulty",
+                        "btn btn--small",
+                        &format!("Сложность: {}", self.bot_difficulty_title()),
+                    ),
+                    Node::button(
+                        "bots.count",
+                        "btn btn--small",
+                        &format!("Сколько: {}", self.bot_count),
+                    ),
+                    Node::button("bots.add", "btn btn--small btn--primary", "Добавить"),
+                    Node::button("bots.remove_all", "btn btn--small", "Убрать всех"),
+                    Node::button(
+                        "bots.autofill",
+                        if self.bot_autofill {
+                            "btn btn--small btn--primary"
+                        } else {
+                            "btn btn--small"
+                        },
+                        if self.bot_autofill {
+                            "Автодобавление: вкл"
+                        } else {
+                            "Автодобавление: выкл"
+                        },
+                    ),
+                    Node::button("bots.fill", "btn btn--small", "Заполнить лобби"),
+                    Node::button("bots.refresh", "btn btn--small", "Обновить"),
+                ],
+            ),
+        ];
+
+        if self.bots.is_empty() {
+            children.push(Node::p(
+                "muted",
+                vec![Node::text("В комнате пока нет ботов.")],
+            ));
+        } else {
+            let rows: Vec<Node> = self
+                .bots
+                .iter()
+                .enumerate()
+                .map(|(index, bot)| {
+                    Node::div(
+                        "bot-row",
+                        vec![
+                            Node::div(
+                                "bot-ident",
+                                vec![
+                                    Node::span(
+                                        "player-avatar player-avatar--bot",
+                                        vec![Node::text(bot.avatar.clone())],
+                                    ),
+                                    Node::span("player-name", vec![Node::text(bot.name.clone())]),
+                                    Node::span("dot dot--bot", vec![Node::text("БОТ")]),
+                                ],
+                            ),
+                            Node::div(
+                                "bot-stats",
+                                vec![Node::text(format!(
+                                    "{} · {} · {}% · {}В/{}П",
+                                    bot.difficulty_title(),
+                                    bot.temper_title(),
+                                    bot.accuracy,
+                                    bot.wins,
+                                    bot.losses
+                                ))],
+                            ),
+                            Node::div(
+                                "bot-actions",
+                                vec![
+                                    Node::button(
+                                        &format!("bot.{index}.difficulty"),
+                                        "btn btn--small",
+                                        "Сложность",
+                                    ),
+                                    Node::button(
+                                        &format!("bot.{index}.temper"),
+                                        "btn btn--small",
+                                        "Характер",
+                                    ),
+                                    Node::button(
+                                        &format!("bot.{index}.avatar"),
+                                        "btn btn--small",
+                                        "Аватар",
+                                    ),
+                                    Node::button(
+                                        &format!("bot.{index}.remove"),
+                                        "btn btn--small btn--danger",
+                                        "Удалить",
+                                    ),
+                                ],
+                            ),
+                        ],
+                    )
+                })
+                .collect();
+            children.push(Node::div("bot-list", rows));
+        }
+
+        Node::el(
+            "section",
+            vec![
+                ("class".into(), "bots-panel".into()),
+                ("aria-label".into(), "Панель ботов".into()),
+            ],
+            vec![Node::div("bots-body", children)],
         )
     }
 
@@ -1782,3 +1963,22 @@ const ICON_SOUND_ON: &str = r#"<svg viewBox="0 0 24 24" width="20" height="20" f
 const ICON_SOUND_OFF: &str = r#"<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 9.5v5h3.2L12 19V5L7.2 9.5H4Z"/><path d="M16 10l4 4M20 10l-4 4"/></svg>"#;
 
 const ICON_UNKNOWN: &str = r#"<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.4"/><circle cx="12" cy="17" r=".9" fill="currentColor" stroke="none"/></svg>"#;
+
+/// Human title for a bot difficulty, as the server spells it.
+fn bot_difficulty_title(raw: &str) -> &'static str {
+    match raw {
+        "easy" => "лёгкий",
+        "medium" => "средний",
+        "hard" => "сложный",
+        "expert" => "эксперт",
+        // An unknown level is still shown as a bot, never as a human.
+        _ => "бот",
+    }
+}
+
+impl Ui {
+    /// Title of the difficulty the "add" button will use.
+    fn bot_difficulty_title(&self) -> &'static str {
+        bot_difficulty_title(&self.bot_difficulty)
+    }
+}

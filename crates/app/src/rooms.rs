@@ -56,6 +56,11 @@ pub struct Room {
     pub created_at: i64,
     /// When the room was last active, for the idle sweep.
     pub last_activity: i64,
+    /// The host wants the lobby topped up with bots as people join.
+    ///
+    /// Off by default: bots only appear when somebody asks for them, so a room
+    /// never fills itself behind the host's back.
+    pub autofill_bots: bool,
 }
 
 impl Room {
@@ -77,6 +82,7 @@ impl Room {
             question_bank: Vec::new(),
             created_at: now,
             last_activity: now,
+            autofill_bots: false,
         }
     }
 

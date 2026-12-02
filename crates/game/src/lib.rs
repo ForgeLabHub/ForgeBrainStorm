@@ -353,7 +353,14 @@ impl PlayerState {
             "muted" => self.muted,
             "shielded" => self.shield,
             "blinded" => self.blind_until.is_some_and(|until| until > now),
+            // A bot is labelled, always. It wears an avatar and shows its
+            // difficulty, but it never passes itself off as a person: the mark
+            // is what keeps "looks alive" from becoming "pretends to be human".
+            "is_bot" => self.bot.is_some(),
             "bot" => self.bot.is_some(),
+            "avatar" => self.bot.as_ref().map(|bot| bot.avatar.clone()),
+            "difficulty" => self.bot.as_ref().map(|bot| bot.difficulty.as_str()),
+            "temper" => self.bot.as_ref().map(|bot| bot.temper.as_str()),
         }
     }
 }
@@ -400,6 +407,32 @@ pub enum Event {
         power: &'static str,
         /// One-line consequence for the ticker.
         detail: String,
+    },
+    /// A bot's live numbers, sent to staff after every reveal.
+    ///
+    /// Bots are part of the room, so the panel can show their accuracy and
+    /// record without a second request. It carries nothing about the question
+    /// and is never public.
+    BotReport {
+        /// Seat id.
+        sid: String,
+        /// Lifetime accuracy, percent.
+        accuracy: u8,
+        /// Mean seconds waited before answering.
+        mean_wait_secs: u32,
+        /// Matches played.
+        matches: u32,
+        /// Matches won.
+        wins: u32,
+        /// Matches lost.
+        losses: u32,
+    },
+    /// A bot joined, left or changed profile; the panel re-reads the list.
+    ///
+    /// Carries the roster version so a client can drop a duplicate frame.
+    BotsChanged {
+        /// Roster version after the change.
+        epoch: u64,
     },
     /// A power was applied quietly (Phantom).
     PowerHidden {
@@ -493,6 +526,8 @@ impl Event {
             Event::Players => "players_updated",
             Event::PowerUsed { .. } => "power_used",
             Event::PowerHidden { .. } => "power_hidden",
+            Event::BotReport { .. } => "bot_report",
+            Event::BotsChanged { .. } => "bots_changed",
             Event::RevealTo { .. } => "power_reveal",
             Event::BoardChanged { .. } => "options_changed",
             Event::Blinded { .. } => "blinded",
@@ -534,6 +569,22 @@ impl Event {
                 "detail" => detail.as_str(),
             },
             Event::PowerHidden { .. } => obj! {},
+            Event::BotReport {
+                sid,
+                accuracy,
+                mean_wait_secs,
+                matches,
+                wins,
+                losses,
+            } => obj! {
+                "sid" => sid.as_str(),
+                "accuracy" => *accuracy,
+                "mean_wait_secs" => *mean_wait_secs,
+                "matches" => *matches,
+                "wins" => *wins,
+                "losses" => *losses,
+            },
+            Event::BotsChanged { epoch } => obj! { "epoch" => *epoch },
             Event::RevealTo { correct_index, .. } => {
                 obj! { "correct_index" => *correct_index }
             }
@@ -592,7 +643,9 @@ impl Event {
             Event::RevealTo { player, .. } => Audience::Player(player.clone()),
             // A board belongs to one seat.
             Event::BoardChanged { player, .. } => Audience::Player(player.clone()),
-            Event::PowerHidden { .. } => Audience::Staff,
+            // A bot's numbers are for the people running the room, never for
+            // the players racing it.
+            Event::PowerHidden { .. } | Event::BotReport { .. } => Audience::Staff,
             _ => Audience::Room,
         }
     }
@@ -735,6 +788,9 @@ pub struct Session {
     pub closed: bool,
     /// Seconds left when the room was paused, restored on resume.
     pub paused_remaining: Option<u64>,
+    /// Roster version, bumped on every bot change so a client can drop stale
+    /// duplicate frames.
+    pub bot_epoch: u64,
     next_checkpoint: u64,
 }
 
@@ -763,6 +819,7 @@ impl Session {
             seed,
             closed: false,
             paused_remaining: None,
+            bot_epoch: 0,
             next_checkpoint: 1,
         }
     }
@@ -880,11 +937,12 @@ impl Session {
             return None;
         }
         let id = self.next_bot_id();
-        let bot = bots::Bot::new(
+        let bot = bots::Bot::seeded(
             id,
             bots::name_for(id),
-            bots::default_skill(self.seed, id),
-            bots::default_hesitation(self.seed, id),
+            self.seed,
+            bots::default_difficulty(self.seed, id),
+            bots::default_temper(self.seed, id),
         );
         let mut seat = bot.seating();
         if self.settings.mode.is_team() {
@@ -897,6 +955,197 @@ impl Session {
         self.meters.insert(sid, PowerState::new());
         self.log(format!("{name} вошёл в комнату"), None);
         self.players.last()
+    }
+
+    /// Seat a bot with an explicit profile, as the room panel asks for.
+    ///
+    /// Returns the new seat id, or `None` when the room is closed, full or at
+    /// the bot ceiling. A name already in the room is rejected so two bots
+    /// never share a label — the caller asks for a fresh name instead.
+    pub fn add_bot_with(
+        &mut self,
+        name: &str,
+        difficulty: bots::Difficulty,
+        temper: bots::Temper,
+        avatar: Option<&str>,
+    ) -> Option<String> {
+        if self.closed || self.bot_count() >= bots::MAX_BOTS_PER_ROOM {
+            return None;
+        }
+        if self.seated().count() >= self.settings.max_players {
+            return None;
+        }
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 24 {
+            return None;
+        }
+        if self
+            .players
+            .iter()
+            .any(|player| player.name.eq_ignore_ascii_case(name))
+        {
+            return None;
+        }
+        let id = self.next_bot_id();
+        let mut bot = bots::Bot::seeded(id, name, self.seed, difficulty, temper);
+        if let Some(avatar) = avatar {
+            if bots::AVATARS.contains(&avatar) {
+                bot.avatar = avatar.to_string();
+            }
+        }
+        let mut seat = bot.seating();
+        if self.settings.mode.is_team() {
+            seat.team = Some((self.seated().count() % 2) as u8);
+        }
+        seat.lives = self.settings.mode.lives().unwrap_or(1);
+        let sid = seat.sid.clone();
+        self.players.push(seat);
+        self.meters.insert(sid.clone(), PowerState::new());
+        self.log(format!("{name} вошёл в комнату"), None);
+        Some(sid)
+    }
+
+    /// Change a bot's name, difficulty, temper or avatar by seat id.
+    ///
+    /// Only a bot seat can be edited; a human seat is never touched. Returns
+    /// false when the seat is not a bot, the name is taken, or the profile is
+    /// otherwise refused.
+    pub fn configure_bot(
+        &mut self,
+        sid: &str,
+        name: Option<&str>,
+        difficulty: Option<bots::Difficulty>,
+        temper: Option<bots::Temper>,
+        avatar: Option<&str>,
+    ) -> bool {
+        let taken: Vec<String> = self
+            .players
+            .iter()
+            .filter(|player| player.sid != sid)
+            .map(|player| player.name.to_lowercase())
+            .collect();
+        let Some(index) = self.players.iter().position(|player| player.sid == sid) else {
+            return false;
+        };
+        if self.players[index].bot.is_none() {
+            return false;
+        }
+        let Some(mut bot) = self.players[index].bot.clone() else {
+            return false;
+        };
+        if let Some(name) = name {
+            let name = name.trim();
+            if name.is_empty() || name.chars().count() > 24 {
+                return false;
+            }
+            if taken.contains(&name.to_lowercase()) {
+                return false;
+            }
+            bot.name = name.to_string();
+        }
+        if let Some(avatar) = avatar {
+            if !bots::AVATARS.contains(&avatar) {
+                return false;
+            }
+            bot.avatar = avatar.to_string();
+        }
+        if let Some(difficulty) = difficulty {
+            bot.difficulty = difficulty;
+            bot.skill = bots::band_skill(difficulty, bot.temper, self.seed, bot.id);
+        }
+        if let Some(temper) = temper {
+            bot.temper = temper;
+            bot.skill = bots::band_skill(bot.difficulty, temper, self.seed, bot.id);
+            bot.hesitation =
+                bots::band_hesitation(bot.difficulty, temper, self.seed, u64::from(bot.id));
+        }
+        self.players[index].name = bot.name.clone();
+        self.players[index].bot = Some(bot);
+        self.log(
+            format!("профиль бота {} изменён", self.players[index].name),
+            None,
+        );
+        true
+    }
+
+    /// Remove one bot by seat id, leaving no meter or seat behind.
+    pub fn remove_bot_by_sid(&mut self, sid: &str) -> bool {
+        let Some(index) = self
+            .players
+            .iter()
+            .position(|player| player.sid == sid && player.bot.is_some())
+        else {
+            return false;
+        };
+        let name = self.players[index].name.clone();
+        self.players.remove(index);
+        self.meters.remove(sid);
+        self.log(format!("{name} удалён"), None);
+        true
+    }
+
+    /// The next unused bot name, so the panel never offers a duplicate.
+    ///
+    /// Walks the palette in order and falls back past its end, which is what
+    /// keeps two bots from ever sharing a label.
+    pub fn free_bot_name(&self) -> String {
+        let taken: Vec<String> = self
+            .players
+            .iter()
+            .map(|player| player.name.to_lowercase())
+            .collect();
+        for index in 0..(bots::NAMES.len() as u32 * 4) {
+            let candidate = bots::name_for(index);
+            if !taken.contains(&candidate.to_lowercase()) {
+                return candidate;
+            }
+        }
+        // Every palette name is in use: derive one that still cannot collide.
+        let mut index = self.players.len() as u32;
+        loop {
+            let candidate = format!("Бот {}", index + 1);
+            if !taken.contains(&candidate.to_lowercase()) {
+                return candidate;
+            }
+            index += 1;
+        }
+    }
+
+    /// A counter the client can watch to know its bot list is stale.
+    ///
+    /// Every change to the roster bumps it, so a panel that receives two
+    /// `bots_changed` frames in a row can ignore the duplicate.
+    pub fn bump_bot_epoch(&mut self) {
+        self.bot_epoch = self.bot_epoch.wrapping_add(1);
+    }
+
+    /// Current bot roster version.
+    pub fn bot_epoch(&self) -> u64 {
+        self.bot_epoch
+    }
+
+    /// The public profile of every bot in the room.
+    pub fn bot_profiles(&self) -> Vec<forgebrain_json::Value> {
+        self.players
+            .iter()
+            .filter_map(|player| player.bot.as_ref())
+            .map(|bot| bot.to_profile_value())
+            .collect()
+    }
+
+    /// Record the finished match for every bot, so their stats accumulate.
+    fn record_bot_finish(&mut self) {
+        let standings = self.standings();
+        for player in &mut self.players {
+            let Some(bot) = player.bot.as_mut() else {
+                continue;
+            };
+            let place = standings
+                .iter()
+                .position(|(name, _)| name == &player.name)
+                .map_or(standings.len(), |index| index + 1);
+            bot.record_match(place);
+        }
     }
 
     /// Fill the lobby up to `total` seats with bots, stopping at the room limit.
@@ -956,6 +1205,16 @@ impl Session {
     /// for each returned id — the same entry point a socket uses, so a bot can
     /// never bypass a rule.
     pub fn bots_ready_to_answer(&self, now: u64) -> Vec<String> {
+        self.bots_wanting_answer(now)
+            .into_iter()
+            .filter(|sid| !self.is_bot_blinded(sid, now))
+            .collect()
+    }
+
+    /// The bots that are due to answer, including any that are currently
+    /// blinded. The room clock uses [`Session::bots_ready_to_answer`], which
+    /// drops the blinded ones; this is exposed so a caller can explain a skip.
+    pub fn bots_wanting_answer(&self, now: u64) -> Vec<String> {
         if self.phase != Phase::Playing || self.closed || self.paused_remaining.is_some() {
             return Vec::new();
         }
@@ -981,37 +1240,56 @@ impl Session {
             .collect()
     }
 
+    /// Are this bot's eyes covered at `now`? A blinded bot does not press:
+    /// the same `SessionError::Blinded` a human socket would get.
+    pub fn is_bot_blinded(&self, sid: &str, now: u64) -> bool {
+        self.player(sid)
+            .is_some_and(|player| player.blind_until.is_some_and(|until| until > now))
+    }
+
     /// The option slot a seated bot picks for the live question.
     ///
-    /// The choice is made against the question as dealt, then translated into
-    /// the bot's own board: in team modes (and after Chaos/Reroll) a seat sees
-    /// the options in a different order, and [`Session::answer`] reads the slot
-    /// the player pressed on their board. Skipping that translation made a bot
-    /// that meant to be right press a wrong option.
+    /// The bot decides from [`bots::BotView`] only: the question text and the
+    /// options **as this seat sees them**. `Question::correct_index` is never
+    /// read here, so a bot cannot know the answer before the reveal — the
+    /// knowledge check in `bots::Bot::decide` is the entire brain.
     pub fn bot_choice(&self, sid: &str) -> Option<usize> {
+        self.bot_decision(sid).map(|decision| decision.slot)
+    }
+
+    /// The bot's full decision (slot plus whether it believed it knew).
+    pub fn bot_decision(&self, sid: &str) -> Option<bots::BotDecision> {
         let player = self.player(sid)?;
         let bot = player.bot.as_ref()?;
         let question = self.questions.get(self.current)?;
-        let intended = bot.choose(
-            self.seed,
-            self.current,
-            question.options.len(),
-            question.correct_index,
-        );
-        // Where is that option on this bot's own board?
-        let slot = match player
-            .option_order
-            .iter()
-            .position(|original| *original == intended)
-        {
-            Some(slot) => slot,
-            // No board (an empty order means "as dealt").
-            None if player.option_order.is_empty() => intended,
-            // The board no longer holds the option (a rewrite raced it): the
-            // bot falls back to the dealt slot, which `answer` tolerates.
-            None => intended,
+        // This seat's board: `option_order` maps slot -> dealt index, and an
+        // empty order means "as dealt".
+        let board: Vec<usize> = if player.option_order.is_empty() {
+            (0..question.options.len()).collect()
+        } else {
+            player.option_order.clone()
         };
-        Some(slot)
+        let visible: Vec<String> = board
+            .iter()
+            .filter_map(|index| question.options.get(*index).cloned())
+            .collect();
+        if visible.len() != board.len() {
+            // A rewrite raced the board; the bot sits this press out rather
+            // than pressing an index that no longer exists.
+            return None;
+        }
+        let hidden: Vec<usize> = board
+            .iter()
+            .enumerate()
+            .filter(|(_, dealt)| player.hidden_options.contains(dealt))
+            .map(|(slot, _)| slot)
+            .collect();
+        let view = bots::BotView {
+            question: &question.text,
+            options: &visible,
+            hidden: &hidden,
+        };
+        Some(bot.decide(self.seed, self.current, &view))
     }
 
     fn next_bot_id(&self) -> u32 {
@@ -1215,6 +1493,8 @@ impl Session {
                     .unwrap_or(question.correct_index)
             }
         };
+        // How long the seat took to press, before any borrow of `self`.
+        let waited = self.settings.timer_secs.saturating_sub(self.remaining());
         let speed = self.remaining() as f64 / self.settings.timer_secs.max(1) as f64;
         let leader_before = self.leader_score(Some(sid));
         let mode = self.settings.mode;
@@ -1236,6 +1516,11 @@ impl Session {
             player.answer_index = Some(option_slot);
 
             let correct = option_slot == correct_slot;
+            if let Some(bot) = player.bot.as_mut() {
+                // Lifetime stats the panel shows; a bot's own numbers, not a
+                // claim about a human. `waited` was measured before the borrow.
+                bot.record_answer(correct, waited);
+            }
             let previous = player.score;
             let points = score_answer(player, correct, mode, speed, now);
             (correct, points, player.score > previous)
@@ -1329,6 +1614,13 @@ impl Session {
         let Some(question) = self.questions.get(self.current).cloned() else {
             return Vec::new();
         };
+        // A reveal only means something while a question is live. Without this
+        // guard the second call (pump and a late answer both firing) replayed
+        // the last round, counted the match twice for every bot and pushed a
+        // duplicate `game_over` to the room.
+        if !matches!(self.phase, Phase::Playing | Phase::Paused) {
+            return Vec::new();
+        }
         let scores: Value = obj! {
             "players" => Value::Array(
                 self.players
@@ -1354,10 +1646,27 @@ impl Session {
             player.checkpoint = player.score;
         }
 
+        // Each bot's own accuracy for this round, for the panel. Private to
+        // staff: it is a bot's self-report, not public game information.
+        for player in &self.players {
+            let Some(bot) = player.bot.as_ref() else {
+                continue;
+            };
+            events.push(Event::BotReport {
+                sid: player.sid.clone(),
+                accuracy: bot.mean_accuracy(),
+                mean_wait_secs: bot.mean_wait_secs(),
+                matches: bot.matches,
+                wins: bot.wins,
+                losses: bot.losses,
+            });
+        }
+
         if self.current + 1 >= self.questions.len() {
             self.phase = Phase::Finished;
             self.deadline = None;
             self.log("игра завершена", None);
+            self.record_bot_finish();
             events.push(self.finished_event());
             return events;
         }
@@ -1390,7 +1699,23 @@ impl Session {
             standings: Value::Array(
                 self.standings()
                     .into_iter()
-                    .map(|(name, score)| obj! { "name" => name, "score" => score })
+                    .map(|(name, score)| {
+                        // The result table says which rows were bots: a human's
+                        // record must never quietly absorb a machine's win.
+                        let bot = self
+                            .players
+                            .iter()
+                            .find(|player| player.name == name)
+                            .and_then(|player| player.bot.as_ref())
+                            .map(|bot| {
+                                obj! {
+                                    "avatar" => bot.avatar.clone(),
+                                    "difficulty" => bot.difficulty.as_str(),
+                                    "temper" => bot.temper.as_str(),
+                                }
+                            });
+                        obj! { "name" => name, "score" => score, "bot" => bot.is_some(), "profile" => bot }
+                    })
                     .collect(),
             ),
         }

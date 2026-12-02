@@ -44,6 +44,9 @@ fn player_in_room() -> Ui {
         host: false,
         disconnected: false,
         shielded: false,
+        bot: false,
+        avatar: None,
+        difficulty: None,
     }];
     ui.question = Some(crate::LiveQuestion {
         text: "Столица Франции?".into(),
@@ -838,7 +841,18 @@ fn every_interactive_control_has_a_dispatchable_action() {
                     | "code.apply"
                     | "code.verify"
                     | "chat.send"
-            );
+                    | "bots.open"
+                    | "bots.close"
+                    | "bots.refresh"
+                    | "bots.add"
+                    | "bots.add_named"
+                    | "bots.remove_all"
+                    | "bots.difficulty"
+                    | "bots.count"
+                    | "bots.autofill"
+                    | "bots.fill"
+            )
+            || action.starts_with("bot.");
         assert!(known, "unknown action {action}");
     }
 }
