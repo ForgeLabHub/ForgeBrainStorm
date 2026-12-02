@@ -346,6 +346,20 @@ pub fn starter_bank(topic: &str) -> Vec<Question> {
     questions
 }
 
+/// A bank trimmed to the number of questions the room asked for.
+///
+/// The starter bank holds a handful of questions per topic; a room that asks
+/// for four must not play six. When the bank is shorter than the request the
+/// bank wins — the honest answer is "the room ends early", never "play the
+/// same question twice".
+pub fn take_questions(mut bank: Vec<Question>, want: usize) -> Vec<Question> {
+    if want == 0 || bank.len() <= want {
+        return bank;
+    }
+    bank.truncate(want);
+    bank
+}
+
 /// Parse a mode name, defaulting to classic.
 pub fn mode_from(value: &str) -> Mode {
     Mode::parse(value).unwrap_or(Mode::Classic)

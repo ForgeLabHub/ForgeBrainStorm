@@ -626,15 +626,27 @@ pub mod lobby {
                 room.code
             )));
         }
+        // The documented request field is `question_count`; `questions` is
+        // accepted too because that is the name in the room state, but reading
+        // only the latter silently ignored every client that followed the docs.
         let questions = body
-            .get("questions")
+            .get("question_count")
             .as_u64()
+            .or_else(|| body.get("questions").as_u64())
             .unwrap_or(10)
             .clamp(MIN_QUESTIONS, MAX_QUESTIONS) as usize;
         let topic = body.get("topic").as_str().unwrap_or_default().to_string();
         let mut settings = forgebrain_game::SessionSettings::for_mode(mode);
         settings.question_count = questions;
         settings.topic = topic.clone();
+        // A host may shorten a round (practice, demos) or lengthen it; the
+        // documented range is 3..120 seconds and `clamped` keeps the rest.
+        if let Some(timer) = body.get("timer_secs").as_u64() {
+            settings.timer_secs = timer;
+        }
+        if let Some(players) = body.get("max_players").as_u64() {
+            settings.max_players = players.clamp(1, 100) as usize;
+        }
         let settings = settings.clamped();
         let code = loop {
             let candidate = candidate_code(&mut app.rng);

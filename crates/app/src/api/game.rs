@@ -93,11 +93,13 @@ pub fn room_control(
             "lock" => room.locked = true,
             "unlock" => room.locked = false,
             "start" => {
+                let want = room.session.settings.question_count;
                 let bank = if room.question_bank.is_empty() {
                     crate::rooms::starter_bank(&room.session.settings.topic)
                 } else {
                     room.question_bank.clone()
                 };
+                let bank = crate::rooms::take_questions(bank, want);
                 room.reset_meters();
                 match room.session.start(bank) {
                     Ok(started) => events.extend(started),

@@ -406,13 +406,21 @@ pub enum Event {
         /// Power id, for the staff log only.
         power: &'static str,
     },
-    /// The caster sees the correct option.
-    Reveal {
-        /// Correct index in the caster's option order.
+    /// One player sees the correct option (Peek, and anything else private).
+    RevealTo {
+        /// The only socket allowed to see it.
+        player: String,
+        /// Correct index in that player's option order.
         correct_index: usize,
     },
-    /// The caster's options are reordered or hidden.
-    OptionsChanged {
+    /// One player's board is reordered or hidden.
+    ///
+    /// This is per-seat state (Hint, Chaos, Reroll), so it goes to that seat
+    /// alone: broadcasting it told everyone which options a rival had hidden,
+    /// and made every client hide the caster's choices.
+    BoardChanged {
+        /// The only socket this applies to.
+        player: String,
         /// New option order.
         order: Vec<usize>,
         /// Hidden indexes.
@@ -485,8 +493,8 @@ impl Event {
             Event::Players => "players_updated",
             Event::PowerUsed { .. } => "power_used",
             Event::PowerHidden { .. } => "power_hidden",
-            Event::Reveal { .. } => "power_reveal",
-            Event::OptionsChanged { .. } => "options_changed",
+            Event::RevealTo { .. } => "power_reveal",
+            Event::BoardChanged { .. } => "options_changed",
             Event::Blinded { .. } => "blinded",
             Event::ShieldBlocked { .. } => "shield_blocked",
             Event::Eliminated { .. } => "eliminated",
@@ -526,8 +534,10 @@ impl Event {
                 "detail" => detail.as_str(),
             },
             Event::PowerHidden { .. } => obj! {},
-            Event::Reveal { correct_index } => obj! { "correct_index" => *correct_index },
-            Event::OptionsChanged { order, hidden } => obj! {
+            Event::RevealTo { correct_index, .. } => {
+                obj! { "correct_index" => *correct_index }
+            }
+            Event::BoardChanged { order, hidden, .. } => obj! {
                 "order" => Value::Array(order.iter().map(|i| Value::from(*i)).collect()),
                 "hidden" => Value::Array(hidden.iter().map(|i| Value::from(*i)).collect()),
             },
@@ -577,8 +587,11 @@ impl Event {
     /// Who is allowed to receive this frame.
     pub fn audience(&self) -> Audience {
         match self {
-            Event::Reveal { .. } | Event::OptionsChanged { .. } => Audience::Room,
-            Event::Blinded { .. } => Audience::Room,
+            // A private reveal goes to one socket; everyone else would learn
+            // the answer without paying for the power.
+            Event::RevealTo { player, .. } => Audience::Player(player.clone()),
+            // A board belongs to one seat.
+            Event::BoardChanged { player, .. } => Audience::Player(player.clone()),
             Event::PowerHidden { .. } => Audience::Staff,
             _ => Audience::Room,
         }
@@ -614,7 +627,9 @@ impl SessionSettings {
 
     /// Clamp into supported ranges so no client can ask for a 0-second round.
     pub fn clamped(mut self) -> Self {
-        self.timer_secs = self.timer_secs.clamp(10, 120);
+        // Three seconds is the shortest round a human can read a question in;
+        // the API documents this same floor.
+        self.timer_secs = self.timer_secs.clamp(3, 120);
         self.question_count = self.question_count.clamp(1, 50);
         self.max_players = self.max_players.clamp(1, 100);
         self.topic = self.topic.chars().take(200).collect();
@@ -967,16 +982,36 @@ impl Session {
     }
 
     /// The option slot a seated bot picks for the live question.
+    ///
+    /// The choice is made against the question as dealt, then translated into
+    /// the bot's own board: in team modes (and after Chaos/Reroll) a seat sees
+    /// the options in a different order, and [`Session::answer`] reads the slot
+    /// the player pressed on their board. Skipping that translation made a bot
+    /// that meant to be right press a wrong option.
     pub fn bot_choice(&self, sid: &str) -> Option<usize> {
         let player = self.player(sid)?;
         let bot = player.bot.as_ref()?;
         let question = self.questions.get(self.current)?;
-        Some(bot.choose(
+        let intended = bot.choose(
             self.seed,
             self.current,
             question.options.len(),
             question.correct_index,
-        ))
+        );
+        // Where is that option on this bot's own board?
+        let slot = match player
+            .option_order
+            .iter()
+            .position(|original| *original == intended)
+        {
+            Some(slot) => slot,
+            // No board (an empty order means "as dealt").
+            None if player.option_order.is_empty() => intended,
+            // The board no longer holds the option (a rewrite raced it): the
+            // bot falls back to the dealt slot, which `answer` tolerates.
+            None => intended,
+        };
+        Some(slot)
     }
 
     fn next_bot_id(&self) -> u32 {
@@ -1785,7 +1820,11 @@ impl Session {
                             }
                         })
                         .unwrap_or(*correct_index);
-                    events.push(Event::Reveal {
+                    // Peek is a private read: only the caster's socket may
+                    // see the answer slot. Sending it to the room turned a
+                    // 1-cost hint into a room-wide answer sheet.
+                    events.push(Event::RevealTo {
+                        player: caster.to_string(),
                         correct_index: slot,
                     });
                 }
@@ -1878,7 +1917,8 @@ impl Session {
                         state.option_order = permutation.clone();
                         state.hidden_options.clear();
                     }
-                    events.push(Event::OptionsChanged {
+                    events.push(Event::BoardChanged {
+                        player: player.clone(),
                         order: permutation,
                         hidden: Vec::new(),
                     });
@@ -1887,7 +1927,8 @@ impl Session {
                     if let Some(state) = self.player_mut(player) {
                         state.hidden_options = indexes.clone();
                     }
-                    events.push(Event::OptionsChanged {
+                    events.push(Event::BoardChanged {
+                        player: player.clone(),
                         order: Vec::new(),
                         hidden: indexes.clone(),
                     });
