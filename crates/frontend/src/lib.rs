@@ -1500,9 +1500,10 @@ impl Ui {
 
     /// Effects a freshly loaded route needs. The server renders the shell
     /// without I/O, so privileged tabs fetch their data after hydration.
-    pub fn initial_effects(&self) -> Vec<Effect> {
-        match &self.route {
-            Route::Owner(tab) => self.owner_load(tab),
+    pub fn initial_effects(&mut self) -> Vec<Effect> {
+        match self.route.clone() {
+            Route::Owner(tab) => self.owner_load(&tab),
+            Route::UnoLobby | Route::Uno(_) => self.uno_after_navigate(),
             _ => Vec::new(),
         }
     }

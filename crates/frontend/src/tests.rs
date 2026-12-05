@@ -1177,6 +1177,48 @@ fn uno_routes_parse_and_render() {
 }
 
 #[test]
+fn a_direct_uno_path_fetches_the_lobby_or_table() {
+    let mut ui = Ui::new();
+    ui.route = Route::UnoLobby;
+    assert!(ui.initial_effects().iter().any(|effect| matches!(
+        effect,
+        Effect::Http { method, path, tag, .. }
+            if *method == "GET" && path == "/api/uno/rooms" && *tag == "uno_rooms"
+    )));
+
+    ui.route = Route::Uno("ABC123".into());
+    assert!(ui.initial_effects().iter().any(|effect| matches!(
+        effect,
+        Effect::Http { method, path, tag, .. }
+            if *method == "GET" && path == "/api/uno/rooms/ABC123" && *tag == "uno_state"
+    )));
+}
+
+#[test]
+fn joining_a_table_opens_it() {
+    let mut ui = Ui::new();
+    ui.route = Route::UnoLobby;
+    let effects = ui.apply_http(
+        "uno_join",
+        200,
+        &obj! {
+            "code" => "ABC123",
+            "phase" => "lobby",
+            "you" => 7,
+            "host" => 7,
+            "seated" => true,
+            "is_host" => true,
+            "players" => arr![]
+        },
+    );
+    assert_eq!(ui.route, Route::Uno("ABC123".into()));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Navigate(path) if path == "/uno/ABC123"
+    )));
+}
+
+#[test]
 fn the_uno_table_renders_hand_actions_and_counts() {
     let ui = uno_ui();
     let html = ui.view().to_html();

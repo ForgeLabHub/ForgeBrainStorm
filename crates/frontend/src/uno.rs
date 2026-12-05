@@ -351,6 +351,8 @@ impl Ui {
             "uno_state" | "uno_action" | "uno_join" | "uno_start" | "uno_restart" => {
                 self.uno_inflight = false;
                 let table = UnoTable::from_value(body);
+                let joined = tag == "uno_join";
+                let joined_code = table.code.clone();
                 let winner = table.winner;
                 let won = winner.is_some() && winner == Some(table.you);
                 let finished = table.phase == "finished";
@@ -370,6 +372,11 @@ impl Ui {
                 });
                 self.uno = Some(table);
                 self.uno_pending = pending;
+                if joined && !joined_code.is_empty() && !matches!(self.route, Route::Uno(_)) {
+                    self.route = Route::Uno(joined_code.clone());
+                    effects.push(Effect::Navigate(format!("/uno/{joined_code}")));
+                    effects.push(Effect::Sound(Sound::Join));
+                }
                 if finished && winner.is_some() && self.uno_last_winner != winner {
                     self.uno_last_winner = winner;
                     if won {
