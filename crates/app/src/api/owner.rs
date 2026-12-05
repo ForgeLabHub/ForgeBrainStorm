@@ -44,6 +44,16 @@ pub fn submit_application(
         .json()
         .map_err(|error| ApiError::bad_request(error.message))?;
     let reason = text(&body, "reason")?;
+    let requested = opt_text(&body, "role").unwrap_or_else(|| "cheater".into());
+    let Some((requested_role, _)) = GRANTABLE
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(&requested))
+        .copied()
+    else {
+        return Err(ApiError::bad_request(
+            "можно запросить только cheater или admin",
+        ));
+    };
     if reason.chars().count() < 20 {
         return Err(ApiError::bad_request(
             "опишите заявку подробнее (от 20 символов)",
@@ -79,6 +89,7 @@ pub fn submit_application(
         user_id: auth.user_id,
         username: auth.username.clone(),
         reason: reason.clone(),
+        requested_role: requested_role.to_string(),
         status: "pending".into(),
         note: String::new(),
         reviewed_by: 0,
@@ -100,6 +111,7 @@ pub fn submit_application(
         "ok" => true,
         "id" => id,
         "status" => "pending",
+        "requested_role" => requested_role,
     }))
 }
 
@@ -145,9 +157,9 @@ pub fn applications(app: &App, request: &Request) -> Response {
 
 /// `POST /api/owner/applications/decide`
 ///
-/// `approve` promotes the applicant to Cheater; `reject` closes the request;
-/// `revoke` demotes a Cheater back to Player and records why. None of these can
-/// produce an Admin or an Owner.
+/// `approve` promotes the applicant to the role they requested (`cheater` or
+/// `admin`); `reject` closes the request; `revoke` demotes a Cheater back to
+/// Player and records why. None of these can produce an Owner.
 pub fn decide_application(
     app: &mut App,
     request: &Request,
@@ -176,14 +188,21 @@ pub fn decide_application(
             if current_status != "pending" {
                 return Err(ApiError::conflict("заявка уже рассмотрена"));
             }
+            let requested = app.store.applications[index].requested_role.clone();
+            let Some((_, requested_tier)) = GRANTABLE
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&requested))
+                .copied()
+            else {
+                return Err(ApiError::conflict("заявка содержит неизвестную роль"));
+            };
             let Some(user) = app.store.user_mut(user_id) else {
                 return Err(ApiError::not_found("аккаунт заявки не найден"));
             };
-            // Only a Player is promoted, and only to Cheater.
             if user.tier != Tier::Player {
                 return Err(ApiError::conflict("аккаунт уже имеет роль"));
             }
-            user.tier = Tier::Cheater;
+            user.tier = requested_tier;
             app.store.applications[index].status = "approved".into();
             app.store.applications[index].reviewed_by = auth.user_id;
             app.store.applications[index].decided_at = now_iso();
@@ -226,7 +245,12 @@ pub fn decide_application(
         &format!("application.{decision}"),
         "application",
         &id.to_string(),
-        obj! { "applicant" => username, "note" => note, "from" => current_status },
+        obj! {
+            "applicant" => username,
+            "note" => note,
+            "from" => current_status,
+            "requested_role" => app.store.applications[index].requested_role.clone(),
+        },
     );
     let _ = app.store.save();
     Ok(Response::json(&obj! {
@@ -323,6 +347,115 @@ pub fn revoke_role(
         "user",
         &user_id.to_string(),
         obj! { "from" => before.as_str(), "to" => "player", "reason" => reason },
+    );
+    let _ = app.store.save();
+    Ok(Response::json(&obj! { "ok" => true }))
+}
+
+// ── Role codes ─────────────────────────────────────────────
+
+/// `GET /api/owner/rolecodes` — metadata only; hashes never leave the store.
+pub fn role_codes(app: &App) -> Response {
+    let rows: Vec<Value> = app
+        .store
+        .role_codes
+        .iter()
+        .rev()
+        .map(|row| row.to_value())
+        .collect();
+    Response::json(&obj! { "role_codes" => Value::Array(rows) })
+}
+
+/// `POST /api/owner/rolecodes` — mint a one-time code and show it once.
+pub fn create_role_code(
+    app: &mut App,
+    request: &Request,
+    auth: Option<&Auth>,
+) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
+    let role = opt_text(&body, "tier").unwrap_or_else(|| "cheater".into());
+    let label = opt_text(&body, "label").unwrap_or_default();
+    let Some((role_name, tier)) = GRANTABLE
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(&role))
+        .copied()
+    else {
+        return Err(ApiError::bad_request(
+            "код можно создать только для cheater или admin",
+        ));
+    };
+    let code = crate::rolecodes::generate();
+    let hash = crate::crypto::hash_password(&code);
+    let id = app
+        .store
+        .create_role_code(tier, &label, &hash, auth.user_id)
+        .id;
+    app.audit_ok(
+        auth,
+        "owner.rolecode.create",
+        "role_code",
+        &id.to_string(),
+        obj! { "tier" => role_name, "label" => label.clone() },
+    );
+    let _ = app.store.save();
+    Ok(Response::json(&obj! {
+        "ok" => true,
+        "id" => id,
+        "tier" => role_name,
+        "label" => label,
+        "code" => code,
+    }))
+}
+
+/// `POST /api/owner/rolecodes/revoke`
+pub fn revoke_role_code(
+    app: &mut App,
+    request: &Request,
+    auth: Option<&Auth>,
+) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
+    let id = number(&body, "id")?;
+    if !app.store.revoke_role_code(id) {
+        return Err(ApiError::not_found("код не найден"));
+    }
+    app.audit_ok(
+        auth,
+        "owner.rolecode.revoke",
+        "role_code",
+        &id.to_string(),
+        Value::Null,
+    );
+    let _ = app.store.save();
+    Ok(Response::json(&obj! { "ok" => true }))
+}
+
+/// `POST /api/owner/rolecodes/update` — rename a code; the secret is unchanged.
+pub fn update_role_code(
+    app: &mut App,
+    request: &Request,
+    auth: Option<&Auth>,
+) -> Result<Response, ApiError> {
+    let auth = require_auth(auth)?;
+    let body = request
+        .json()
+        .map_err(|error| ApiError::bad_request(error.message))?;
+    let id = number(&body, "id")?;
+    let label = text(&body, "label")?;
+    if !app.store.update_role_code(id, &label) {
+        return Err(ApiError::not_found("код не найден"));
+    }
+    app.audit_ok(
+        auth,
+        "owner.rolecode.update",
+        "role_code",
+        &id.to_string(),
+        obj! { "label" => label },
     );
     let _ = app.store.save();
     Ok(Response::json(&obj! { "ok" => true }))

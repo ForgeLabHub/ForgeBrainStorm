@@ -68,8 +68,24 @@ pub fn tick(app: &mut App) {
             let _ = app.store.save();
         }
     }
-    // Approvals expire in the background too, so a stale card cannot be used.
+    // UNO has no socket heartbeat of its own: an abandoned table would
+    // otherwise hold one of the finite room slots forever.
     let now = crate::store::now_secs();
+    let stale: Vec<String> = app
+        .uno_rooms
+        .iter()
+        .filter(|(_, room)| now - room.last_activity > 7_200)
+        .map(|(code, _)| code.clone())
+        .collect();
+    let removed = !stale.is_empty();
+    for code in stale {
+        app.uno_rooms.remove(&code);
+    }
+    if removed {
+        app.save_uno_rooms();
+    }
+
+    // Approvals expire in the background too, so a stale card cannot be used.
     for row in &mut app.store.approvals {
         if row.status == "pending" && now > row.expires_at {
             row.status = "expired".into();
@@ -149,6 +165,20 @@ mod tests {
         }
         tick(&mut app);
         assert!(!app.rooms.contains_key("ABC123"), "the room is gone");
+    }
+
+    #[test]
+    fn an_abandoned_uno_table_is_swept() {
+        let mut app = app_with_room();
+        let mut room =
+            crate::uno::UnoRoom::new("UNO123", 1, "host", 4, 9, crate::store::now_secs() - 8_000);
+        room.last_activity = crate::store::now_secs() - 8_000;
+        app.uno_rooms.insert("UNO123".into(), room);
+        tick(&mut app);
+        assert!(
+            !app.uno_rooms.contains_key("UNO123"),
+            "an idle UNO table must not hold a slot forever"
+        );
     }
 
     #[test]

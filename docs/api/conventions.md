@@ -1,32 +1,51 @@
 # Соглашения API
 
+Актуальный рантайм — `crates/app`; таблица маршрутов и прав —
+`forgebrain_proto::ENDPOINTS`. Legacy-разделы про Flask/Socket.IO к текущему
+продукту не относятся.
+
 ## Правила
 
 | Правило | Деталь |
-| --- | --- |
-| Формат | JSON для `/api/*`, HTML-шаблоны для страниц |
-| Живость | `GET /health` — состояние процесса и обеих баз |
-| Реальное время | Socket.IO (`app/realtime/socket_events.py`), события комнат/чата |
-| Аутентификация | сессия Flask + `SECRET_KEY`; админ-функции требуют `ADMIN_SECRET_KEY` |
-| Валидация | `app/validation.py` — единая точка проверки входа |
-| Ошибки | `app/errors.py` — единый формат ответа об ошибке |
-| CORS | `CORS_ORIGINS`, по умолчанию `*` — **сузьте в проде** |
-| Куки | `SESSION_COOKIE_SECURE=true` при HTTPS |
+|---|---|
+| Формат | JSON для `/api/*`, HTML/WASM для страниц |
+| Живость | `GET /api/health`, `GET /api/version` |
+| Аутентификация | HttpOnly cookie `fb_session` |
+| CSRF | `GET /api/csrf` → cookie `fb_csrf` + JSON `{csrf}`; мутации шлют `X-CSRF-Token` |
+| Права | `Capability` из `ENDPOINTS`, проверяется до handler'а |
+| Ошибки | `{ "error": { "code", "message" } }` + HTTP-статус |
+| Ограничения | числа проверяются и зажимаются на сервере |
+| Секреты | только окружение; в ответах и логах их нет |
 
 ## Группы маршрутов
 
-`/api/rooms`, `/api/leaderboard`, `/api/profile`, `/api/campaign`, `/api/learn`,
-`/api/ugc`, `/api/admin`, `/api/cheat` (закрыт кодом `CHEAT_TESTER_CODE`).
-Точный список — в `app/http_api/*.py`; README описывает игровые сценарии.
+- `/api/auth/*`, `/api/me`, `/api/csrf` — аккаунт и сессия.
+- `/api/rooms*`, `/api/rooms/bots*` — викторина.
+- `/api/uno/rooms*` — UNO, см. [uno.md](../uno.md).
+- `/api/applications*`, `/api/owner/applications*` — заявки на роли.
+- `/api/owner/roles/*` — выдача и отзыв ролей.
+- `/api/admin/*` — админка.
+- `/api/owner/*` — Owner Control Center, ИИ-оператор, код, Ghost, мир.
+- `/api/mcp` — JSON-RPC для оператора.
 
-## Безопасность ответов
+Точный список с методами и capability — `forgebrain_proto::ENDPOINTS`
+(`crates/proto/src/lib.rs`). Клиент не должен знать больше, чем этот список.
 
-- Приватные ключи и коды никогда не попадают в ответы (проверяется `tests/test_security.py`).
-- Админ-маршруты требуют отдельного секрета, а не только сессии.
-- Ошибки не содержат трассировок при `DEBUG=false`.
+## Ошибки
+
+| Код | Когда |
+|---|---|
+| `400` | невалидное тело, неизвестное действие, недопустимый ход |
+| `401` | нет сессии |
+| `403` | нет capability, CSRF, чужая комната |
+| `404` | комната/стол не найдены |
+| `409` | конфликт состояния (не ваш ход, матч уже идёт, стол занят) |
+| `429` | rate limit (если включён) |
 
 ## Как менять API
 
-1. Изменить маршрут и валидацию. 2. Обновить `static/js/*` (клиент). 3. Прогнать
-`make lint test`. 4. Добавить строку в [verification/matrix.md](../verification/matrix.md),
-если появилось новое утверждение.
+1. Добавить `Endpoint` в `ENDPOINTS` с capability.
+2. Добавить handler и смонтировать его в `build_router`.
+3. Обновить клиент и тест в `crates/app/src/api/tests.rs`.
+4. Обновить документацию и `docs/verification/matrix.md`, если появилось новое
+   утверждение.

@@ -319,10 +319,10 @@ The system is now ready for **Phase 6: Documentation & Final QA**.
 ## References
 
 - [PR #47: Security Hardening](https://github.com/ForgeLabHub/ForgeBrainStorm/pull/47)
-- [ADR-0008: Security Hardening](./docs/adr/0008-security-hardening.md)
-- [FORGEBRAINSTORM 2.0 Plan](./FORGEBRAINSTORM_2_0_PLAN.md)
+- [ADR-0008: Security Hardening](../adr/0008-security-hardening.md)
+- [FORGEBRAINSTORM 2.0 Plan](../../FORGEBRAINSTORM_2_0_PLAN.md)
 - [OWASP Top 10](https://owasp.org/www-project-top-ten/)
-- [Security Module README](./crates/server/src/security/README.md)
+- [Security Module README](../../crates/server/src/security/README.md)
 
 ---
 

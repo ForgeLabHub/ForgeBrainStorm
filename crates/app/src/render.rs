@@ -6,7 +6,8 @@
 //! exactly one renderer — Rust — and no template language in between.
 //!
 //! The boot payload is JSON in a `type="application/json"` element, not an
-//! inline script, so the page keeps a strict `script-src 'self'` CSP.
+//! inline script, so the page keeps a strict `script-src 'self'` CSP plus
+//! `'wasm-unsafe-eval'`, which Chromium requires to compile the client.
 
 use forgebrain_frontend::{Route, Ui};
 use forgebrain_json::{obj, Value};
@@ -37,6 +38,7 @@ pub fn render_shell(app: &App, auth: Option<&Auth>, path: &str, view: &str, csrf
         Route::Owner(_) => "Owner · ForgeBrainStorm",
         Route::Admin(_) => "Управление · ForgeBrainStorm",
         Route::Room(code) => return room_document(app, auth, code, csrf, &body),
+        Route::Uno(_) => "UNO · ForgeBrainStorm",
         _ => "ForgeBrainStorm",
     };
     document(title, class, &boot_json, &body)
@@ -92,6 +94,7 @@ pub fn boot_payload(app: &App, auth: Option<&Auth>, path: &str, csrf: &str) -> V
                     "id" => auth.user_id,
                     "username" => auth.username.clone(),
                     "role" => forgebrain_permissions::public_role_name(auth.tier),
+                    "tier" => auth.tier.as_str(),
                 },
             );
             payload.set(

@@ -20,6 +20,7 @@ const state = {
   volume: 0.7,
   lastFocus: null,
   announce: null,
+  lastHtml: "",
 };
 
 // ── wasm boundary ─────────────────────────────────────────
@@ -59,6 +60,10 @@ function renderNow() {
 const root = () => document.getElementById("app-root");
 
 function applyFragment(html) {
+  // Polling re-renders the same table every second; replacing identical HTML
+  // would drop focus, scroll and any click that is in flight.
+  if (html === state.lastHtml) return;
+  state.lastHtml = html;
   const active = document.activeElement;
   const focusKey = active && active.dataset ? active.dataset.focusKey : null;
   const selection =
@@ -131,6 +136,11 @@ function run(effect) {
       break;
     case "announce":
       if (state.announce) state.announce.textContent = effect.message;
+      break;
+    case "poll":
+      // The Rust client schedules its own follow-up requests (the UNO table
+      // polls for opponents' moves); the host only owns the timer.
+      setTimeout(() => send({ kind: "action", action: effect.action }), Math.max(250, effect.ms || 1000));
       break;
     default:
       break;

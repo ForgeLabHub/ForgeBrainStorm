@@ -33,6 +33,8 @@ pub struct Config {
     pub data_file: std::path::PathBuf,
     /// Public base URL (for cookie flags and preview links).
     pub base_url: String,
+    /// Trust the last `X-Forwarded-For` hop (behind Caddy or another proxy).
+    pub trust_proxy: bool,
 }
 
 impl Config {
@@ -50,12 +52,16 @@ impl Config {
             .unwrap_or_else(|_| root.join("var/forgebrain.json"));
         let base_url = std::env::var("FORGEBRAIN_BASE_URL")
             .unwrap_or_else(|_| format!("http://localhost:{port}"));
+        let trust_proxy = std::env::var("FORGEBRAIN_TRUST_PROXY")
+            .ok()
+            .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes"));
         Self {
             address: format!("0.0.0.0:{port}"),
             web_root: root.join("web"),
             content_root: root,
             data_file,
             base_url,
+            trust_proxy,
         }
     }
 }
@@ -64,6 +70,7 @@ impl Config {
 pub fn run(config: Config) -> std::io::Result<()> {
     let mut app = App::open(config.data_file.clone(), config.content_root.clone())?;
     app.base_url = config.base_url.clone();
+    app.trust_proxy = config.trust_proxy;
     app.store.system_event(
         "system",
         "server.config",
@@ -432,7 +439,7 @@ fn page_for(path: &str, auth: Option<&Auth>) -> Page {
             path: "/".into(),
             view: "player",
         },
-        "/lobby" | "/leaderboard" | "/profile" | "/settings" => Page::Html {
+        "/lobby" | "/leaderboard" | "/profile" | "/settings" | "/uno" => Page::Html {
             path: path_only.to_string(),
             view: "player",
         },
@@ -463,6 +470,10 @@ fn page_for(path: &str, auth: Option<&Auth>) -> Page {
             false => Page::NotFound,
         },
         other if other.starts_with("/room/") && other.len() <= 16 => Page::Html {
+            path: other.to_string(),
+            view: "player",
+        },
+        other if other.starts_with("/uno/") && other.len() <= 16 => Page::Html {
             path: other.to_string(),
             view: "player",
         },
@@ -546,12 +557,24 @@ fn websocket_loop(
 
     stream.set_read_timeout(Some(Duration::from_millis(800)))?;
     loop {
-        // 1. Send anything queued by other players/threads.
+        // 1. Send anything queued by other players/threads. Revalidate first:
+        // a ban or revocation must close an idle socket too, not only the next
+        // command it tries to send.
+        let mut revoked = false;
         {
             let mut app = lock(&app);
-            if !conn.room.is_empty() {
+            if !ws::refresh_auth(&mut app, &mut conn) {
+                revoked = true;
+            } else if !conn.room.is_empty() {
                 let _ = conn.flush(&mut app, &mut stream);
             }
+        }
+        if revoked {
+            let _ = stream.write_all(&ws::encode_close(
+                ws::close_code::UNAUTHORIZED,
+                "session expired",
+            ));
+            break;
         }
         for frame in pending.drain(..) {
             if stream
@@ -588,6 +611,13 @@ fn websocket_loop(
             Ok(Some(ws::Frame::Text(text))) => {
                 let (frames, close) = {
                     let mut app = lock(&app);
+                    if !ws::refresh_auth(&mut app, &mut conn) {
+                        let _ = stream.write_all(&ws::encode_close(
+                            ws::close_code::UNAUTHORIZED,
+                            "session expired",
+                        ));
+                        break;
+                    }
                     ws::handle_text(&mut app, &mut conn, &text)
                 };
                 pending.extend(frames);
@@ -752,6 +782,7 @@ mod framing_tests {
             content_root: std::env::temp_dir(),
             data_file: std::env::temp_dir().join("fb-framing.json"),
             base_url: format!("http://127.0.0.1:{port}"),
+            trust_proxy: false,
         };
         let handle = std::thread::spawn(move || {
             if let Ok((stream, _)) = listener.accept() {

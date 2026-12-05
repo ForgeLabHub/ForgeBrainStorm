@@ -1076,6 +1076,18 @@ select {
 .application-user { font-weight: 650; }
 .application-reason { font-size: 0.86rem; color: var(--text-dim); margin: 0; overflow-wrap: anywhere; }
 .application-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.application-form { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.75rem; }
+.application-form textarea.input { min-height: 6rem; resize: vertical; }
+.rolecode-reveal { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.5rem 0; }
+.rolecode-reveal code {
+  display: block;
+  padding: 0.55rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: rgba(124, 92, 255, 0.14);
+  color: var(--text);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
 
 .world-state { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 
@@ -1195,4 +1207,367 @@ html[data-motion="reduced"] *::after,
   .dot--bot { color: #ffffff; background: #0b7285; }
   .player-row--answered { background: rgba(16, 148, 110, 0.1); }
   .btn--danger { border-color: rgba(185, 28, 28, 0.45); color: #b91c1c; }
+}
+
+/* ── UNO ─────────────────────────────────────────────────────
+ * The table is a vertical stack: header, seats, centre, hand, log. Cards use
+ * the four UNO colours plus a striped wild face, so a colour-blind player can
+ * still tell them apart by the printed key under the value.
+ */
+
+.btn--tiny {
+  min-height: 2rem;
+  padding: 0 0.55rem;
+  font-size: 0.78rem;
+  border-radius: 8px;
+}
+
+.btn--warn {
+  border-color: rgba(251, 191, 36, 0.55);
+  color: var(--amber);
+}
+
+.btn--disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.uno-lobby,
+.uno-table {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.uno-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.uno-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.uno-join {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.uno-join .input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.uno-rooms {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.uno-room {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-width: 0;
+}
+
+.uno-room__code {
+  font-family: var(--mono);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+}
+
+.uno-room__names {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: 0.86rem;
+}
+
+.uno-header {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.uno-phase,
+.uno-turn,
+.uno-direction,
+.uno-color {
+  font-size: 0.82rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-dim);
+}
+
+.uno-seats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0.55rem;
+}
+
+.uno-seat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-width: 0;
+}
+
+.uno-seat--current {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.25);
+}
+
+.uno-seat--offline {
+  opacity: 0.55;
+}
+
+.uno-seat__name {
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uno-seat__cards {
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+
+.uno-seat__backs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-items: center;
+}
+
+.uno-back {
+  width: 0.62rem;
+  height: 0.92rem;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: repeating-linear-gradient(
+    45deg,
+    #1e293b,
+    #1e293b 2px,
+    #3b4a63 2px,
+    #3b4a63 4px
+  );
+}
+
+.uno-seat__more {
+  font-size: 0.68rem;
+  color: var(--text-faint);
+}
+
+.uno-turn {
+  font-weight: 650;
+}
+
+.uno-turn--mine {
+  color: #06121a;
+  background: var(--cyan);
+  border-color: transparent;
+}
+
+.uno-badge {
+  align-self: flex-start;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  padding: 0.1rem 0.4rem;
+  border-radius: 6px;
+  background: var(--amber);
+  color: #1a1200;
+}
+
+.uno-center {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.uno-pile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.uno-pile__label {
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+
+.uno-drawstack {
+  display: flex;
+  align-items: center;
+}
+
+.uno-drawstack .uno-back {
+  width: 4.6rem;
+  height: 6.4rem;
+  border-radius: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.9);
+}
+
+.uno-drawstack .uno-back + .uno-back {
+  margin-left: -4.1rem;
+}
+
+.uno-drawstack .uno-back:last-child {
+  margin-left: 0;
+}
+
+.uno-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.uno-winner {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+}
+
+.uno-hand {
+  display: flex;
+  gap: 0.45rem;
+  overflow-x: auto;
+  padding: 0.3rem 0 0.5rem;
+}
+
+.uno-colorpick {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.uno-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.uno-log__line {
+  font-size: 0.84rem;
+  color: var(--text-dim);
+}
+
+/* Cards */
+
+.uno-card {
+  --card: #334155;
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  width: 4.6rem;
+  height: 6.4rem;
+  padding: 0.3rem;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.22), transparent 55%),
+    var(--card);
+  color: #fff;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.9);
+}
+
+.uno-card:disabled,
+.uno-card--dim {
+  cursor: not-allowed;
+}
+
+.uno-card--dim {
+  opacity: 0.5;
+  filter: saturate(0.7);
+}
+
+.uno-card--red { --card: #dc2626; }
+.uno-card--yellow { --card: #d4a017; color: #1b1400; }
+.uno-card--green { --card: #15803d; }
+.uno-card--blue { --card: #1d4ed8; }
+.uno-card--wild {
+  --card: #111827;
+  background:
+    conic-gradient(from 45deg, #dc2626, #d4a017, #15803d, #1d4ed8, #dc2626);
+}
+
+.uno-card--empty {
+  --card: #1f2937;
+  border-style: dashed;
+  color: var(--text-faint);
+}
+
+.uno-card__value {
+  font-size: 1.85rem;
+  line-height: 1;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.uno-card__key {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+.uno-color--red { color: #f87171; border-color: rgba(248, 113, 113, 0.5); }
+.uno-color--yellow { color: #fbbf24; border-color: rgba(251, 191, 36, 0.5); }
+.uno-color--green { color: #34d399; border-color: rgba(52, 211, 153, 0.5); }
+.uno-color--blue { color: #60a5fa; border-color: rgba(96, 165, 250, 0.5); }
+
+.uno-chip--red { color: #f87171; border-color: rgba(248, 113, 113, 0.55); }
+.uno-chip--yellow { color: #fbbf24; border-color: rgba(251, 191, 36, 0.55); }
+.uno-chip--green { color: #34d399; border-color: rgba(52, 211, 153, 0.55); }
+.uno-chip--blue { color: #60a5fa; border-color: rgba(96, 165, 250, 0.55); }
+
+@media (max-width: 640px) {
+  .uno-card { width: 3.6rem; height: 5.2rem; }
+  .uno-card__value { font-size: 1.35rem; }
 }

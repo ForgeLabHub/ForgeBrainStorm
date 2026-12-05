@@ -13,6 +13,7 @@
 pub mod admin;
 pub mod game;
 pub mod owner;
+pub mod uno;
 
 use forgebrain_json::{obj, Value};
 use forgebrain_permissions::{Capability, Tier};
@@ -20,6 +21,31 @@ use forgebrain_proto::Endpoint;
 
 use crate::http::{Cookie, Request, Response};
 use crate::state::{ApiError, App, Auth, CSRF_COOKIE, SESSION_COOKIE, SESSION_TTL_SECS};
+
+/// The address a rate limiter should key on.
+///
+/// Behind a proxy every request arrives from the proxy's address, so the last
+/// `X-Forwarded-For` hop is the browser. It is only read when the deployment
+/// opts in: a directly exposed server must not let a client spoof its address.
+fn client_ip(app: &App, request: &Request) -> String {
+    resolve_client_ip(
+        app.trust_proxy,
+        &request.ip(),
+        request.header("x-forwarded-for"),
+    )
+}
+
+fn resolve_client_ip(trust_proxy: bool, peer: &str, forwarded: Option<&str>) -> String {
+    if !trust_proxy {
+        return peer.to_string();
+    }
+    forwarded
+        .and_then(|value| value.rsplit(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| peer.to_string())
+}
 
 /// Routes that stay reachable while maintenance mode is on.
 const MAINTENANCE_EXEMPT: [&str; 4] = [
@@ -48,7 +74,7 @@ pub fn dispatch(app: &mut App, request: &mut Request) -> Response {
         .unwrap_or(240) as usize;
     let key = match &auth {
         Some(auth) => format!("api:{}", auth.user_id),
-        None => format!("api-ip:{}", request.ip()),
+        None => format!("api-ip:{}", client_ip(app, request)),
     };
     if !app.rate.hit(&key, limit.max(30), 60) {
         return error_response(
@@ -177,6 +203,18 @@ fn route(
         "/api/rooms/bots/update" => game::bots_update(app, request, auth),
         "/api/rooms/bots/remove" => game::bots_update(app, request, auth),
         "/api/rooms/bots/autofill" => game::bots_autofill(app, request, auth),
+        // UNO
+        "/api/uno/rooms" => match request.method.as_str() {
+            "POST" => uno::create(app, request, auth),
+            _ => Ok(uno::list(app)),
+        },
+        "/api/uno/rooms/:code" => uno::state(app, request, auth),
+        "/api/uno/rooms/join" => uno::join(app, request, auth),
+        "/api/uno/rooms/leave" => uno::leave(app, request, auth),
+        "/api/uno/rooms/start" => uno::start(app, request, auth),
+        "/api/uno/rooms/action" => uno::action(app, request, auth),
+        "/api/uno/rooms/restart" => uno::restart(app, request, auth),
+        "/api/uno/rooms/close" => uno::close(app, request, auth),
         "/api/rooms" => match request.method.as_str() {
             "POST" => lobby::create_room(app, request, auth),
             _ => Ok(lobby::rooms(app)),
@@ -207,6 +245,12 @@ fn route(
         // Owner
         "/api/owner/applications" => Ok(owner::applications(app, request)),
         "/api/owner/applications/decide" => owner::decide_application(app, request, auth),
+        "/api/owner/rolecodes" => match request.method.as_str() {
+            "POST" => owner::create_role_code(app, request, auth),
+            _ => Ok(owner::role_codes(app)),
+        },
+        "/api/owner/rolecodes/revoke" => owner::revoke_role_code(app, request, auth),
+        "/api/owner/rolecodes/update" => owner::update_role_code(app, request, auth),
         "/api/owner/roles/grant" => owner::grant_role(app, request, auth),
         "/api/owner/roles/revoke" => owner::revoke_role(app, request, auth),
         "/api/owner/rooms" => Ok(owner::rooms(app, request)),
@@ -362,11 +406,17 @@ pub mod auth {
         let body = body_of(request)?;
         let username = text(&body, "username")?;
         let password = text(&body, "password")?;
-        let user = app.register(&username, &password, &request.ip())?;
+        let role_code = body
+            .get("role_code")
+            .as_str()
+            .map(str::trim)
+            .filter(|code| !code.is_empty());
+        let user =
+            app.register_with_code(&username, &password, role_code, &client_ip(app, request))?;
         let (auth, token) = app.login(
             &user.username,
             &password,
-            &request.ip(),
+            &client_ip(app, request),
             user_agent(request),
         )?;
         Ok(login_response(app, auth, token))
@@ -377,7 +427,12 @@ pub mod auth {
         let body = body_of(request)?;
         let username = text(&body, "username")?;
         let password = text(&body, "password")?;
-        let (auth, token) = app.login(&username, &password, &request.ip(), user_agent(request))?;
+        let (auth, token) = app.login(
+            &username,
+            &password,
+            &client_ip(app, request),
+            user_agent(request),
+        )?;
         Ok(login_response(app, auth, token))
     }
 
@@ -421,6 +476,7 @@ pub mod auth {
             "user_id" => auth.user_id,
             "username" => auth.username.clone(),
             "role" => forgebrain_permissions::public_role_name(auth.tier),
+            "tier" => auth.tier.as_str(),
             "capabilities" => Value::Array(capabilities),
             "xp" => user.map(|user| user.xp).unwrap_or(0),
             "csrf" => csrf.to_string(),

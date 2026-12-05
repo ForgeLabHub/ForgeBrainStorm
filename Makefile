@@ -76,7 +76,10 @@ docs-check: ## Проверить документацию, переводы и 
 	@./scripts/docs-check.sh
 	$(PYTHON) tools/docs_pdf.py --check
 
-verify: lint test docs-check ## Локальная матрица
+verify: ## fmt + clippy -D warnings + tests + docs-check
+	$(CARGO) xtask ci
+	@./scripts/docs-check.sh
+	$(PYTHON) tools/docs_pdf.py --check
 	@echo "verify: ok (образ и compose проверяются в CI)"
 
 # --- Rust workspace (crates/, xtask/) ----------------------------------------
