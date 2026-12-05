@@ -1,3 +1,7 @@
+> **Legacy reference.** This file documents the retired Flask/Socket.IO stack.
+> The current runtime is `crates/app`; its endpoints and conventions live in
+> [runtime.md](runtime.md), [uno.md](uno.md) and [api/conventions.md](api/conventions.md).
+
 # ForgeBrainStorm API Documentation
 
 Complete API reference for ForgeBrainStorm backend.
