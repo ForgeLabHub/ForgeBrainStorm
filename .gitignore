@@ -18,6 +18,9 @@ logs/
 data/
 *.db
 
+# Runtime JSON-store: password hashes, sessions and UNO hands
+/var/
+
 # IDE
 .vscode/
 .idea/

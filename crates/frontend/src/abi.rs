@@ -69,12 +69,15 @@ fn apply(ui: &mut Ui, kind: &str, value: &Value) -> Vec<Effect> {
             if ui.user_id.is_some() && Route::parse(path) == Route::Landing {
                 ui.route = Route::Lobby;
             }
-            Vec::new()
+            if matches!(ui.route, Route::UnoLobby | Route::Uno(_)) {
+                return ui.update(Msg::Navigate(path.to_string()));
+            }
+            ui.initial_effects()
         }
         "path" => {
             let path = value.get("path").as_str().unwrap_or("/");
             ui.route = Route::parse(path);
-            Vec::new()
+            ui.initial_effects()
         }
         "frame" => ui.update(Msg::Server(value.get("frame").clone())),
         "input" => ui.update(Msg::Input {
@@ -182,6 +185,11 @@ impl Effect {
             Effect::Announce(message) => forgebrain_json::obj! {
                 "kind" => "announce",
                 "message" => message.clone(),
+            },
+            Effect::Poll { ms, action } => forgebrain_json::obj! {
+                "kind" => "poll",
+                "ms" => *ms,
+                "action" => *action,
             },
         }
     }

@@ -13,4 +13,5 @@ pub mod server;
 pub mod state;
 pub mod store;
 pub mod transport;
+pub mod uno;
 pub mod ws;

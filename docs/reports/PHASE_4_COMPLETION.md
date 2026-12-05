@@ -342,8 +342,8 @@ The system is now ready for **Phase 5: Security Hardening**.
 ## References
 
 - [PR #46: OpenHands Sandbox Lifecycle Manager](https://github.com/ForgeLabHub/ForgeBrainStorm/pull/46)
-- [ADR-0007: Sandbox Lifecycle Manager](./docs/adr/0007-sandbox-lifecycle-manager.md)
-- [FORGEBRAINSTORM 2.0 Plan](./FORGEBRAINSTORM_2_0_PLAN.md)
+- [ADR-0007: Sandbox Lifecycle Manager](../adr/0007-sandbox-lifecycle-manager.md)
+- [FORGEBRAINSTORM 2.0 Plan](../../FORGEBRAINSTORM_2_0_PLAN.md)
 - [Kubernetes Health Checks](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 - [Prometheus Metrics](https://prometheus.io/docs/concepts/data_model/)
 

@@ -1,85 +1,85 @@
 # Устройство продукта
 
-Карта актуальной системы: `crates/server/` + `frontend/`. Legacy-монолит Flask
-(`app/`) описан отдельно в [system-context.md](system-context.md) и в сборку
-продукта не входит.
+Актуальная система — один Rust-процесс `crates/app` и WASM-клиент
+`crates/frontend`. Legacy-стек (`crates/server`, `frontend/`, Flask `app/`)
+остаётся в дереве, но не входит в сборку; его описание — в
+[system-context.md](system-context.md) и [rust-backend.md](../rust-backend.md).
 
-## Три процесса
+## Процессы
 
 ```
 браузер
-  │  HTTP  /api/*            WebSocket /ws
+  │  HTTP /api/*, /app.css, /boot.js, /wasm/*
   ▼
-frontend/ (SvelteKit, adapter-node)
-  │  проксирует /api и /ws на бэкенд
-  ▼
-crates/server/ (axum + tokio + sqlx) :5000
-  ├── PostgreSQL :5432   комнаты, пользователи, история, рейтинг
-  └── Redis :6379        кэш ответов AI (опционально)
+crates/app (std HTTP + WebSocket) :8787
+  ├── crates/game       викторина и UNO
+  ├── crates/powers     способности
+  ├── crates/permissions Tier / Capability
+  ├── crates/operator   ИИ-оператор, approvals, MCP
+  ├── crates/proto      ENDPOINTS и права
+  ├── crates/json       Value, JSON-store
+  └── crates/frontend   SSR-разметка + WASM
         │
-        └── AI-провайдер (openrouter / gigachat / ollama) — опционально,
-            без него вопросы берутся из офлайн-банка
+        └── var/forgebrain.json (schema 10)
 ```
 
-Локально: `docker compose up -d postgres redis`, затем `cargo run` в
-`cargo run -p brainstorm` в корне и `npm run dev` в `frontend` ([BUILD.md](../../BUILD.md)).
+Нет PostgreSQL, Redis, Node и внешних крейтов. Один процесс отдаёт и API, и
+клиент; состояние переживает рестарт через JSON-файл.
 
-## Слои бэкенда
+## Слои
 
-| Слой | Каталог | Ответственность | Чего не делает |
-| --- | --- | --- | --- |
-| Домен | `src/domain/` | `Room`, `Player`, `GameMode`, усиления; правила и очки | не знает про HTTP, БД и сокеты |
-| Сервисы | `src/services/` | аккаунты, рейтинг, история, аудит, вопросы, AI-роутер | не формируют ответы HTTP |
-| Транспорт | `src/routes/`, `src/ws/` | REST-маршруты и игровой цикл по WebSocket | не считают очки сами — спрашивают домен |
-| Инфраструктура | `src/middleware/`, `src/db.rs`, `src/config.rs`, `src/security.rs` | auth, CORS, rate limit, пул соединений, конфиг, хэши | не содержат игровых правил |
+| Слой | Каталог | Ответственность |
+|---|---|---|
+| Правила | `crates/game` | `Mode`, `Session`, `UnoState`; без I/O |
+| Приложение | `crates/app` | HTTP/WS, сессии, CSRF, комнаты, API |
+| Клиент | `crates/frontend` | маршруты, SSR, WASM, обработка событий |
+| Права | `crates/permissions`, `crates/proto` | tier, capability, таблица endpoint'ов |
+| Инфраструктура | `crates/json` | JSON, пароли, атомарное хранилище |
 
-Правило, которое стоит держать: **источник истины — домен**. `ws/` и `routes/`
-не сравнивают строки режимов и не пересчитывают очки, а вызывают методы
-`GameMode` ([game-modes.md](../game-modes.md)). Поэтому новый режим — это один
-вариант enum плюс ветки в его методах, а не правки в десятке мест.
+Правило: `domain` не знает про HTTP; `app` не пересчитывает правила сам, а
+вызывает `game`. Приватные данные (рука UNO, варианты викторины) не попадают в
+broadcast — только в ответ зрителю.
 
 ## Состояние игры
 
-- Комната живёт в памяти процесса (`domain::Room`) и в PostgreSQL для
-  долгоживущих сущностей: пользователи, история партий, рейтинг.
-- Таймер, приём ответа и начисление очков — на сервере. Клиент рисует то, что
-  пришло в событиях `question_emitted`, `timer_update`, `question_result`,
-  `game_over`.
-- `game_over` — единственный источник итогов: он приносит `final_leaderboard`,
-  `teams` (две стороны в `team`, одна общая в `coop`) и `persisted`
-  (`false` у тренировки).
+- Комнаты викторины и UNO живут в памяти процесса; изменения UNO зеркалируются
+  в `store.uno_rooms`, завершённые матчи — в `store.uno_matches`.
+- Таймер, приём ответа, очередь ходов и начисление очков — на сервере.
+- Клиент рисует события `question_emitted`, `timer_update`,
+  `question_result`, `game_over` и ответы `/api/uno/*`.
+- `game_over` — единственный источник итогов викторины.
+
+## Роли и доступ
+
+`Tier`: `player`, `cheater`, `admin`, `owner`. `Capability` проверяется в
+диспетчере до handler'а по таблице `forgebrain_proto::ENDPOINTS`. Регистрация с
+кодом сразу выдаёт роль; заявки на роль проходят через `pending` и рассматриваются
+в Owner Control Center. Подробнее — [runtime.md](../runtime.md).
 
 ## Фронтенд
 
 | Путь | Экран |
-| --- | --- |
-| `src/routes/+page.svelte` | лендинг |
-| `src/routes/auth/{login,register}` | вход и регистрация |
-| `src/routes/lobby` | список комнат |
-| `src/routes/room/create` | настройка комнаты |
-| `src/routes/room/[code]` | игра: вопрос, результат, итоги |
-| `src/routes/settings` | AI-провайдеры |
-| `src/routes/profile`, `leaderboard` | профиль и рейтинг |
+|---|---|
+| `/` | лендинг и вход |
+| `/lobby`, `/room/:code` | викторина |
+| `/uno`, `/uno/:code` | UNO: лобби и стол |
+| `/leaderboard`, `/profile`, `/settings` | рейтинг, профиль, настройки |
+| `/admin/:section`, `/owner/:tab` | админка и Owner Control Center |
 
-Общее вынесено в `src/lib/`: `api.ts` (REST), `ws.ts` (сокет с
-переподключением), `ui.ts` (подписи режимов и сложностей), `Icon.svelte`
-(иконки вместо эмодзи). Подписи режимов живут только в `ui.ts` — дублировать
-их в страницах не нужно.
+`crates/frontend/src/views.rs` собирает SSR-разметку, `uno.rs` — стол UNO,
+`abi.rs` — мост к JS/WASM, `boot.js` — гидратация и вызовы API.
 
 ## Конфигурация и секреты
 
-`crates/server/src/config.rs` собирает конфиг из `config/default.toml` и
-переменных с префиксом `BRAINSTORM_`, вложенность — через `__`
-(`BRAINSTORM__DEFAULT_AI_PROVIDER`). Обязательные ключи (`SECRET_KEY`,
-`ADMIN_SECRET_KEY`, `DATABASE_URL`) проверяются на старте, чтобы сервис падал
-сразу, а не на первом запросе. Секреты в репозиторий не коммитятся
-([security/secrets.md](../security/secrets.md)).
+`FORGEBRAIN_DATA`, `FORGEBRAIN_PORT`, `FORGEBRAIN_ROOT`,
+`FORGEBRAIN_OWNER_CODE`, `FORGEBRAIN_ADMIN_CODE` / `FORGEBRAIN_CHEATER_CODE`. Владелец создаётся один раз;
+смена переменной позже не меняет существующий пароль. Секреты — только в
+окружении, см. [security/secrets.md](../security/secrets.md).
 
-## Что проверяется автоматически
+## Проверка
 
-CI (`.github/workflows/ci.yml`) держит шесть ворот: `cargo fmt`/`clippy -D
-warnings`/`test`, `svelte-check` + сборка фронтенда, линт и тесты legacy-API,
-сборка Docker-образа с проверкой `/health`, отсутствие закоммиченных секретов,
-полнота документации (`scripts/docs-check.sh`). Локально то же самое —
-`make agent-verify-all` (rust + python + frontend) и `make verify`
-([verification/matrix.md](../verification/matrix.md)).
+```bash
+make verify                 # fmt + clippy -D warnings + tests + docs-check
+./tools/dev/build_web.sh    # wasm-клиент
+python3 tools/smoke_core.py --base http://localhost:8787
+```

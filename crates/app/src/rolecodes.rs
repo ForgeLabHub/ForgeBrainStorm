@@ -6,15 +6,17 @@
 //! covering every tier in one mechanism.
 //!
 //! ```text
-//! FORGEBRAIN_OWNER_CODE=…    → owner
-//! FORGEBRAIN_ADMIN_CODE=…    → admin
-//! FORGEBRAIN_CHEATER_CODE=…  → cheater
+//! FORGEBRAIN_OWNER_CODE=…     → owner
+//! FORGEBRAIN_OWNER_PASSWORD=… → owner (alias used by the production compose)
+//! FORGEBRAIN_ADMIN_CODE=…     → admin
+//! FORGEBRAIN_CHEATER_CODE=…   → cheater
 //! ```
 //!
-//! The codes live in the environment and nowhere else: they are never written to
-//! the store, never returned by an endpoint, never logged. A registration checks
-//! the supplied password against each code in constant time and, on a match,
-//! stores its PBKDF2 hash like any other password.
+//! Environment codes live in the environment and nowhere else. Owners may also
+//! mint one-time runtime codes ([`generate`]); those are stored as PBKDF2 hashes
+//! with usage metadata and returned in plaintext exactly once. Either way a
+//! registration checks the supplied password, and on a match stores its own
+//! PBKDF2 hash like any other password.
 //!
 //! Two invariants hold whatever the environment says:
 //!
@@ -55,13 +57,22 @@ impl RoleCode {
     /// Reading the environment makes this a deployment concern: callers that
     /// need determinism (tests, replays) build the list themselves.
     pub fn from_env() -> Vec<Self> {
-        Self::SOURCES
+        let mut codes: Vec<Self> = Self::SOURCES
             .iter()
             .filter_map(|(name, tier)| {
                 let code = std::env::var(name).ok()?;
                 Self::new(code, *tier)
             })
-            .collect()
+            .collect();
+        // The production compose has always named the owner secret
+        // `FORGEBRAIN_OWNER_PASSWORD`; keep that deployment working without
+        // requiring an operator to rename a secret in place.
+        if !codes.iter().any(|code| code.tier == Tier::Owner) {
+            if let Ok(code) = std::env::var("FORGEBRAIN_OWNER_PASSWORD") {
+                codes.extend(Self::new(code, Tier::Owner));
+            }
+        }
+        codes
     }
 
     /// A code, or `None` when it is too short to be safe.
@@ -95,6 +106,15 @@ impl RoleCode {
         }
         same == 1
     }
+}
+
+/// A fresh one-time code handed to an operator. It is shown once and stored
+/// only as a PBKDF2 hash, so a leaked JSON file cannot mint a role.
+pub fn generate() -> String {
+    let mut rng = crate::crypto::Rng::new();
+    let mut bytes = [0u8; 18];
+    rng.fill(&mut bytes);
+    format!("fb-{}", crate::crypto::base64url(&bytes))
 }
 
 /// The tier a registration earns: `None` for an ordinary account.

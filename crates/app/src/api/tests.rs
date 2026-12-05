@@ -11,6 +11,21 @@ fn app() -> App {
     App::in_memory(std::env::temp_dir())
 }
 
+#[test]
+fn forwarded_addresses_are_only_trusted_when_configured() {
+    assert_eq!(
+        super::resolve_client_ip(false, "10.0.0.2", Some("203.0.113.9")),
+        "10.0.0.2",
+        "a direct deployment ignores a spoofed header"
+    );
+    assert_eq!(
+        super::resolve_client_ip(true, "10.0.0.2", Some("198.51.100.7, 203.0.113.9")),
+        "203.0.113.9",
+        "the last proxy hop is the browser"
+    );
+    assert_eq!(super::resolve_client_ip(true, "10.0.0.2", None), "10.0.0.2");
+}
+
 struct Client {
     app: App,
     token: String,
@@ -159,8 +174,8 @@ impl Client {
             let payload =
                 Value::parse(&String::from_utf8_lossy(&response.body)).unwrap_or(Value::Null);
             self.user_id = payload.get("user_id").as_i64().unwrap_or(0);
-            // The client payload deliberately never carries a tier name, so the
-            // test reads the authoritative tier from the store instead.
+            // Read the authoritative tier from the store as well; the payload
+            // now carries the caller's own tier for the UI.
             self.tier = self
                 .app
                 .store
@@ -331,7 +346,7 @@ fn a_banned_account_loses_every_endpoint_at_once() {
 // ── Hidden tiers ──────────────────────────────────────────
 
 #[test]
-fn the_client_view_never_contains_a_tier_name() {
+fn the_client_view_exposes_only_the_callers_own_tier() {
     let mut owner = owner();
     owner.register("vic", "longenough1");
     let id = owner
@@ -343,9 +358,10 @@ fn the_client_view_never_contains_a_tier_name() {
     assert_eq!(owner.promote("vic", "cheater"), 200);
     let (status, body) = owner.json("GET", "/api/me", Value::Null);
     assert_eq!(status, 200);
-    // `/api/me` describes the caller only, and says "cheater" — that is the
-    // account's own role, which it already knows.
+    // `/api/me` describes the caller only: the public role stays hidden, but
+    // the account may know its own tier so the owner/admin UI can unlock.
     assert_eq!(body.get("role").as_str(), Some("player"));
+    assert_eq!(body.get("tier").as_str(), Some("owner"));
 
     // A player's view of another account carries no tier at all.
     let public = owner
@@ -1642,4 +1658,428 @@ fn a_host_cannot_fill_a_running_game() {
         409,
         "a live game is not the host's to stuff; staff use the panel"
     );
+}
+
+#[test]
+fn only_an_owner_can_mint_or_list_role_codes() {
+    let mut player = player();
+    assert_eq!(
+        player.status("GET", "/api/owner/rolecodes", Value::Null),
+        403
+    );
+    assert_eq!(
+        player.status("POST", "/api/owner/rolecodes", obj! { "tier" => "admin" }),
+        403
+    );
+}
+
+#[test]
+fn a_role_code_is_one_time_and_registration_spends_it() {
+    let mut owner = owner();
+    let (status, body) = owner.json(
+        "POST",
+        "/api/owner/rolecodes",
+        obj! { "tier" => "admin", "label" => "ops" },
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body.get("code").as_str().unwrap_or_default().to_string();
+    assert!(code.len() >= 12);
+    assert!(!body.to_string().contains("hash"));
+
+    let mut first = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut owner, &mut first);
+    assert_eq!(first.register("coder", &code), 200);
+    assert_eq!(first.tier, Tier::Admin);
+
+    let mut second = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut first, &mut second);
+    assert_eq!(second.register("coder2", &code), 409);
+    assert!(second.app.store.user_by_name("coder2").is_none());
+}
+
+#[test]
+fn a_revoked_role_code_cannot_be_used() {
+    let mut owner = owner();
+    let (_, body) = owner.json("POST", "/api/owner/rolecodes", obj! { "tier" => "cheater" });
+    let code = body.get("code").as_str().unwrap_or_default().to_string();
+    let id = body.get("id").as_i64().unwrap_or_default();
+    assert_eq!(
+        owner.status("POST", "/api/owner/rolecodes/revoke", obj! { "id" => id }),
+        200
+    );
+    let mut newcomer = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut owner, &mut newcomer);
+    assert_eq!(newcomer.register("revoked", &code), 409);
+}
+
+#[test]
+fn an_application_can_request_admin_and_is_promoted_on_approval() {
+    let mut owner = owner();
+    let mut player = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut owner, &mut player);
+    assert_eq!(player.register("ann", "longenough1"), 200);
+    let (status, body) = player.json(
+        "POST",
+        "/api/applications",
+        obj! {
+            "role" => "admin",
+            "reason" => "нужен доступ к модерации комнат и аудиту"
+        },
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body.get("requested_role").as_str(), Some("admin"));
+
+    pass_world(&mut player, &mut owner);
+    let (_, list) = owner.json("GET", "/api/owner/applications", Value::Null);
+    let id = list
+        .get("items")
+        .as_array()
+        .and_then(|rows| rows.first())
+        .and_then(|row| row.get("id").as_i64())
+        .unwrap_or_default();
+    let (status, decided) = owner.json(
+        "POST",
+        "/api/owner/applications/decide",
+        obj! { "id" => id, "decision" => "approve" },
+    );
+    assert_eq!(status, 200, "{decided}");
+    assert_eq!(
+        owner.app.store.user_by_name("ann").map(|user| user.tier),
+        Some(Tier::Admin)
+    );
+}
+
+// ── UNO ────────────────────────────────────────────────────
+
+/// Move the shared world from one client to another. Each client keeps its
+/// own session token, so whichever holds the world can act as itself.
+fn pass_world(from: &mut Client, to: &mut Client) {
+    to.app = std::mem::replace(&mut from.app, App::in_memory(std::env::temp_dir()));
+}
+
+fn create_uno(client: &mut Client, max_players: u64) -> String {
+    let (status, body) = client.json(
+        "POST",
+        "/api/uno/rooms",
+        obj! { "max_players" => max_players },
+    );
+    assert_eq!(status, 200, "{body}");
+    body.get("code").as_str().unwrap_or_default().to_string()
+}
+
+#[test]
+fn a_guest_cannot_create_an_uno_room() {
+    let mut client = Client::guest(app());
+    assert_eq!(
+        client.status("POST", "/api/uno/rooms", obj! { "max_players" => 2 }),
+        401
+    );
+}
+
+#[test]
+fn uno_rooms_are_listed_and_state_is_redacted_per_viewer() {
+    let mut host = Client::guest(app());
+    assert_eq!(host.register("ann", "longenough1"), 200);
+    let mut guest = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut host, &mut guest);
+    assert_eq!(guest.register("bob", "longenough1"), 200);
+    let code = create_uno(&mut guest, 2);
+
+    // The public lobby lists the table without any hand.
+    let (status, lobby) = guest.json("GET", "/api/uno/rooms", Value::Null);
+    assert_eq!(status, 200);
+    let rooms = lobby.get("rooms").as_array().cloned().unwrap_or_default();
+    assert_eq!(rooms.len(), 1);
+    assert!(!lobby.to_string().contains("\"hand\""));
+
+    pass_world(&mut guest, &mut host);
+    assert_eq!(
+        host.status(
+            "POST",
+            "/api/uno/rooms/join",
+            obj! { "code" => code.as_str() }
+        ),
+        200
+    );
+    let (status, state) = host.json("GET", &format!("/api/uno/rooms/{code}"), Value::Null);
+    assert_eq!(status, 200);
+    assert_eq!(state.get("seated").as_bool(), Some(true));
+    assert_eq!(state.get("is_host").as_bool(), Some(false));
+    assert_eq!(state.get("players").as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        state.get("hand").as_array().map(Vec::len),
+        Some(0),
+        "no cards are dealt in the lobby"
+    );
+}
+
+#[test]
+fn only_the_host_starts_and_only_the_current_seat_acts() {
+    let mut host = Client::guest(app());
+    assert_eq!(host.register("ann", "longenough1"), 200);
+    let mut guest = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut host, &mut guest);
+    assert_eq!(guest.register("bob", "longenough1"), 200);
+    let code = create_uno(&mut guest, 2);
+    pass_world(&mut guest, &mut host);
+    assert_eq!(
+        host.status(
+            "POST",
+            "/api/uno/rooms/join",
+            obj! { "code" => code.as_str() }
+        ),
+        200
+    );
+    // Ann is a guest of the table and may not deal it.
+    assert_eq!(
+        host.status(
+            "POST",
+            "/api/uno/rooms/start",
+            obj! { "code" => code.as_str() }
+        ),
+        403
+    );
+    // Bob is the host and may.
+    pass_world(&mut host, &mut guest);
+    assert_eq!(
+        guest.status(
+            "POST",
+            "/api/uno/rooms/start",
+            obj! { "code" => code.as_str() }
+        ),
+        200
+    );
+    let (_, state) = guest.json("GET", &format!("/api/uno/rooms/{code}"), Value::Null);
+    let bob = state.get("you").as_i64();
+    assert_eq!(state.get("current").as_i64(), bob, "the host is seat 0");
+    assert_eq!(
+        state.get("players").as_array().unwrap()[1]
+            .get("cards")
+            .as_u64(),
+        Some(7)
+    );
+    // Ann is seat 1; acting now is out of turn.
+    pass_world(&mut guest, &mut host);
+    assert_eq!(
+        host.status(
+            "POST",
+            "/api/uno/rooms/action",
+            obj! { "code" => code.as_str(), "action" => obj! { "type" => "draw" } }
+        ),
+        409
+    );
+}
+
+#[test]
+fn the_current_seat_can_draw_or_play_a_real_card() {
+    let mut host = Client::guest(app());
+    assert_eq!(host.register("ann", "longenough1"), 200);
+    let mut guest = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut host, &mut guest);
+    assert_eq!(guest.register("bob", "longenough1"), 200);
+    let code = create_uno(&mut guest, 2);
+    pass_world(&mut guest, &mut host);
+    assert_eq!(
+        host.status(
+            "POST",
+            "/api/uno/rooms/join",
+            obj! { "code" => code.as_str() }
+        ),
+        200
+    );
+    pass_world(&mut host, &mut guest);
+    assert_eq!(
+        guest.status(
+            "POST",
+            "/api/uno/rooms/start",
+            obj! { "code" => code.as_str() }
+        ),
+        200
+    );
+    let (_, state) = guest.json("GET", &format!("/api/uno/rooms/{code}"), Value::Null);
+    let hand = state.get("hand").as_array().cloned().unwrap_or_default();
+    assert_eq!(hand.len(), 7);
+    let playable = hand
+        .iter()
+        .find(|card| card.get("playable").as_bool() == Some(true))
+        .cloned();
+    let (status, after) = match playable {
+        Some(card) => {
+            let index = card.get("index").as_u64().unwrap_or(0);
+            let wild = card.get("color").is_null();
+            let mut action = obj! { "type" => "play", "index" => index };
+            if wild {
+                action.set("color", Value::from("red"));
+            }
+            guest.json(
+                "POST",
+                "/api/uno/rooms/action",
+                obj! { "code" => code.as_str(), "action" => action },
+            )
+        }
+        None => guest.json(
+            "POST",
+            "/api/uno/rooms/action",
+            obj! { "code" => code.as_str(), "action" => obj! { "type" => "draw" } },
+        ),
+    };
+    assert_eq!(status, 200);
+    assert_eq!(after.get("turn").as_u64(), Some(2));
+}
+
+#[test]
+fn a_finished_match_restarts_with_fresh_hands() {
+    let mut host = Client::guest(app());
+    assert_eq!(host.register("ann", "longenough1"), 200);
+    let mut guest = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut host, &mut guest);
+    assert_eq!(guest.register("bob", "longenough1"), 200);
+    let code = create_uno(&mut guest, 2);
+    pass_world(&mut guest, &mut host);
+    assert_eq!(
+        host.status(
+            "POST",
+            "/api/uno/rooms/join",
+            obj! { "code" => code.as_str() }
+        ),
+        200
+    );
+    pass_world(&mut host, &mut guest);
+    assert_eq!(
+        guest.status(
+            "POST",
+            "/api/uno/rooms/start",
+            obj! { "code" => code.as_str() }
+        ),
+        200
+    );
+    let (status, body) = guest.json(
+        "POST",
+        "/api/uno/rooms/restart",
+        obj! { "code" => code.as_str() },
+    );
+    assert_eq!(status, 409, "{body}");
+    if let Some(room) = guest.app.uno_rooms.get_mut(&code) {
+        room.state.phase = forgebrain_game::uno::UnoPhase::Finished;
+    }
+    let (status, state) = guest.json(
+        "POST",
+        "/api/uno/rooms/restart",
+        obj! { "code" => code.as_str() },
+    );
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state.get("phase").as_str(), Some("playing"));
+    assert_eq!(
+        state.get("players").as_array().map(|list| list
+            .iter()
+            .map(|p| p.get("cards").as_u64())
+            .collect::<Vec<_>>()),
+        Some(vec![Some(7), Some(7)])
+    );
+}
+
+#[test]
+fn unknown_uno_actions_and_codes_are_rejected() {
+    let mut client = player();
+    let code = create_uno(&mut client, 2);
+    assert_eq!(
+        client.status(
+            "POST",
+            "/api/uno/rooms/action",
+            obj! { "code" => code.as_str(), "action" => obj! { "type" => "teleport" } }
+        ),
+        400
+    );
+    assert_eq!(
+        client.status("GET", "/api/uno/rooms/ZZZZZZ", Value::Null),
+        404
+    );
+}
+
+#[test]
+fn registration_accepts_the_role_code_in_its_own_field() {
+    let mut owner = owner();
+    let (_, body) = owner.json(
+        "POST",
+        "/api/owner/rolecodes",
+        obj! { "tier" => "admin", "label" => "e2e" },
+    );
+    let code = body.get("code").as_str().unwrap_or_default().to_string();
+    let mut newcomer = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut owner, &mut newcomer);
+    let (status, body) = newcomer.json(
+        "POST",
+        "/api/auth/register",
+        obj! {
+            "username" => "coded",
+            "password" => "short",
+            "role_code" => code.clone(),
+        },
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(newcomer.app.store.user_by_name("coded").is_none());
+    let (status, body) = newcomer.json(
+        "POST",
+        "/api/auth/register",
+        obj! {
+            "username" => "coded",
+            "password" => "longenough1",
+            "role_code" => code.clone(),
+        },
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        newcomer
+            .app
+            .store
+            .user_by_name("coded")
+            .map(|user| user.tier),
+        Some(Tier::Admin)
+    );
+    // The code is spent, and it is not the account password.
+    let mut second = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut newcomer, &mut second);
+    let (status, _) = second.json(
+        "POST",
+        "/api/auth/register",
+        obj! {
+            "username" => "coded2",
+            "password" => "longenough1",
+            "role_code" => code,
+        },
+    );
+    assert_eq!(status, 409);
+    let stored = second.app.store.user_by_name("coded").expect("user");
+    assert!(
+        crate::crypto::verify_password("longenough1", &stored.password),
+        "stored hash does not match the password"
+    );
+    let login = second.app.login("coded", "longenough1", "test", "test");
+    assert!(
+        login.is_ok(),
+        "{:?}",
+        login.err().map(|error| error.message)
+    );
+    assert!(second
+        .app
+        .login("coded", "fb-not-the-password", "test", "test")
+        .is_err());
+}
+
+#[test]
+fn an_unknown_explicit_role_code_is_refused_instead_of_silently_ignored() {
+    let mut owner = owner();
+    let mut newcomer = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut owner, &mut newcomer);
+    let (status, body) = newcomer.json(
+        "POST",
+        "/api/auth/register",
+        obj! {
+            "username" => "nocode",
+            "password" => "longenough1",
+            "role_code" => "fb-nope",
+        },
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(newcomer.app.store.user_by_name("nocode").is_none());
 }

@@ -339,6 +339,25 @@ impl Conn {
     }
 }
 
+/// Re-resolve the socket's session before a command runs.
+///
+/// A socket is authenticated once at the handshake, but a ban, a role change or
+/// a session revocation must take effect on the live connection too. Returning
+/// `false` means the caller must close the socket.
+pub fn refresh_auth(app: &mut App, conn: &mut Conn) -> bool {
+    let Some(token) = conn.auth.as_ref().map(|auth| auth.token.clone()) else {
+        return true;
+    };
+    let Some(fresh) = app.authenticate(&token) else {
+        return false;
+    };
+    if app.store.user(fresh.user_id).is_none_or(|user| user.banned) {
+        return false;
+    }
+    conn.auth = Some(fresh);
+    true
+}
+
 /// Handle one text frame. Returns frames to send back directly (outside a room)
 /// and whether the connection should close.
 pub fn handle_text(app: &mut App, conn: &mut Conn, text: &str) -> (Vec<Value>, bool) {
@@ -912,6 +931,32 @@ mod flow_tests {
         let mut room = crate::rooms::Room::new(code, host.user_id, settings, 7, 0);
         room.question_bank = crate::rooms::starter_bank("code");
         app.rooms.insert(code.to_string(), room);
+    }
+
+    #[test]
+    fn a_live_socket_follows_demotion_ban_and_revocation() {
+        let mut app = app();
+        let auth = account(&mut app, "host");
+        let mut host = conn(&mut app, auth.clone(), "s1");
+
+        app.store.user_mut(auth.user_id).expect("account").tier = Tier::Player;
+        assert!(refresh_auth(&mut app, &mut host));
+        assert_eq!(host.tier(), Tier::Player, "demotion reaches the socket");
+
+        app.store.user_mut(auth.user_id).expect("account").banned = true;
+        assert!(
+            !refresh_auth(&mut app, &mut host),
+            "a ban closes the socket"
+        );
+    }
+
+    #[test]
+    fn a_revoked_session_cannot_keep_using_its_socket() {
+        let mut app = app();
+        let auth = account(&mut app, "host");
+        let mut host = conn(&mut app, auth.clone(), "s1");
+        app.store.revoke_sessions(auth.user_id, None);
+        assert!(!refresh_auth(&mut app, &mut host));
     }
 
     #[test]

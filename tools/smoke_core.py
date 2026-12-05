@@ -162,7 +162,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="http://localhost:8787")
     parser.add_argument("--owner-user", default="owner")
-    parser.add_argument("--owner-password", default=os.environ.get("FORGEBRAIN_OWNER_PASSWORD"))
+    parser.add_argument("--owner-password", default=os.environ.get("FORGEBRAIN_OWNER_CODE"))
     args = parser.parse_args()
     base = args.base.rstrip("/")
 
@@ -196,7 +196,11 @@ def main() -> int:
     status, _ = player.req(f"/api/rooms/{code}")
     check("the room is readable by its code", status == 200, str(status))
     status, _ = player.req("/api/rooms", "POST", {"mode": "classic"})
-    check("a second room from the same host is refused", status == 409, str(status))
+    check(
+        "an abandoned room does not lock the host out of a new one",
+        status == 200,
+        str(status),
+    )
     status, _ = Session(base).req("/api/rooms", "POST", {"mode": "classic"}, csrf=False)
     check("a guest cannot create a room", status == 401, str(status))
 
@@ -218,6 +222,8 @@ def main() -> int:
     ws.send(json.dumps({"type": "join_room", "data": {"code": code}}))
     joined = ws.until("room_joined")
     check("the host joins over the socket", joined["data"]["code"] == code)
+    status, _ = player.req("/api/rooms", "POST", {"mode": "classic"})
+    check("a present host cannot open a second room", status == 409, str(status))
 
     if args.owner_password:
         status, body = host.req(f"/api/admin/rooms/{code}")

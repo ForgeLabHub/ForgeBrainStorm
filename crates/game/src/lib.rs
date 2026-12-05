@@ -28,6 +28,7 @@
 use std::collections::BTreeMap;
 
 pub mod bots;
+pub mod uno;
 
 pub use bots::Bot;
 

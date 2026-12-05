@@ -32,11 +32,19 @@ Compose падает, если `DOMAIN` или `OWNER_PASSWORD` не задан�
 | `FORGEBRAIN_ROOT` | текущий каталог | где лежат `web/` и `var/` |
 | `FORGEBRAIN_DATA` | `$FORGEBRAIN_ROOT/var/forgebrain.json` | файл состояния |
 | `FORGEBRAIN_BASE_URL` | `http://localhost:$PORT` | публичный origin; от него считаются cookie и проверка Origin у WebSocket |
+| `FORGEBRAIN_TRUST_PROXY` | `0` | брать адрес клиента из последнего `X-Forwarded-For`; включать только за прокси |
 | `FORGEBRAIN_OWNER_USERNAME` | `owner` | имя владельца при первом запуске |
-| `FORGEBRAIN_OWNER_PASSWORD` | — (сгенерируется и напечатается один раз) | пароль владельца при первом запуске |
-| `FORGEBRAIN_PBKDF2_ITERATIONS` | `210000` | только для тестов; в проде не трогать |
+| `FORGEBRAIN_OWNER_CODE` | — | одноразовый код владельца (≥ 12 символов) при первом запуске |
+| `FORGEBRAIN_OWNER_PASSWORD` | — | алиас `FORGEBRAIN_OWNER_CODE`; именно его задаёт production compose |
+| `FORGEBRAIN_ADMIN_CODE` | — | код, регистрация с которым даёт `admin` |
+| `FORGEBRAIN_CHEATER_CODE` | — | код, регистрация с которым даёт `cheater` |
 
-`FORGEBRAIN_OWNER_PASSWORD` читается один раз, при создании хранилища: дальше в
+`FORGEBRAIN_TRUST_PROXY=1` обязателен в `docker-compose.prod.yml`: без него все
+запросы приходят с адреса Caddy и общий лимит входа/регистрации расходуется
+всеми игроками сразу. Напрямую выставленный наружу рантайм эту переменную
+включать не должен — иначе клиент подделает `X-Forwarded-For` и обойдёт лимит.
+
+`FORGEBRAIN_OWNER_CODE` читается при первом запуске: дальше в
 файле лежит только `pbkdf2-sha256$…`-хеш с солью, и переменную можно убрать.
 
 ## Перед продом

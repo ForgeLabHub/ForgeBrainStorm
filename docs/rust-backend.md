@@ -1,5 +1,10 @@
 # Rust-бэкенд: устройство и правила
 
+> **Legacy.** Этот документ описывает старый стек (`crates/server`/SvelteKit/Flask).
+> Актуальный рантайм — `crates/app` + `crates/frontend`; см.
+> [runtime.md](runtime.md), [architecture/overview.md](architecture/overview.md)
+> и [uno.md](uno.md).
+
 Бэкенд — `crates/server/` (Cargo-workspace: корневой `Cargo.toml`, `crates/`, `xtask/`), около 4 700 строк: axum 0.7 + tokio, sqlx/PostgreSQL,
 собственный WebSocket-игровой цикл. Здесь описано, как он разрезан на слои и что
 можно менять, не ломая остальное.

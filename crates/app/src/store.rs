@@ -19,7 +19,7 @@ use forgebrain_json::{obj, Value};
 use forgebrain_permissions::Tier;
 
 /// Current schema version of the document on disk.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// A stored account.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +79,75 @@ impl UserRow {
     }
 }
 
+/// A runtime role code. The plaintext exists only in the response that created
+/// it; the store keeps a PBKDF2 hash and the usage/revocation metadata.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoleCodeRow {
+    /// Primary key.
+    pub id: i64,
+    /// `admin` or `cheater` — never `owner`.
+    pub tier: Tier,
+    /// Operator-facing label.
+    pub label: String,
+    /// PBKDF2 hash of the code.
+    pub hash: String,
+    /// When it was created.
+    pub created_at: String,
+    /// Who created it.
+    pub created_by: i64,
+    /// Account that spent the code, `0` while unused.
+    pub used_by: i64,
+    /// When it was spent.
+    pub used_at: String,
+    /// Revoked by the owner?
+    pub revoked: bool,
+}
+
+impl RoleCodeRow {
+    /// Public metadata: never includes the hash.
+    pub fn to_value(&self) -> Value {
+        obj! {
+            "id" => self.id,
+            "tier" => self.tier.as_str(),
+            "label" => self.label.clone(),
+            "created_at" => self.created_at.clone(),
+            "created_by" => self.created_by,
+            "used_by" => self.used_by,
+            "used_at" => self.used_at.clone(),
+            "revoked" => self.revoked,
+        }
+    }
+
+    /// Storage form, including the hash.
+    pub fn storage_value(&self) -> Value {
+        let mut value = self.to_value();
+        value.set("hash", Value::from(self.hash.clone()));
+        value
+    }
+
+    fn from_value(value: &Value) -> Option<Self> {
+        Some(Self {
+            id: value.get("id").as_i64()?,
+            tier: Tier::parse(value.get("tier").as_str()?).filter(|tier| *tier != Tier::Owner)?,
+            label: value.get("label").as_str().unwrap_or_default().to_string(),
+            hash: value.get("hash").as_str()?.to_string(),
+            created_at: value
+                .get("created_at")
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            created_by: value.get("created_by").as_i64().unwrap_or_default(),
+            used_by: value.get("used_by").as_i64().unwrap_or_default(),
+            used_at: value
+                .get("used_at")
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            revoked: value.get("revoked").as_bool().unwrap_or(false),
+        })
+    }
+}
+
 /// A role application.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApplicationRow {
@@ -90,6 +159,8 @@ pub struct ApplicationRow {
     pub username: String,
     /// Reason text.
     pub reason: String,
+    /// Tier the applicant asked for: `cheater` or `admin`.
+    pub requested_role: String,
     /// `pending` | `approved` | `rejected` | `revoked`.
     pub status: String,
     /// Owner's note.
@@ -110,6 +181,7 @@ impl ApplicationRow {
             "user_id" => self.user_id,
             "username" => self.username.clone(),
             "reason" => self.reason.clone(),
+            "requested_role" => self.requested_role.clone(),
             "status" => self.status.clone(),
             "note" => self.note.clone(),
             "created_at" => self.created_at.clone(),
@@ -305,6 +377,8 @@ pub struct Store {
     pub sessions: Vec<SessionRow>,
     /// Applications.
     pub applications: Vec<ApplicationRow>,
+    /// One-time role codes.
+    pub role_codes: Vec<RoleCodeRow>,
     /// Audit log.
     pub audit: Vec<AuditRow>,
     /// AI sessions.
@@ -319,6 +393,10 @@ pub struct Store {
     pub chat_log: Vec<Value>,
     /// System events (startup, shutdown, migrations, errors).
     pub system_events: Vec<Value>,
+    /// Finished UNO matches, newest last.
+    pub uno_matches: Vec<Value>,
+    /// Live UNO rooms, mirrored so a restart can resume them.
+    pub uno_rooms: Vec<Value>,
     /// Next id per collection.
     next_ids: BTreeMap<String, i64>,
     /// Where this document was loaded from, empty for an in-memory store.
@@ -339,6 +417,7 @@ impl Store {
             users: Vec::new(),
             sessions: Vec::new(),
             applications: Vec::new(),
+            role_codes: Vec::new(),
             audit: Vec::new(),
             ai_sessions: Vec::new(),
             approvals: Vec::new(),
@@ -346,6 +425,8 @@ impl Store {
             config: BTreeMap::new(),
             chat_log: Vec::new(),
             system_events: Vec::new(),
+            uno_matches: Vec::new(),
+            uno_rooms: Vec::new(),
             next_ids: BTreeMap::new(),
             path: None,
         }
@@ -427,6 +508,12 @@ impl Store {
                 self.config.insert("maintenance".into(), Value::Bool(false));
             }
         }
+        // Schema 9 adds the UNO match history and the live-room mirror. Both
+        // start empty on an older document, so nothing is lost.
+        if self.version < 9 && self.uno_matches.is_empty() {
+            self.uno_matches.clear();
+        }
+        // Schema 10 adds runtime role codes; an older document starts empty.
         // Tier values written before `owner` existed are upgraded by name.
         for user in &mut self.users {
             if user.tier == Tier::Player && user.username.eq_ignore_ascii_case("owner") {
@@ -441,6 +528,33 @@ impl Store {
                 obj! { "from" => from, "to" => SCHEMA_VERSION },
             );
         }
+    }
+
+    /// Append a finished UNO match to the history and persist the document.
+    pub fn record_uno_match(
+        &mut self,
+        room: &str,
+        winner: Option<i64>,
+        players: &[(i64, String)],
+        turns: u64,
+    ) {
+        let row = obj! {
+            "room" => room,
+            "winner" => winner.map(Value::from).unwrap_or(Value::Null),
+            "players" => Value::Array(players.iter().map(|(id, name)| obj! {
+                "id" => *id,
+                "name" => name.clone(),
+            }).collect()),
+            "turns" => turns,
+            "finished_at" => now_iso(),
+        };
+        self.uno_matches.push(row);
+        // Keep the tail bounded; the history is for operators, not analytics.
+        if self.uno_matches.len() > 500 {
+            let excess = self.uno_matches.len() - 500;
+            self.uno_matches.drain(0..excess);
+        }
+        let _ = self.save();
     }
 
     // ── Ids ─────────────────────────────────────────────────
@@ -496,6 +610,83 @@ impl Store {
             .iter()
             .filter(|user| user.tier == Tier::Owner)
             .count()
+    }
+
+    // ── Role codes ──────────────────────────────────────────
+
+    /// Create a one-time code row. The caller hashes the plaintext and keeps
+    /// it only long enough to show it once.
+    pub fn create_role_code(
+        &mut self,
+        tier: Tier,
+        label: &str,
+        hash: &str,
+        created_by: i64,
+    ) -> &RoleCodeRow {
+        let id = self.next_id("role_codes");
+        self.role_codes.push(RoleCodeRow {
+            id,
+            tier,
+            label: label.chars().take(80).collect(),
+            hash: hash.to_string(),
+            created_at: now_iso(),
+            created_by,
+            used_by: 0,
+            used_at: String::new(),
+            revoked: false,
+        });
+        self.role_codes.last().expect("just pushed")
+    }
+
+    /// Find an unused, unrevoked code that matches `candidate`. Codes are
+    /// compared by hash, so the store never holds the plaintext.
+    pub fn match_role_code(&self, candidate: &str) -> Option<&RoleCodeRow> {
+        self.role_codes.iter().find(|row| {
+            !row.revoked
+                && row.used_by == 0
+                && row.tier != Tier::Owner
+                && crate::crypto::verify_password(candidate, &row.hash)
+        })
+    }
+
+    /// Whether `candidate` matches any stored code, including spent or
+    /// revoked ones. Registration uses this to refuse reuse explicitly instead
+    /// of silently creating an unprivileged account.
+    pub fn has_role_code(&self, candidate: &str) -> bool {
+        self.role_codes
+            .iter()
+            .any(|row| crate::crypto::verify_password(candidate, &row.hash))
+    }
+
+    /// Mark a code as spent. Returns false when it was already spent/revoked.
+    pub fn consume_role_code(&mut self, id: i64, user_id: i64) -> bool {
+        let Some(row) = self.role_codes.iter_mut().find(|row| row.id == id) else {
+            return false;
+        };
+        if row.revoked || row.used_by != 0 {
+            return false;
+        }
+        row.used_by = user_id;
+        row.used_at = now_iso();
+        true
+    }
+
+    /// Revoke a code. A spent code cannot be un-spent, only marked revoked.
+    pub fn revoke_role_code(&mut self, id: i64) -> bool {
+        let Some(row) = self.role_codes.iter_mut().find(|row| row.id == id) else {
+            return false;
+        };
+        row.revoked = true;
+        true
+    }
+
+    /// Rename a code. Returns false when the id is unknown.
+    pub fn update_role_code(&mut self, id: i64, label: &str) -> bool {
+        let Some(row) = self.role_codes.iter_mut().find(|row| row.id == id) else {
+            return false;
+        };
+        row.label = label.chars().take(80).collect();
+        true
     }
 
     // ── Sessions ────────────────────────────────────────────
@@ -619,10 +810,13 @@ impl Store {
             "users" => Value::Array(self.users.iter().map(user_to_value).collect()),
             "sessions" => Value::Array(self.sessions.iter().map(session_to_value).collect()),
             "applications" => Value::Array(self.applications.iter().map(|row| row.to_value()).collect()),
+            "role_codes" => Value::Array(self.role_codes.iter().map(RoleCodeRow::storage_value).collect()),
             "audit" => Value::Array(self.audit.iter().map(|row| row.to_value()).collect()),
             "approvals" => Value::Array(self.approvals.iter().map(|row| row.to_value()).collect()),
             "chat_log" => Value::Array(self.chat_log.clone()),
             "system_events" => Value::Array(self.system_events.clone()),
+            "uno_matches" => Value::Array(self.uno_matches.clone()),
+            "uno_rooms" => Value::Array(self.uno_rooms.clone()),
         };
         root.set(
             "ai_sessions",
@@ -696,6 +890,11 @@ impl Store {
     pub fn from_value(value: &Value) -> Self {
         let mut store = Store::new();
         store.version = value.get("version").as_i64().unwrap_or(1);
+        store.uno_rooms = value
+            .get("uno_rooms")
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         for row in value
             .get("users")
             .as_array()
@@ -773,6 +972,11 @@ impl Store {
                 user_id: row.get("user_id").as_i64().unwrap_or_default(),
                 username: row.get("username").as_str().unwrap_or_default().to_string(),
                 reason: row.get("reason").as_str().unwrap_or_default().to_string(),
+                requested_role: row
+                    .get("requested_role")
+                    .as_str()
+                    .unwrap_or("cheater")
+                    .to_string(),
                 status: row.get("status").as_str().unwrap_or_default().to_string(),
                 note: row.get("note").as_str().unwrap_or_default().to_string(),
                 reviewed_by: row.get("reviewed_by").as_i64().unwrap_or_default(),
@@ -905,6 +1109,16 @@ impl Store {
                     .unwrap_or_default(),
             });
         }
+        for row in value
+            .get("role_codes")
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            if let Some(code) = RoleCodeRow::from_value(row) {
+                store.role_codes.push(code);
+            }
+        }
         if let Some(config) = value.get("config").as_object() {
             store.config = config.clone();
         }
@@ -913,6 +1127,9 @@ impl Store {
         }
         if let Some(events) = value.get("system_events").as_array() {
             store.system_events = events.clone();
+        }
+        if let Some(matches) = value.get("uno_matches").as_array() {
+            store.uno_matches = matches.clone();
         }
         if let Some(ids) = value.get("next_ids").as_object() {
             for (key, value) in ids {
@@ -938,11 +1155,13 @@ impl Store {
             .max()
             .unwrap_or(0)
             + 1;
+        let role_code_max = store.role_codes.iter().map(|row| row.id).max().unwrap_or(0) + 1;
         for (table, floor) in [
             ("users", user_max),
             ("audit", audit_max),
             ("applications", application_max),
             ("checkpoints", checkpoint_max),
+            ("role_codes", role_code_max),
         ] {
             let entry = store.next_ids.entry(table.to_string()).or_insert(1);
             if *entry < floor {
@@ -1203,6 +1422,91 @@ mod tests {
             .system_events
             .iter()
             .any(|event| event.get("name").as_str() == Some("store.migrated")));
+    }
+
+    #[test]
+    fn uno_history_round_trips_and_is_bounded() {
+        let mut store = memory();
+        store.record_uno_match(
+            "ABC123",
+            Some(1),
+            &[(1, "ann".to_string()), (2, "bob".to_string())],
+            42,
+        );
+        assert_eq!(store.uno_matches.len(), 1);
+        let reloaded = Store::from_value(&store.to_value());
+        assert_eq!(reloaded.uno_matches.len(), 1);
+        assert_eq!(reloaded.uno_matches[0].get("room").as_str(), Some("ABC123"));
+        assert_eq!(reloaded.uno_matches[0].get("winner").as_i64(), Some(1));
+        for turn in 0..600 {
+            store.record_uno_match("ROOM01", None, &[], turn);
+        }
+        assert!(store.uno_matches.len() <= 500);
+    }
+
+    #[test]
+    fn a_v8_document_migrates_to_the_uno_schema_without_losing_rows() {
+        let mut old = memory().to_value();
+        old.set("version", Value::from(8));
+        // A v8 file has no `uno_matches` key at all.
+        let mut without = obj! {};
+        if let Value::Object(fields) = old {
+            for (key, value) in fields {
+                if key != "uno_matches" && key != "uno_rooms" {
+                    without.set(&key, value);
+                }
+            }
+        }
+        let mut migrated = Store::from_value(&without);
+        assert_eq!(migrated.version, 8);
+        migrated.migrate();
+        assert_eq!(migrated.version, SCHEMA_VERSION);
+        assert!(migrated.uno_matches.is_empty());
+        assert!(migrated.uno_rooms.is_empty());
+        assert!(migrated.role_codes.is_empty());
+        assert_eq!(migrated.users.len(), 0);
+    }
+
+    #[test]
+    fn a_role_code_is_hashed_consumed_and_survives_a_reload() {
+        let mut store = memory();
+        let code = "fb-runtime-code-1234";
+        let id = store
+            .create_role_code(Tier::Admin, "ops", &crate::crypto::hash_password(code), 1)
+            .id;
+        assert!(store.match_role_code(code).is_some());
+        assert!(store.match_role_code("wrong-code-1234").is_none());
+        assert!(store.consume_role_code(id, 7));
+        assert!(store.match_role_code(code).is_none());
+        assert!(!store.consume_role_code(id, 8), "spent once");
+        let reloaded = Store::from_value(&store.to_value());
+        assert_eq!(reloaded.role_codes.len(), 1);
+        assert_eq!(reloaded.role_codes[0].used_by, 7);
+        assert!(reloaded.has_role_code(code));
+        assert!(!reloaded.to_value().to_string().contains(code));
+    }
+
+    #[test]
+    fn a_revoked_role_code_stops_matching() {
+        let mut store = memory();
+        let code = "fb-revoke-code-1234";
+        let id = store
+            .create_role_code(Tier::Cheater, "", &crate::crypto::hash_password(code), 1)
+            .id;
+        assert!(store.revoke_role_code(id));
+        assert!(store.match_role_code(code).is_none());
+        assert!(store.has_role_code(code));
+    }
+
+    #[test]
+    fn live_uno_rooms_survive_a_document_round_trip() {
+        let mut store = memory();
+        store
+            .uno_rooms
+            .push(obj! { "code" => "ABCDEF", "state" => obj! {} });
+        let reloaded = Store::from_value(&store.to_value());
+        assert_eq!(reloaded.uno_rooms.len(), 1);
+        assert_eq!(reloaded.uno_rooms[0].get("code").as_str(), Some("ABCDEF"));
     }
 
     #[test]

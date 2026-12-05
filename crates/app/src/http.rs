@@ -487,7 +487,7 @@ pub fn security_headers(secure: bool) -> Vec<(String, String)> {
         ),
         (
             "Content-Security-Policy".to_string(),
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; \
              font-src 'self'; connect-src 'self' ws: wss:; media-src 'self'; \
              object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
                 .to_string(),
