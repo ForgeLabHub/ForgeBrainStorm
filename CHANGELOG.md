@@ -4,6 +4,35 @@ All notable changes to BrainStorm are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2026-12-05 — UNO, интеграция ролей и актуализация документации
+
+### Added
+- Одноразовые коды ролей: `GET|POST /api/owner/rolecodes`,
+  `POST /api/owner/rolecodes/revoke|update`; код показывается один раз,
+  хранится только хеш, повторная регистрация с ним отклоняется.
+- Заявка указывает желаемую роль (`cheater` или `admin`); одобрение выдаёт
+  именно её. Профиль игрока содержит форму заявки, Owner-панель — кнопки
+  одобрения/отклонения.
+- Второй игровой режим UNO: движок на 108 карт (`crates/game/src/uno.rs`),
+  комнаты 2–10 игроков, HTTP API `/api/uno/rooms*`, WASM-интерфейс `/uno` и
+  `/uno/:code`, стили карт и стола.
+- Живые столы UNO зеркалируются в `store.uno_rooms` и восстанавливаются после
+  рестарта; завершённые партии — в `store.uno_matches`.
+- Документация: `docs/uno.md`, `docs/runtime.md`; обновлены README,
+  архитектура, режимы, API, JSON-store и changelog.
+
+### Changed
+- JSON-store schema 10: таблица `role_codes` и поле `requested_role` в заявках;
+  документ schema 8/9 мигрирует без потери строк.
+- `smoke_core.py` проверяет актуальное правило «один стол на присутствующего
+  хоста»: брошенный стол не блокирует создание нового, а сидящий хост — блокирует.
+- README и docs/index.md описывают актуальный рантайм `crates/app`, а legacy
+  Flask/SvelteKit/PostgreSQL вынесены в явный раздел «Legacy».
+
+### Fixed
+- Рестарт UNO-партии сразу запускает новую, если игроков достаточно.
+- Верхняя карта UNO больше не приглушается как неиграбельная.
+
 ## 2026-11-29 — main собрана из всех веток
 
 - `main` теперь содержит всё: hardening (rate limiting, передача хоста, закрытие комнат,

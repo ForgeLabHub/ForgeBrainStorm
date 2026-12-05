@@ -46,13 +46,15 @@ while IFS= read -r line; do
 done < <(grep -rnoE '\[[^]]*\]\([^)]+\)' --include='*.md' \
   --exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=venv \
   --exclude-dir=target --exclude-dir=.svelte-kit --exclude-dir=build \
-  --exclude-dir=dist --exclude-dir=.git . 2>/dev/null)
+  --exclude-dir=dist --exclude-dir=.git --exclude-dir=.toolchain \
+  --exclude-dir=.openhands . 2>/dev/null)
 [ "$broken" -eq 0 ] && ok "битых относительных ссылок нет"
 
 printf '\nОтладочные артефакты\n'
 stray="$(find . -type f \( -name '*.bak*' -o -name '*.fixbak' -o -name '*.orig' \) \
   -not -path './.git/*' -not -path './node_modules/*' -not -path '*/node_modules/*' \
-  -not -path './target/*' -not -path './.venv/*' | head -5)"
+  -not -path './target/*' -not -path './.venv/*' \
+  -not -path './.toolchain/*' -not -path './.openhands/*' | head -5)"
 [ -z "$stray" ] && ok "временных копий в репозитории нет" || { bad "в репозитории лежат копии: $stray"; }
 
 printf '\n'

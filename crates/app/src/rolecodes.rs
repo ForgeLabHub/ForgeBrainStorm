@@ -11,10 +11,11 @@
 //! FORGEBRAIN_CHEATER_CODE=…  → cheater
 //! ```
 //!
-//! The codes live in the environment and nowhere else: they are never written to
-//! the store, never returned by an endpoint, never logged. A registration checks
-//! the supplied password against each code in constant time and, on a match,
-//! stores its PBKDF2 hash like any other password.
+//! Environment codes live in the environment and nowhere else. Owners may also
+//! mint one-time runtime codes ([`generate`]); those are stored as PBKDF2 hashes
+//! with usage metadata and returned in plaintext exactly once. Either way a
+//! registration checks the supplied password, and on a match stores its own
+//! PBKDF2 hash like any other password.
 //!
 //! Two invariants hold whatever the environment says:
 //!
@@ -95,6 +96,15 @@ impl RoleCode {
         }
         same == 1
     }
+}
+
+/// A fresh one-time code handed to an operator. It is shown once and stored
+/// only as a PBKDF2 hash, so a leaked JSON file cannot mint a role.
+pub fn generate() -> String {
+    let mut rng = crate::crypto::Rng::new();
+    let mut bytes = [0u8; 18];
+    rng.fill(&mut bytes);
+    format!("fb-{}", crate::crypto::base64url(&bytes))
 }
 
 /// The tier a registration earns: `None` for an ordinary account.

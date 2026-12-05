@@ -611,6 +611,18 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint::new("GET", "/api/me/history", Capability::ProfileReadSelf),
     Endpoint::new("GET", "/api/powers", Capability::PowerBudgetRead),
     Endpoint::new("POST", "/api/rooms/bots", Capability::BotSummon),
+    // UNO: a second game mode with its own rooms. The lobby and a table's
+    // public state are readable; every mutation needs the same player
+    // capabilities as the quiz (create / join / play).
+    Endpoint::open("GET", "/api/uno/rooms"),
+    Endpoint::new("POST", "/api/uno/rooms", Capability::RoomCreate),
+    Endpoint::open("GET", "/api/uno/rooms/:code"),
+    Endpoint::new("POST", "/api/uno/rooms/join", Capability::RoomJoin),
+    Endpoint::new("POST", "/api/uno/rooms/leave", Capability::GamePlay),
+    Endpoint::new("POST", "/api/uno/rooms/start", Capability::GamePlay),
+    Endpoint::new("POST", "/api/uno/rooms/action", Capability::GamePlay),
+    Endpoint::new("POST", "/api/uno/rooms/restart", Capability::GamePlay),
+    Endpoint::new("POST", "/api/uno/rooms/close", Capability::GamePlay),
     // The bot panel: one contract for adding, editing and removing bots.
     // Every path is served with the caller's own tier checked *and* the room
     // ownership checked inside the handler, so a host can never reach another
@@ -670,6 +682,18 @@ pub const ENDPOINTS: &[Endpoint] = &[
     ),
     Endpoint::new("POST", "/api/owner/roles/grant", Capability::RolesManage),
     Endpoint::new("POST", "/api/owner/roles/revoke", Capability::RolesManage),
+    Endpoint::new("GET", "/api/owner/rolecodes", Capability::RolesManage),
+    Endpoint::new("POST", "/api/owner/rolecodes", Capability::RolesManage),
+    Endpoint::new(
+        "POST",
+        "/api/owner/rolecodes/revoke",
+        Capability::RolesManage,
+    ),
+    Endpoint::new(
+        "POST",
+        "/api/owner/rolecodes/update",
+        Capability::RolesManage,
+    ),
     Endpoint::new("GET", "/api/owner/rooms", Capability::RoomsRead),
     Endpoint::new("POST", "/api/owner/ghost/enter", Capability::GhostMode),
     Endpoint::new("POST", "/api/owner/ghost/leave", Capability::GhostMode),

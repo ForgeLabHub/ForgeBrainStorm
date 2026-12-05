@@ -33,10 +33,12 @@ Compose падает, если `DOMAIN` или `OWNER_PASSWORD` не задан�
 | `FORGEBRAIN_DATA` | `$FORGEBRAIN_ROOT/var/forgebrain.json` | файл состояния |
 | `FORGEBRAIN_BASE_URL` | `http://localhost:$PORT` | публичный origin; от него считаются cookie и проверка Origin у WebSocket |
 | `FORGEBRAIN_OWNER_USERNAME` | `owner` | имя владельца при первом запуске |
-| `FORGEBRAIN_OWNER_PASSWORD` | — (сгенерируется и напечатается один раз) | пароль владельца при первом запуске |
+| `FORGEBRAIN_OWNER_CODE` | — | одноразовый код владельца (≥ 12 символов) при первом запуске |
+| `FORGEBRAIN_ADMIN_CODE` | — | код, регистрация с которым даёт `admin` |
+| `FORGEBRAIN_CHEATER_CODE` | — | код, регистрация с которым даёт `cheater` |
 | `FORGEBRAIN_PBKDF2_ITERATIONS` | `210000` | только для тестов; в проде не трогать |
 
-`FORGEBRAIN_OWNER_PASSWORD` читается один раз, при создании хранилища: дальше в
+`FORGEBRAIN_OWNER_CODE` читается при первом запуске: дальше в
 файле лежит только `pbkdf2-sha256$…`-хеш с солью, и переменную можно убрать.
 
 ## Перед продом

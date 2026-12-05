@@ -7,7 +7,7 @@
 //! navigation, hostile text is escaped, and every interactive control is
 //! reachable by `data-action`.
 
-use forgebrain_json::{obj, Value};
+use forgebrain_json::{arr, obj, Value};
 use forgebrain_permissions::Tier;
 use forgebrain_powers::{Category, Power};
 use forgebrain_proto::ClientMessage;
@@ -637,6 +637,92 @@ fn the_owner_console_has_ai_code_and_ghost_controls() {
 }
 
 #[test]
+fn the_owner_can_mint_and_revoke_role_codes_from_the_panel() {
+    let mut ui = owner();
+    ui.route = Route::Owner("rolecodes".into());
+    ui.role_code_label = "ops".into();
+    let html = ui.view().to_html();
+    assert!(html.contains("Одноразовые коды ролей"));
+    assert!(html.contains("rolecode:create:admin"));
+    assert!(html.contains("data-field=\"rolecode.label\""));
+
+    let effects = ui.update(Msg::Action("rolecode:create:admin".into()));
+    match &effects[0] {
+        Effect::Http {
+            path, body, tag, ..
+        } => {
+            assert_eq!(*path, "/api/owner/rolecodes");
+            assert_eq!(*tag, "rolecode.create");
+            let body = body.as_ref().expect("body");
+            assert_eq!(body.get("tier").as_str(), Some("admin"));
+            assert_eq!(body.get("label").as_str(), Some("ops"));
+        }
+        other => panic!("expected HTTP, got {other:?}"),
+    }
+
+    let effects = ui.update(Msg::Action("rolecode:revoke:3".into()));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Http { path, body, .. }
+            if path == "/api/owner/rolecodes/revoke"
+                && body.as_ref().and_then(|body| body.get("id").as_i64()) == Some(3)
+    )));
+}
+
+#[test]
+fn the_owner_can_approve_or_reject_an_application() {
+    let mut ui = owner();
+    let effects = ui.update(Msg::Action("application:approve:7".into()));
+    match &effects[0] {
+        Effect::Http {
+            path, body, tag, ..
+        } => {
+            assert_eq!(*path, "/api/owner/applications/decide");
+            assert_eq!(*tag, "applications");
+            let body = body.as_ref().expect("body");
+            assert_eq!(body.get("id").as_i64(), Some(7));
+            assert_eq!(body.get("decision").as_str(), Some("approve"));
+        }
+        other => panic!("expected HTTP, got {other:?}"),
+    }
+    let effects = ui.update(Msg::Action("application:reject:7".into()));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Http { body, .. }
+            if body.as_ref().and_then(|body| body.get("decision").as_str()) == Some("reject")
+    )));
+}
+
+#[test]
+fn a_player_can_submit_a_role_application_from_the_profile() {
+    let mut ui = Ui::new();
+    ui.tier = Tier::Player;
+    ui.route = Route::Profile;
+    ui.application_reason = "нужен доступ к модерации комнат и аудиту".into();
+    let html = ui.view().to_html();
+    assert!(html.contains("application:submit:cheater"));
+    assert!(html.contains("data-field=\"application.reason\""));
+
+    let effects = ui.update(Msg::Action("application:submit:admin".into()));
+    match &effects[0] {
+        Effect::Http {
+            path, body, tag, ..
+        } => {
+            assert_eq!(*path, "/api/applications");
+            assert_eq!(*tag, "application.submit");
+            let body = body.as_ref().expect("body");
+            assert_eq!(body.get("role").as_str(), Some("admin"));
+            assert!(body
+                .get("reason")
+                .as_str()
+                .unwrap_or_default()
+                .contains("модерации"));
+        }
+        other => panic!("expected HTTP, got {other:?}"),
+    }
+}
+
+#[test]
 fn an_approval_card_binds_the_exact_arguments() {
     let mut ui = owner();
     ui.update(Msg::HttpResult {
@@ -953,4 +1039,233 @@ impl Ui {
             "data" => obj! { "from" => "evil", "text" => text }
         }));
     }
+}
+
+// ── UNO ────────────────────────────────────────────────────
+
+fn uno_table() -> crate::uno::UnoTable {
+    crate::uno::UnoTable {
+        code: "ABC123".into(),
+        phase: "playing".into(),
+        current_color: Some("red".into()),
+        direction: 1,
+        current: Some(7),
+        winner: None,
+        top: Some(crate::uno::UnoCard {
+            color: Some("red".into()),
+            kind: "number".into(),
+            value: Some(3),
+            symbol: String::new(),
+            key: "red:3".into(),
+            index: 0,
+            playable: false,
+        }),
+        hand: vec![
+            crate::uno::UnoCard {
+                color: Some("red".into()),
+                kind: "number".into(),
+                value: Some(7),
+                symbol: String::new(),
+                key: "red:7".into(),
+                index: 0,
+                playable: true,
+            },
+            crate::uno::UnoCard {
+                color: None,
+                kind: "wild".into(),
+                value: None,
+                symbol: "★".into(),
+                key: "wild:wild".into(),
+                index: 1,
+                playable: true,
+            },
+        ],
+        players: vec![
+            crate::uno::UnoSeat {
+                id: 7,
+                name: "ann".into(),
+                cards: 2,
+                connected: true,
+                called_uno: false,
+                current: true,
+                score: 0,
+            },
+            crate::uno::UnoSeat {
+                id: 8,
+                name: "bob".into(),
+                cards: 5,
+                connected: true,
+                called_uno: false,
+                current: false,
+                score: 0,
+            },
+        ],
+        exposed: Vec::new(),
+        must_play: None,
+        you: 7,
+        host: 7,
+        seated: true,
+        is_host: true,
+        draw_count: 90,
+        turn: 3,
+        log: vec!["Матч начался".into()],
+    }
+}
+
+fn uno_ui() -> Ui {
+    let mut ui = Ui::new();
+    ui.user_id = Some(7);
+    ui.username = "ann".into();
+    ui.route = Route::Uno("ABC123".into());
+    ui.uno = Some(uno_table());
+    ui
+}
+
+#[test]
+fn uno_routes_parse_and_render() {
+    assert_eq!(Route::parse("/uno"), Route::UnoLobby);
+    assert_eq!(Route::parse("/uno/abc123"), Route::Uno("ABC123".into()));
+    assert_eq!(Route::Uno("ABC123".into()).path(), "/uno/ABC123");
+}
+
+#[test]
+fn the_uno_table_renders_hand_actions_and_counts() {
+    let ui = uno_ui();
+    let html = ui.view().to_html();
+    assert!(html.contains("data-action=\"uno.play:0\""), "{html}");
+    assert!(html.contains("data-action=\"uno.draw\""));
+    assert!(html.contains("bob"));
+    assert!(html.contains("5 карт"));
+    assert!(html.contains("UNO · ABC123"));
+    assert!(html.contains("Ваш ход"), "{html}");
+    assert!(html.contains("uno-back"), "{html}");
+    assert!(html.contains("красный"), "{html}");
+    assert!(
+        !html.contains("uno-card--dim"),
+        "a display-only top card and playable hand cards stay vivid: {html}"
+    );
+}
+
+#[test]
+fn creating_a_table_calls_the_real_endpoint() {
+    let mut ui = Ui::new();
+    ui.user_id = Some(7);
+    ui.route = Route::UnoLobby;
+    ui.uno_max_players = 3;
+    let effects = ui.update(Msg::Action("uno.create".into()));
+    let http = effects.iter().find_map(|effect| match effect {
+        Effect::Http {
+            method,
+            path,
+            body,
+            tag,
+        } => Some((*method, path.clone(), body.clone(), *tag)),
+        _ => None,
+    });
+    let (method, path, body, tag) = http.expect("a create request");
+    assert_eq!(method, "POST");
+    assert_eq!(path, "/api/uno/rooms");
+    assert_eq!(tag, "uno_created");
+    assert_eq!(
+        body.and_then(|body| body.get("max_players").as_u64()),
+        Some(3)
+    );
+}
+
+#[test]
+fn playing_a_card_and_choosing_a_wild_colour_post_real_actions() {
+    let mut ui = uno_ui();
+    let effects = ui.update(Msg::Action("uno.play:0".into()));
+    let body = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Http { path, body, .. } if path == "/api/uno/rooms/action" => body.clone(),
+            _ => None,
+        })
+        .expect("a play request");
+    assert_eq!(body.get("code").as_str(), Some("ABC123"));
+    assert_eq!(body.get("action").get("type").as_str(), Some("play"));
+    assert_eq!(body.get("action").get("index").as_u64(), Some(0));
+
+    // A wild needs a colour first, then sends the play with that colour.
+    let effects = ui.update(Msg::Action("uno.play:1".into()));
+    assert_eq!(ui.uno_pending, Some(1));
+    assert!(!effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Http { .. })));
+    let effects = ui.update(Msg::Action("uno.color:blue".into()));
+    let body = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Http { body, .. } => body.clone(),
+            _ => None,
+        })
+        .expect("a coloured play request");
+    assert_eq!(body.get("action").get("color").as_str(), Some("blue"));
+    assert_eq!(ui.uno_pending, None);
+}
+
+#[test]
+fn a_poll_is_scheduled_after_a_table_state_arrives() {
+    let mut ui = uno_ui();
+    let effects = ui.update(Msg::HttpResult {
+        tag: "uno_state".into(),
+        status: 200,
+        body: obj! {
+            "code" => "ABC123",
+            "phase" => "playing",
+            "you" => 7,
+            "players" => Value::Array(vec![]),
+            "hand" => Value::Array(vec![]),
+        },
+    });
+    assert!(effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Poll { action, .. } if *action == "uno.poll")));
+}
+
+#[test]
+fn the_login_button_action_reaches_the_submit_handler() {
+    let mut ui = Ui::new();
+    ui.login_username = "ann".into();
+    ui.login_password = "longenough1".into();
+    let effects = ui.update(Msg::Action("submit:login".into()));
+    let http = effects.iter().find_map(|effect| match effect {
+        Effect::Http {
+            method, path, tag, ..
+        } => Some((*method, path.clone(), *tag)),
+        _ => None,
+    });
+    assert_eq!(http, Some(("POST", "/api/auth/login".to_string(), "auth")));
+}
+
+#[test]
+fn a_poll_does_not_cancel_a_wild_colour_choice() {
+    let mut ui = uno_ui();
+    ui.update(Msg::Action("uno.play:1".into()));
+    assert_eq!(ui.uno_pending, Some(1));
+
+    let body = obj! {
+        "code" => "ABC123",
+        "phase" => "playing",
+        "current" => 7,
+        "you" => 7,
+        "seated" => true,
+        "host" => 7,
+        "hand" => arr![obj! {
+            "index" => 1,
+            "key" => "wild:wild",
+            "kind" => "wild",
+            "playable" => true
+        }]
+    };
+    ui.update(Msg::HttpResult {
+        tag: "uno_state".into(),
+        status: 200,
+        body,
+    });
+    assert_eq!(ui.uno_pending, Some(1), "the poll cancelled the choice");
+
+    let html = ui.view().to_html();
+    assert!(html.contains("data-action=\"uno.color:red\""), "{html}");
 }

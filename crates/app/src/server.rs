@@ -432,7 +432,7 @@ fn page_for(path: &str, auth: Option<&Auth>) -> Page {
             path: "/".into(),
             view: "player",
         },
-        "/lobby" | "/leaderboard" | "/profile" | "/settings" => Page::Html {
+        "/lobby" | "/leaderboard" | "/profile" | "/settings" | "/uno" => Page::Html {
             path: path_only.to_string(),
             view: "player",
         },
@@ -463,6 +463,10 @@ fn page_for(path: &str, auth: Option<&Auth>) -> Page {
             false => Page::NotFound,
         },
         other if other.starts_with("/room/") && other.len() <= 16 => Page::Html {
+            path: other.to_string(),
+            view: "player",
+        },
+        other if other.starts_with("/uno/") && other.len() <= 16 => Page::Html {
             path: other.to_string(),
             view: "player",
         },

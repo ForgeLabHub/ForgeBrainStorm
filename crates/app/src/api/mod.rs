@@ -13,6 +13,7 @@
 pub mod admin;
 pub mod game;
 pub mod owner;
+pub mod uno;
 
 use forgebrain_json::{obj, Value};
 use forgebrain_permissions::{Capability, Tier};
@@ -177,6 +178,18 @@ fn route(
         "/api/rooms/bots/update" => game::bots_update(app, request, auth),
         "/api/rooms/bots/remove" => game::bots_update(app, request, auth),
         "/api/rooms/bots/autofill" => game::bots_autofill(app, request, auth),
+        // UNO
+        "/api/uno/rooms" => match request.method.as_str() {
+            "POST" => uno::create(app, request, auth),
+            _ => Ok(uno::list(app)),
+        },
+        "/api/uno/rooms/:code" => uno::state(app, request, auth),
+        "/api/uno/rooms/join" => uno::join(app, request, auth),
+        "/api/uno/rooms/leave" => uno::leave(app, request, auth),
+        "/api/uno/rooms/start" => uno::start(app, request, auth),
+        "/api/uno/rooms/action" => uno::action(app, request, auth),
+        "/api/uno/rooms/restart" => uno::restart(app, request, auth),
+        "/api/uno/rooms/close" => uno::close(app, request, auth),
         "/api/rooms" => match request.method.as_str() {
             "POST" => lobby::create_room(app, request, auth),
             _ => Ok(lobby::rooms(app)),
@@ -207,6 +220,12 @@ fn route(
         // Owner
         "/api/owner/applications" => Ok(owner::applications(app, request)),
         "/api/owner/applications/decide" => owner::decide_application(app, request, auth),
+        "/api/owner/rolecodes" => match request.method.as_str() {
+            "POST" => owner::create_role_code(app, request, auth),
+            _ => Ok(owner::role_codes(app)),
+        },
+        "/api/owner/rolecodes/revoke" => owner::revoke_role_code(app, request, auth),
+        "/api/owner/rolecodes/update" => owner::update_role_code(app, request, auth),
         "/api/owner/roles/grant" => owner::grant_role(app, request, auth),
         "/api/owner/roles/revoke" => owner::revoke_role(app, request, auth),
         "/api/owner/rooms" => Ok(owner::rooms(app, request)),
@@ -421,6 +440,7 @@ pub mod auth {
             "user_id" => auth.user_id,
             "username" => auth.username.clone(),
             "role" => forgebrain_permissions::public_role_name(auth.tier),
+            "tier" => auth.tier.as_str(),
             "capabilities" => Value::Array(capabilities),
             "xp" => user.map(|user| user.xp).unwrap_or(0),
             "csrf" => csrf.to_string(),

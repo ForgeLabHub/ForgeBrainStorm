@@ -4,7 +4,7 @@
 //! rendered when the mirrored capability is present *and* the server has sent
 //! the data — hiding a panel is a convenience, never the security boundary.
 
-use forgebrain_permissions::Capability;
+use forgebrain_permissions::{Capability, Tier};
 use forgebrain_powers::{Category, Power};
 
 use crate::{
@@ -23,6 +23,7 @@ impl Ui {
                 "nav:/lobby",
                 self.route == Route::Lobby || self.route_is_room(),
             ),
+            self.nav_item("UNO", "/uno", "nav:/uno", self.route_is_uno()),
             self.nav_item(
                 "Рейтинг",
                 "/leaderboard",
@@ -160,6 +161,8 @@ impl Ui {
             Route::Landing => self.render_landing(),
             Route::Lobby => self.render_lobby(),
             Route::Room(code) => self.render_room(code),
+            Route::UnoLobby => self.render_uno_lobby(),
+            Route::Uno(code) => self.render_uno_table(code),
             Route::Leaderboard => {
                 self.render_placeholder("Рейтинг", "Здесь таблица лидеров: очки, игры, победы.")
             }
@@ -1176,8 +1179,51 @@ impl Ui {
                         self.stat("Имя", &self.username),
                         self.stat("Статус", "в игре"),
                         self.stat("Любимых способностей", &self.favourites.len().to_string()),
+                        self.stat("Роль", self.tier.as_str()),
                     ],
                 ),
+                if self.tier == Tier::Player {
+                    Node::div(
+                        "card application-form",
+                        vec![
+                            Node::h("h3", "panel-subtitle", vec![Node::text("Заявка на роль")]),
+                            Node::p(
+                                "muted",
+                                vec![Node::text(
+                                    "Опишите, зачем вам роль (от 20 символов). Owner рассмотрит заявку.",
+                                )],
+                            ),
+                            Node::el(
+                                "textarea",
+                                vec![
+                                    ("class".into(), "input".into()),
+                                    ("data-field".into(), "application.reason".into()),
+                                    ("data-focus-key".into(), "application-reason".into()),
+                                    ("rows".into(), "4".into()),
+                                    ("aria-label".into(), "Причина заявки".into()),
+                                ],
+                                vec![Node::text(self.application_reason.clone())],
+                            ),
+                            Node::div(
+                                "application-actions",
+                                vec![
+                                    Node::button(
+                                        "application:submit:cheater",
+                                        "btn btn--small btn--primary",
+                                        "Запросить cheater",
+                                    ),
+                                    Node::button(
+                                        "application:submit:admin",
+                                        "btn btn--small btn--ghost",
+                                        "Запросить admin",
+                                    ),
+                                ],
+                            ),
+                        ],
+                    )
+                } else {
+                    Node::div("", vec![])
+                },
             ],
         )
     }
@@ -1494,6 +1540,7 @@ impl Ui {
         let tabs = [
             ("overview", "Обзор", Capability::SystemRead),
             ("applications", "Заявки", Capability::ApplicationsReview),
+            ("rolecodes", "Коды ролей", Capability::RolesManage),
             ("rooms", "Комнаты", Capability::RoomsRead),
             ("world", "Мир", Capability::WorldControl),
             ("ai", "AI-оператор", Capability::AiOperate),
@@ -1520,6 +1567,7 @@ impl Ui {
             "ai" => self.render_owner_ai(),
             "code" => self.render_owner_code(),
             "applications" => self.render_owner_applications(),
+            "rolecodes" => self.render_owner_rolecodes(),
             "rooms" => self.render_owner_rooms(),
             "world" => self.render_owner_world(),
             other => Node::div(
@@ -1833,6 +1881,139 @@ impl Ui {
                 ),
                 if rows.is_empty() {
                     Node::p("muted", vec![Node::text("Заявок нет")])
+                } else {
+                    Node::div("applications", rows)
+                },
+            ],
+        )
+    }
+
+    fn render_owner_rolecodes(&self) -> Node {
+        let rows: Vec<Node> = self
+            .role_codes
+            .iter()
+            .map(|code| {
+                let id = code.get("id").as_i64().unwrap_or_default();
+                let used = code.get("used_by").as_i64().unwrap_or_default() > 0;
+                let revoked = code.get("revoked").as_bool().unwrap_or(false);
+                let status = if revoked {
+                    "отозван"
+                } else if used {
+                    "использован"
+                } else {
+                    "активен"
+                };
+                Node::div(
+                    "application-card",
+                    vec![
+                        Node::div(
+                            "application-head",
+                            vec![
+                                Node::span(
+                                    "application-user",
+                                    vec![Node::text(format!(
+                                        "#{id} · {}",
+                                        code.get("tier").as_str().unwrap_or_default()
+                                    ))],
+                                ),
+                                Node::span("chip", vec![Node::text(status)]),
+                            ],
+                        ),
+                        Node::p(
+                            "application-reason",
+                            vec![Node::text(format!(
+                                "{} · создан {}",
+                                code.get("label").as_str().unwrap_or_default(),
+                                code.get("created_at").as_str().unwrap_or_default()
+                            ))],
+                        ),
+                        if revoked || used {
+                            Node::div("", vec![])
+                        } else {
+                            Node::div(
+                                "application-actions",
+                                vec![
+                                    Node::button(
+                                        &format!("rolecode:update:{id}"),
+                                        "btn btn--small",
+                                        "Переименовать",
+                                    ),
+                                    Node::button(
+                                        &format!("rolecode:revoke:{id}"),
+                                        "btn btn--small btn--ghost",
+                                        "Отозвать",
+                                    ),
+                                ],
+                            )
+                        },
+                    ],
+                )
+            })
+            .collect();
+        Node::div(
+            "owner-card",
+            vec![
+                Node::h("h2", "panel-subtitle", vec![Node::text("Одноразовые коды ролей")]),
+                Node::p(
+                    "muted",
+                    vec![Node::text(
+                        "Код показывается один раз, хранится только хеш. Регистрация с кодом выдаёт роль и сжигает код.",
+                    )],
+                ),
+                Node::div(
+                    "field",
+                    vec![
+                        Node::el(
+                            "label",
+                            vec![("for".into(), "rolecode-label".into())],
+                            vec![Node::text("Метка (необязательно)")],
+                        ),
+                        Node::el(
+                            "input",
+                            vec![
+                                ("id".into(), "rolecode-label".into()),
+                                ("class".into(), "input".into()),
+                                ("type".into(), "text".into()),
+                                ("data-field".into(), "rolecode.label".into()),
+                                ("data-focus-key".into(), "rolecode-label".into()),
+                                ("value".into(), self.role_code_label.clone()),
+                                ("placeholder".into(), "например, «для модератора»".into()),
+                            ],
+                            vec![],
+                        ),
+                    ],
+                ),
+                Node::div(
+                    "application-actions",
+                    vec![
+                        Node::button(
+                            "rolecode:create:cheater",
+                            "btn btn--small btn--primary",
+                            "Создать код cheater",
+                        ),
+                        Node::button(
+                            "rolecode:create:admin",
+                            "btn btn--small btn--primary",
+                            "Создать код admin",
+                        ),
+                    ],
+                ),
+                if let Some(code) = &self.role_code_new {
+                    Node::div(
+                        "card rolecode-reveal",
+                        vec![
+                            Node::p(
+                                "muted",
+                                vec![Node::text("Скопируйте сейчас — повторно код не показывается:")],
+                            ),
+                            Node::el("code", vec![], vec![Node::text(code.clone())]),
+                        ],
+                    )
+                } else {
+                    Node::div("", vec![])
+                },
+                if rows.is_empty() {
+                    Node::p("muted", vec![Node::text("Кодов пока нет")])
                 } else {
                     Node::div("applications", rows)
                 },

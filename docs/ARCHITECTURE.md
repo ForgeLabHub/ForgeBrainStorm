@@ -1,5 +1,10 @@
 # Архитектура / Architecture
 
+> **Legacy.** Этот документ описывает старый стек (`crates/server`/SvelteKit/Flask).
+> Актуальный рантайм — `crates/app` + `crates/frontend`; см.
+> [runtime.md](runtime.md), [architecture/overview.md](architecture/overview.md)
+> и [uno.md](uno.md).
+
 Карта системы и правила, по которым она развивается. Документ обновляется в том же
 PR, который меняет структуру.
 

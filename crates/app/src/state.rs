@@ -15,6 +15,7 @@ use forgebrain_permissions::{Capability, Principal, Tier};
 use crate::crypto::{self, Rng};
 use crate::rooms::Room;
 use crate::store::{now_iso, now_secs, AuditEntry, Store, UserRow};
+use crate::uno::UnoRoom;
 
 /// Name of the session cookie.
 pub const SESSION_COOKIE: &str = "fb_session";
@@ -139,6 +140,8 @@ pub struct App {
     pub store: Store,
     /// Live rooms by code.
     pub rooms: BTreeMap<String, Room>,
+    /// Live UNO rooms by code.
+    pub uno_rooms: BTreeMap<String, UnoRoom>,
     /// Pending and decided approvals (mirrored into `store.approvals`).
     pub approvals: ApprovalStore,
     /// MCP tool registry and policy.
@@ -171,6 +174,7 @@ impl App {
         let mut app = Self {
             store,
             rooms: BTreeMap::new(),
+            uno_rooms: BTreeMap::new(),
             approvals: ApprovalStore::new(),
             operator: Operator::new(),
             rng: Rng::new(),
@@ -185,6 +189,7 @@ impl App {
         };
         app.bootstrap_owner();
         app.restore_approvals();
+        app.restore_uno_rooms();
         app.store.system_event(
             "system",
             "server.started",
@@ -219,6 +224,7 @@ impl App {
         let mut app = Self {
             store,
             rooms: BTreeMap::new(),
+            uno_rooms: BTreeMap::new(),
             approvals: ApprovalStore::new(),
             operator: Operator::new(),
             rng: Rng::seeded(42),
@@ -280,6 +286,22 @@ impl App {
         self.owner_ready = true;
     }
 
+    /// Reload UNO rooms mirrored into the store. A damaged row is skipped.
+    fn restore_uno_rooms(&mut self) {
+        for value in &self.store.uno_rooms {
+            if let Some(room) = UnoRoom::from_storage(value) {
+                self.uno_rooms.insert(room.code.clone(), room);
+            }
+        }
+    }
+
+    /// Mirror live UNO rooms into the store and persist. Called after every
+    /// mutation so a restart resumes the same hands and turn.
+    pub fn save_uno_rooms(&mut self) {
+        self.store.uno_rooms = self.uno_rooms.values().map(UnoRoom::to_storage).collect();
+        let _ = self.store.save();
+    }
+
     /// Rebuild the approval store from disk after a restart. A mirrored
     /// approval that was already approved stays approved; nothing is widened.
     fn restore_approvals(&mut self) {
@@ -326,7 +348,16 @@ impl App {
             ));
         };
         // A role code is exempt from the floor: the player did not choose it.
-        let is_code = crate::rolecodes::is_code(&self.role_codes, password);
+        let env_tier =
+            crate::rolecodes::tier_for(&self.role_codes, password, self.store.owner_count() > 0);
+        let stored_code = self
+            .store
+            .match_role_code(password)
+            .map(|row| (row.id, row.tier));
+        let is_code = env_tier.is_some() || stored_code.is_some();
+        if !is_code && self.store.has_role_code(password) {
+            return Err(ApiError::conflict("код уже использован или отозван"));
+        }
         if !is_code && password.chars().count() < 8 {
             return Err(ApiError::bad_request("пароль короче 8 символов"));
         }
@@ -370,22 +401,27 @@ impl App {
         }
         // A registration is born with the tier its password earns. This is the
         // only path to a privileged tier: registration has no tier parameter.
-        let earned =
-            crate::rolecodes::tier_for(&self.role_codes, password, self.store.owner_count() > 0);
-        let tier = earned.unwrap_or(Tier::Player);
+        // Environment codes win; a runtime code is consumed once.
+        let (tier, spent_code) = match (env_tier, stored_code) {
+            (Some(tier), _) => (tier, None),
+            (None, Some((id, tier))) => (tier, Some(id)),
+            (None, None) => (Tier::Player, None),
+        };
         if tier == Tier::Owner && self.store.owner_count() > 0 {
             // tier_for already refuses this; the check stays as a belt and brace
             // so a future caller cannot bypass it.
             return Err(ApiError::conflict("владелец уже существует"));
         }
         let hash = crypto::hash_password(password);
-        let user = self.store.create_user(&name, &hash, tier);
-        let id = user.id;
+        let id = self.store.create_user(&name, &hash, tier).id;
+        if let Some(code_id) = spent_code {
+            self.store.consume_role_code(code_id, id);
+        }
         if tier == Tier::Owner {
             // The owner code is now spent: it will not promote anyone else.
             self.owner_ready = true;
         }
-        let public = user.to_public_value();
+        let public = self.store.user(id).expect("just created").to_public_value();
         self.store.audit(AuditEntry {
             actor: id,
             actor_name: &name,
@@ -923,6 +959,7 @@ impl App {
         App {
             store: Store::from_value(&self.store.to_value()),
             rooms: BTreeMap::new(),
+            uno_rooms: BTreeMap::new(),
             approvals: ApprovalStore::new(),
             operator: Operator::new(),
             rng: Rng::seeded(9),

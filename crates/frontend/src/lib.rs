@@ -46,7 +46,10 @@ use forgebrain_permissions::{Capability, Tier};
 use forgebrain_powers::{CatalogueEntry, Category, Power};
 use forgebrain_proto::{ClientMessage, Endpoint, RoomCommand, ServerFrame, ENDPOINTS};
 
+use crate::uno::{UnoSummary, UnoTable};
+
 pub mod abi;
+pub mod uno;
 pub mod views;
 
 pub use views::*;
@@ -311,6 +314,14 @@ pub enum Effect {
     Title(String),
     /// Announce to a screen reader.
     Announce(String),
+    /// Schedule a follow-up action after a delay. Used for polling a UNO
+    /// table without any JavaScript-side timer logic.
+    Poll {
+        /// Delay in milliseconds.
+        ms: u64,
+        /// Action to dispatch when the delay elapses.
+        action: &'static str,
+    },
 }
 
 /// Sound ids. Files are bundled under `web/public/sounds/` (locally generated,
@@ -511,6 +522,10 @@ pub enum Route {
     Landing,
     /// Lobby / room list.
     Lobby,
+    /// UNO lobby.
+    UnoLobby,
+    /// A UNO table.
+    Uno(String),
     /// Inside a room (lobby or playing).
     Room(String),
     /// Leaderboard.
@@ -536,6 +551,8 @@ impl Route {
             ("", _) => Route::Landing,
             ("lobby", _) => Route::Lobby,
             ("room", Some(code)) => Route::Room(code.to_ascii_uppercase()),
+            ("uno", Some(code)) => Route::Uno(code.to_ascii_uppercase()),
+            ("uno", None) => Route::UnoLobby,
             ("leaderboard", _) => Route::Leaderboard,
             ("profile", _) => Route::Profile,
             ("settings", _) => Route::Settings,
@@ -553,6 +570,8 @@ impl Route {
             Route::Landing => "/".to_string(),
             Route::Lobby => "/lobby".to_string(),
             Route::Room(code) => format!("/room/{code}"),
+            Route::UnoLobby => "/uno".to_string(),
+            Route::Uno(code) => format!("/uno/{code}"),
             Route::Leaderboard => "/leaderboard".to_string(),
             Route::Profile => "/profile".to_string(),
             Route::Settings => "/settings".to_string(),
@@ -745,6 +764,20 @@ pub struct Ui {
     pub tier: Tier,
     /// Room code when inside a room.
     pub room: Option<String>,
+    /// UNO lobby rows.
+    pub uno_rooms: Vec<UnoSummary>,
+    /// The UNO table on screen.
+    pub uno: Option<UnoTable>,
+    /// Join-code draft.
+    pub uno_join_code: String,
+    /// Seat cap draft.
+    pub uno_max_players: u32,
+    /// Card index awaiting a colour choice.
+    pub uno_pending: Option<usize>,
+    /// A table-state request is in flight, so a poll does not stack.
+    pub uno_inflight: bool,
+    /// Last winner announced, so polling does not repeat the banner.
+    pub uno_last_winner: Option<i64>,
     /// Room phase (`lobby`, `playing`, …).
     pub phase: String,
     /// Mode id.
@@ -817,6 +850,14 @@ pub struct Ui {
     pub world_paused: bool,
     /// Applications (owner view).
     pub applications: Vec<Value>,
+    /// One-time role codes (owner view).
+    pub role_codes: Vec<Value>,
+    /// The plaintext code just minted, shown once.
+    pub role_code_new: Option<String>,
+    /// Draft label for a new or renamed role code.
+    pub role_code_label: String,
+    /// Role application draft.
+    pub application_reason: String,
     /// Errors from the last request.
     pub last_error: Option<String>,
     /// Login fields.
@@ -869,6 +910,13 @@ impl Ui {
             username: String::new(),
             tier: Tier::Player,
             room: None,
+            uno_rooms: Vec::new(),
+            uno: None,
+            uno_join_code: String::new(),
+            uno_max_players: 4,
+            uno_pending: None,
+            uno_inflight: false,
+            uno_last_winner: None,
             phase: "lobby".to_string(),
             mode: "classic".to_string(),
             topic: String::new(),
@@ -905,6 +953,10 @@ impl Ui {
             ghost: false,
             world_paused: false,
             applications: Vec::new(),
+            role_codes: Vec::new(),
+            role_code_new: None,
+            role_code_label: String::new(),
+            application_reason: String::new(),
             last_error: None,
             login_username: String::new(),
             login_password: String::new(),
@@ -1024,6 +1076,7 @@ impl Ui {
                     effects.push(Effect::Sound(Sound::Click));
                 }
                 effects.push(Effect::Navigate(path));
+                effects.extend(self.uno_after_navigate());
             }
             Msg::ToggleSound => {
                 self.sound = !self.sound;
@@ -1237,7 +1290,12 @@ impl Ui {
     }
 
     fn apply_input(&mut self, field: &str, value: String) {
+        if self.uno_input(field, &value) {
+            return;
+        }
         match field {
+            "application.reason" => self.application_reason = value,
+            "rolecode.label" => self.role_code_label = value,
             "login.username" => self.login_username = value,
             "login.password" => self.login_password = value,
             "chat.draft" => self.chat_draft = sanitize(&value, 200),
@@ -1423,6 +1481,7 @@ impl Ui {
             "approvals" | "ai" => "/api/owner/ai/approvals",
             "code" => "/api/owner/code/tree",
             "applications" => "/api/owner/applications",
+            "rolecodes" => "/api/owner/rolecodes",
             "audit" => "/api/admin/audit?limit=100",
             "system" => "/api/owner/system",
             _ => return Vec::new(),
@@ -1433,6 +1492,7 @@ impl Ui {
             body: None,
             tag: match tab {
                 "applications" => "applications",
+                "rolecodes" => "rolecodes",
                 "code" => "tree",
                 "audit" => "audit",
                 "system" => "system",
@@ -1444,6 +1504,9 @@ impl Ui {
     fn apply_http(&mut self, tag: &str, status: u16, body: &Value) -> Vec<Effect> {
         let ok = (200..300).contains(&status);
         if !ok {
+            if tag.starts_with("uno_") {
+                self.uno_inflight = false;
+            }
             self.last_error = Some(
                 body.get("error")
                     .get("message")
@@ -1455,6 +1518,9 @@ impl Ui {
             return vec![Effect::Sound(Sound::Error)];
         }
         let mut effects = Vec::new();
+        if let Some(effects) = self.uno_http(tag, status, body) {
+            return effects;
+        }
         match tag {
             // The bot panel answers in one shape for every action, so a single
             // branch keeps the roster in step.
@@ -1615,11 +1681,46 @@ impl Ui {
                     Some(body.get("output").as_str().unwrap_or_default().to_string());
             }
             "applications" => {
-                self.applications = body
-                    .get("applications")
+                self.applications = body.get("items").as_array().cloned().unwrap_or_default();
+            }
+            "rolecodes" => {
+                self.role_codes = body
+                    .get("role_codes")
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
+            }
+            "rolecode.create" => {
+                self.role_code_new = body.get("code").as_str().map(str::to_string);
+                self.toast("Код создан: скопируйте его сейчас", "ok");
+                effects.push(Effect::Http {
+                    method: "GET",
+                    path: "/api/owner/rolecodes".into(),
+                    body: None,
+                    tag: "rolecodes",
+                });
+            }
+            "rolecode.revoke" => {
+                self.toast("Код отозван", "ok");
+                effects.push(Effect::Http {
+                    method: "GET",
+                    path: "/api/owner/rolecodes".into(),
+                    body: None,
+                    tag: "rolecodes",
+                });
+            }
+            "rolecode.update" => {
+                self.toast("Код переименован", "ok");
+                effects.push(Effect::Http {
+                    method: "GET",
+                    path: "/api/owner/rolecodes".into(),
+                    body: None,
+                    tag: "rolecodes",
+                });
+            }
+            "application.submit" => {
+                self.application_reason.clear();
+                self.toast("Заявка отправлена на рассмотрение", "ok");
             }
             "ghost" => {
                 self.ghost = body.get("ghost").as_bool().unwrap_or(self.ghost);
@@ -1858,6 +1959,12 @@ impl Ui {
     }
 
     fn apply_action(&mut self, action: &str) -> Vec<Effect> {
+        if let Some(effects) = self.uno_action(action) {
+            return effects;
+        }
+        if let Some(form) = action.strip_prefix("submit:") {
+            return self.update(Msg::Submit(form.to_string()));
+        }
         if let Some(route) = action.strip_prefix("nav:") {
             return self.update(Msg::Navigate(route.to_string()));
         }
@@ -1899,6 +2006,72 @@ impl Ui {
                     Effect::Sound(Sound::Click),
                 ],
                 Err(_) => Vec::new(),
+            };
+        }
+        if let Some(rest) = action.strip_prefix("application:") {
+            let mut parts = rest.splitn(2, ':');
+            let decision = parts.next().unwrap_or_default();
+            let argument = parts.next().unwrap_or_default();
+            return match decision {
+                "submit" => vec![Effect::Http {
+                    method: "POST",
+                    path: "/api/applications".into(),
+                    body: Some(obj! {
+                        "role" => argument,
+                        "reason" => self.application_reason.trim().to_string(),
+                    }),
+                    tag: "application.submit",
+                }],
+                "approve" | "reject" => {
+                    let Ok(id) = argument.parse::<i64>() else {
+                        return Vec::new();
+                    };
+                    vec![Effect::Http {
+                        method: "POST",
+                        path: "/api/owner/applications/decide".into(),
+                        body: Some(obj! { "id" => id, "decision" => decision }),
+                        tag: "applications",
+                    }]
+                }
+                _ => Vec::new(),
+            };
+        }
+        if let Some(rest) = action.strip_prefix("rolecode:") {
+            let mut parts = rest.splitn(2, ':');
+            let verb = parts.next().unwrap_or_default();
+            let argument = parts.next().unwrap_or_default();
+            return match verb {
+                "create" => vec![Effect::Http {
+                    method: "POST",
+                    path: "/api/owner/rolecodes".into(),
+                    body: Some(obj! {
+                        "tier" => argument,
+                        "label" => self.role_code_label.trim().to_string(),
+                    }),
+                    tag: "rolecode.create",
+                }],
+                "revoke" => match argument.parse::<i64>() {
+                    Ok(id) => vec![Effect::Http {
+                        method: "POST",
+                        path: "/api/owner/rolecodes/revoke".into(),
+                        body: Some(obj! { "id" => id }),
+                        tag: "rolecode.revoke",
+                    }],
+                    Err(_) => Vec::new(),
+                },
+                "update" => match argument.parse::<i64>() {
+                    Ok(id) => vec![Effect::Http {
+                        method: "POST",
+                        path: "/api/owner/rolecodes/update".into(),
+                        body: Some(obj! {
+                            "id" => id,
+                            "label" => self.role_code_label.trim().to_string(),
+                        }),
+                        tag: "rolecode.update",
+                    }],
+                    Err(_) => Vec::new(),
+                },
+                _ => Vec::new(),
             };
         }
         if let Some(id) = action.strip_prefix("approve:") {
