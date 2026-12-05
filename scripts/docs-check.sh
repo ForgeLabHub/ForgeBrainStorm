@@ -9,7 +9,8 @@ printf '\nОбязательные документы\n'
 required=(
   README.md BUILD.md
   docs/index.md
-  docs/architecture/system-context.md
+  docs/runtime.md docs/uno.md docs/game-modes.md
+  docs/architecture/overview.md docs/architecture/system-context.md
   docs/database/storage.md
   docs/api/conventions.md
   docs/operations/deployment.md docs/operations/monitoring.md
