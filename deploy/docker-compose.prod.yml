@@ -21,6 +21,9 @@ services:
       FORGEBRAIN_ROOT: /srv/forgebrain
       # Behind Caddy, the origin the browser sees is the public one.
       FORGEBRAIN_BASE_URL: https://${DOMAIN:?set DOMAIN}
+      # Caddy is the only ingress, so the last X-Forwarded-For hop is the
+      # browser. Without this every rate-limit bucket would key on Caddy's IP.
+      FORGEBRAIN_TRUST_PROXY: "1"
       # Used once, when the store is first created. After that the account exists
       # and this variable is ignored; it is never written to disk in plain text.
       FORGEBRAIN_OWNER_USERNAME: ${OWNER_USERNAME:-owner}

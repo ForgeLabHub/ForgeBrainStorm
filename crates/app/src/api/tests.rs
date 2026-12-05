@@ -11,6 +11,21 @@ fn app() -> App {
     App::in_memory(std::env::temp_dir())
 }
 
+#[test]
+fn forwarded_addresses_are_only_trusted_when_configured() {
+    assert_eq!(
+        super::resolve_client_ip(false, "10.0.0.2", Some("203.0.113.9")),
+        "10.0.0.2",
+        "a direct deployment ignores a spoofed header"
+    );
+    assert_eq!(
+        super::resolve_client_ip(true, "10.0.0.2", Some("198.51.100.7, 203.0.113.9")),
+        "203.0.113.9",
+        "the last proxy hop is the browser"
+    );
+    assert_eq!(super::resolve_client_ip(true, "10.0.0.2", None), "10.0.0.2");
+}
+
 struct Client {
     app: App,
     token: String,
@@ -1938,6 +1953,12 @@ fn a_finished_match_restarts_with_fresh_hands() {
         ),
         200
     );
+    let (status, body) = guest.json(
+        "POST",
+        "/api/uno/rooms/restart",
+        obj! { "code" => code.as_str() },
+    );
+    assert_eq!(status, 409, "{body}");
     if let Some(room) = guest.app.uno_rooms.get_mut(&code) {
         room.state.phase = forgebrain_game::uno::UnoPhase::Finished;
     }
@@ -1973,4 +1994,92 @@ fn unknown_uno_actions_and_codes_are_rejected() {
         client.status("GET", "/api/uno/rooms/ZZZZZZ", Value::Null),
         404
     );
+}
+
+#[test]
+fn registration_accepts_the_role_code_in_its_own_field() {
+    let mut owner = owner();
+    let (_, body) = owner.json(
+        "POST",
+        "/api/owner/rolecodes",
+        obj! { "tier" => "admin", "label" => "e2e" },
+    );
+    let code = body.get("code").as_str().unwrap_or_default().to_string();
+    let mut newcomer = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut owner, &mut newcomer);
+    let (status, body) = newcomer.json(
+        "POST",
+        "/api/auth/register",
+        obj! {
+            "username" => "coded",
+            "password" => "short",
+            "role_code" => code.clone(),
+        },
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(newcomer.app.store.user_by_name("coded").is_none());
+    let (status, body) = newcomer.json(
+        "POST",
+        "/api/auth/register",
+        obj! {
+            "username" => "coded",
+            "password" => "longenough1",
+            "role_code" => code.clone(),
+        },
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        newcomer
+            .app
+            .store
+            .user_by_name("coded")
+            .map(|user| user.tier),
+        Some(Tier::Admin)
+    );
+    // The code is spent, and it is not the account password.
+    let mut second = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut newcomer, &mut second);
+    let (status, _) = second.json(
+        "POST",
+        "/api/auth/register",
+        obj! {
+            "username" => "coded2",
+            "password" => "longenough1",
+            "role_code" => code,
+        },
+    );
+    assert_eq!(status, 409);
+    let stored = second.app.store.user_by_name("coded").expect("user");
+    assert!(
+        crate::crypto::verify_password("longenough1", &stored.password),
+        "stored hash does not match the password"
+    );
+    let login = second.app.login("coded", "longenough1", "test", "test");
+    assert!(
+        login.is_ok(),
+        "{:?}",
+        login.err().map(|error| error.message)
+    );
+    assert!(second
+        .app
+        .login("coded", "fb-not-the-password", "test", "test")
+        .is_err());
+}
+
+#[test]
+fn an_unknown_explicit_role_code_is_refused_instead_of_silently_ignored() {
+    let mut owner = owner();
+    let mut newcomer = Client::guest(App::in_memory(std::env::temp_dir()));
+    pass_world(&mut owner, &mut newcomer);
+    let (status, body) = newcomer.json(
+        "POST",
+        "/api/auth/register",
+        obj! {
+            "username" => "nocode",
+            "password" => "longenough1",
+            "role_code" => "fb-nope",
+        },
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(newcomer.app.store.user_by_name("nocode").is_none());
 }

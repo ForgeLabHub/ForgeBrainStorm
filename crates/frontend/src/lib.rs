@@ -864,6 +864,8 @@ pub struct Ui {
     pub login_username: String,
     /// Login password.
     pub login_password: String,
+    /// Optional one-time role code used only during registration.
+    pub role_code: String,
     /// Register mode?
     pub register: bool,
     /// Booted (first render done)?
@@ -960,6 +962,7 @@ impl Ui {
             last_error: None,
             login_username: String::new(),
             login_password: String::new(),
+            role_code: String::new(),
             register: false,
             booted: false,
             compact: false,
@@ -1030,6 +1033,18 @@ impl Ui {
                 self.room = Some(code.to_uppercase());
             }
         }
+    }
+
+    /// Drop every piece of account state. Device-local preferences survive.
+    pub fn reset_after_logout(&mut self) {
+        let sound = self.sound;
+        let volume = self.volume;
+        let reduced_motion = self.reduced_motion;
+        *self = Ui::new();
+        self.sound = sound;
+        self.volume = volume;
+        self.reduced_motion = reduced_motion;
+        self.booted = true;
     }
 
     /// The single state transition.
@@ -1156,10 +1171,12 @@ impl Ui {
             }
             Msg::OpenAdmin(section) => {
                 self.admin_section = section.clone();
+                self.route = Route::Admin(section.clone());
                 effects.push(Effect::Navigate(format!("/admin/{section}")));
             }
             Msg::OpenOwner(tab) => {
                 self.owner_tab = tab.clone();
+                self.route = Route::Owner(tab.clone());
                 effects.push(Effect::Navigate(format!("/owner/{tab}")));
                 effects.extend(self.owner_load(&tab));
             }
@@ -1298,6 +1315,7 @@ impl Ui {
             "rolecode.label" => self.role_code_label = value,
             "login.username" => self.login_username = value,
             "login.password" => self.login_password = value,
+            "login.role_code" => self.role_code = sanitize(&value, 120),
             "chat.draft" => self.chat_draft = sanitize(&value, 200),
             "powers.search" => self.power_search = sanitize(&value, 40),
             "operator.draft" => self.operator_draft = value,
@@ -1430,14 +1448,18 @@ impl Ui {
                 } else {
                     "/api/auth/login"
                 };
+                let mut body = obj! {
+                    "username" => self.login_username.clone(),
+                    "password" => self.login_password.clone(),
+                };
+                if self.register {
+                    body.set("role_code", Value::from(self.role_code.trim().to_string()));
+                }
                 vec![
                     Effect::Http {
                         method: "POST",
                         path: path.into(),
-                        body: Some(obj! {
-                            "username" => self.login_username.clone(),
-                            "password" => self.login_password.clone(),
-                        }),
+                        body: Some(body),
                         tag: "auth",
                     },
                     Effect::Sound(Sound::Click),
@@ -1476,6 +1498,15 @@ impl Ui {
         effects
     }
 
+    /// Effects a freshly loaded route needs. The server renders the shell
+    /// without I/O, so privileged tabs fetch their data after hydration.
+    pub fn initial_effects(&self) -> Vec<Effect> {
+        match &self.route {
+            Route::Owner(tab) => self.owner_load(tab),
+            _ => Vec::new(),
+        }
+    }
+
     fn owner_load(&self, tab: &str) -> Vec<Effect> {
         let path = match tab {
             "approvals" | "ai" => "/api/owner/ai/approvals",
@@ -1502,11 +1533,11 @@ impl Ui {
     }
 
     fn apply_http(&mut self, tag: &str, status: u16, body: &Value) -> Vec<Effect> {
+        if let Some(effects) = self.uno_http(tag, status, body) {
+            return effects;
+        }
         let ok = (200..300).contains(&status);
         if !ok {
-            if tag.starts_with("uno_") {
-                self.uno_inflight = false;
-            }
             self.last_error = Some(
                 body.get("error")
                     .get("message")
@@ -1518,9 +1549,6 @@ impl Ui {
             return vec![Effect::Sound(Sound::Error)];
         }
         let mut effects = Vec::new();
-        if let Some(effects) = self.uno_http(tag, status, body) {
-            return effects;
-        }
         match tag {
             // The bot panel answers in one shape for every action, so a single
             // branch keeps the roster in step.
@@ -1567,6 +1595,14 @@ impl Ui {
                     Effect::Navigate("/lobby".into()),
                     Effect::Sound(Sound::Join),
                     Effect::Announce("Вы вошли в игру".into()),
+                ];
+            }
+            "logout" => {
+                self.reset_after_logout();
+                return vec![
+                    Effect::Navigate("/".into()),
+                    Effect::Sound(Sound::Click),
+                    Effect::Announce("Вы вышли из аккаунта".into()),
                 ];
             }
             "room.create" => {
@@ -1721,6 +1757,15 @@ impl Ui {
             "application.submit" => {
                 self.application_reason.clear();
                 self.toast("Заявка отправлена на рассмотрение", "ok");
+            }
+            "application.decide" => {
+                self.toast("Решение по заявке сохранено", "ok");
+                effects.push(Effect::Http {
+                    method: "GET",
+                    path: "/api/owner/applications".into(),
+                    body: None,
+                    tag: "applications",
+                });
             }
             "ghost" => {
                 self.ghost = body.get("ghost").as_bool().unwrap_or(self.ghost);
@@ -2030,7 +2075,7 @@ impl Ui {
                         method: "POST",
                         path: "/api/owner/applications/decide".into(),
                         body: Some(obj! { "id" => id, "decision" => decision }),
-                        tag: "applications",
+                        tag: "application.decide",
                     }]
                 }
                 _ => Vec::new(),
@@ -2102,6 +2147,15 @@ impl Ui {
                 self.register = !self.register;
                 Vec::new()
             }
+            "auth.logout" => vec![
+                Effect::Http {
+                    method: "POST",
+                    path: "/api/auth/logout".into(),
+                    body: None,
+                    tag: "logout",
+                },
+                Effect::Sound(Sound::Click),
+            ],
             "toast.clear" => self.update(Msg::ClearToast),
             "room.create" => vec![
                 Effect::Http {

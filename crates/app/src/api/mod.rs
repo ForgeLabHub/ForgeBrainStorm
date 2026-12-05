@@ -22,6 +22,31 @@ use forgebrain_proto::Endpoint;
 use crate::http::{Cookie, Request, Response};
 use crate::state::{ApiError, App, Auth, CSRF_COOKIE, SESSION_COOKIE, SESSION_TTL_SECS};
 
+/// The address a rate limiter should key on.
+///
+/// Behind a proxy every request arrives from the proxy's address, so the last
+/// `X-Forwarded-For` hop is the browser. It is only read when the deployment
+/// opts in: a directly exposed server must not let a client spoof its address.
+fn client_ip(app: &App, request: &Request) -> String {
+    resolve_client_ip(
+        app.trust_proxy,
+        &request.ip(),
+        request.header("x-forwarded-for"),
+    )
+}
+
+fn resolve_client_ip(trust_proxy: bool, peer: &str, forwarded: Option<&str>) -> String {
+    if !trust_proxy {
+        return peer.to_string();
+    }
+    forwarded
+        .and_then(|value| value.rsplit(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| peer.to_string())
+}
+
 /// Routes that stay reachable while maintenance mode is on.
 const MAINTENANCE_EXEMPT: [&str; 4] = [
     "/api/health",
@@ -49,7 +74,7 @@ pub fn dispatch(app: &mut App, request: &mut Request) -> Response {
         .unwrap_or(240) as usize;
     let key = match &auth {
         Some(auth) => format!("api:{}", auth.user_id),
-        None => format!("api-ip:{}", request.ip()),
+        None => format!("api-ip:{}", client_ip(app, request)),
     };
     if !app.rate.hit(&key, limit.max(30), 60) {
         return error_response(
@@ -381,11 +406,17 @@ pub mod auth {
         let body = body_of(request)?;
         let username = text(&body, "username")?;
         let password = text(&body, "password")?;
-        let user = app.register(&username, &password, &request.ip())?;
+        let role_code = body
+            .get("role_code")
+            .as_str()
+            .map(str::trim)
+            .filter(|code| !code.is_empty());
+        let user =
+            app.register_with_code(&username, &password, role_code, &client_ip(app, request))?;
         let (auth, token) = app.login(
             &user.username,
             &password,
-            &request.ip(),
+            &client_ip(app, request),
             user_agent(request),
         )?;
         Ok(login_response(app, auth, token))
@@ -396,7 +427,12 @@ pub mod auth {
         let body = body_of(request)?;
         let username = text(&body, "username")?;
         let password = text(&body, "password")?;
-        let (auth, token) = app.login(&username, &password, &request.ip(), user_agent(request))?;
+        let (auth, token) = app.login(
+            &username,
+            &password,
+            &client_ip(app, request),
+            user_agent(request),
+        )?;
         Ok(login_response(app, auth, token))
     }
 

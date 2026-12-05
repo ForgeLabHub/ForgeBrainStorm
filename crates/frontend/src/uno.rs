@@ -287,9 +287,27 @@ impl Ui {
         let mut effects = Vec::new();
         if !(200..300).contains(&status) {
             self.uno_inflight = false;
-            if status == 404 && matches!(self.route, Route::Uno(_)) {
+            let on_table = matches!(self.route, Route::Uno(_));
+            if status == 404 && on_table {
                 self.toast("Стол закрыт или не найден", "error");
                 effects.push(Effect::Navigate("/uno".into()));
+            } else {
+                if status != 429 && status < 500 {
+                    let message = body
+                        .get("error")
+                        .get("message")
+                        .as_str()
+                        .unwrap_or("Ошибка UNO");
+                    self.last_error = Some(message.to_string());
+                    self.toast(message, "error");
+                }
+                if on_table {
+                    // A throttled or failed poll must not stop the table forever.
+                    effects.push(Effect::Poll {
+                        ms: if status == 429 { 4000 } else { 1500 },
+                        action: "uno.poll",
+                    });
+                }
             }
             return Some(effects);
         }
@@ -364,7 +382,7 @@ impl Ui {
                 }
                 if matches!(self.route, Route::Uno(_)) {
                     effects.push(Effect::Poll {
-                        ms: 1200,
+                        ms: 2000,
                         action: "uno.poll",
                     });
                 }
@@ -813,7 +831,7 @@ impl Ui {
             let my_turn = table.is_my_turn();
             let draw_class = if my_turn { "btn" } else { "btn btn--disabled" };
             let mut buttons = vec![Node::button("uno.draw", draw_class, "Взять карту")];
-            if table.must_play.is_some() {
+            if my_turn && table.must_play.is_some() {
                 buttons.push(Node::button("uno.pass", "btn btn--ghost", "Пропустить"));
             }
             if table.exposed.contains(&table.you) {

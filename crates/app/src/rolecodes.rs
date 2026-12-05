@@ -6,9 +6,10 @@
 //! covering every tier in one mechanism.
 //!
 //! ```text
-//! FORGEBRAIN_OWNER_CODE=…    → owner
-//! FORGEBRAIN_ADMIN_CODE=…    → admin
-//! FORGEBRAIN_CHEATER_CODE=…  → cheater
+//! FORGEBRAIN_OWNER_CODE=…     → owner
+//! FORGEBRAIN_OWNER_PASSWORD=… → owner (alias used by the production compose)
+//! FORGEBRAIN_ADMIN_CODE=…     → admin
+//! FORGEBRAIN_CHEATER_CODE=…   → cheater
 //! ```
 //!
 //! Environment codes live in the environment and nowhere else. Owners may also
@@ -56,13 +57,22 @@ impl RoleCode {
     /// Reading the environment makes this a deployment concern: callers that
     /// need determinism (tests, replays) build the list themselves.
     pub fn from_env() -> Vec<Self> {
-        Self::SOURCES
+        let mut codes: Vec<Self> = Self::SOURCES
             .iter()
             .filter_map(|(name, tier)| {
                 let code = std::env::var(name).ok()?;
                 Self::new(code, *tier)
             })
-            .collect()
+            .collect();
+        // The production compose has always named the owner secret
+        // `FORGEBRAIN_OWNER_PASSWORD`; keep that deployment working without
+        // requiring an operator to rename a secret in place.
+        if !codes.iter().any(|code| code.tier == Tier::Owner) {
+            if let Ok(code) = std::env::var("FORGEBRAIN_OWNER_PASSWORD") {
+                codes.extend(Self::new(code, Tier::Owner));
+            }
+        }
+        codes
     }
 
     /// A code, or `None` when it is too short to be safe.

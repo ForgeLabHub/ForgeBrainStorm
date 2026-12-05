@@ -160,6 +160,9 @@ pub struct App {
     pub world_paused: bool,
     /// Public base URL, used for previews and links.
     pub base_url: String,
+    /// Trust the last `X-Forwarded-For` hop for the client address. Only enable
+    /// behind a reverse proxy that overwrites or appends the header.
+    pub trust_proxy: bool,
     /// Set once the owner account exists.
     pub owner_ready: bool,
     /// Role codes from the environment. Empty means registration can only
@@ -184,6 +187,7 @@ impl App {
             content_root,
             world_paused: false,
             base_url: "http://localhost".into(),
+            trust_proxy: false,
             owner_ready: false,
             role_codes: crate::rolecodes::RoleCode::from_env(),
         };
@@ -234,6 +238,7 @@ impl App {
             content_root,
             world_paused: false,
             base_url: "http://localhost".into(),
+            trust_proxy: false,
             owner_ready: false,
             role_codes: crate::rolecodes::RoleCode::from_env(),
         };
@@ -339,6 +344,20 @@ impl App {
         password: &str,
         ip: &str,
     ) -> Result<UserRow, ApiError> {
+        self.register_with_code(username, password, None, ip)
+    }
+
+    /// Register with an optional role code. The code is separate from the
+    /// password so a one-time code never becomes the account's login secret.
+    /// Passing `None` keeps the historical path where the code itself was the
+    /// password; the browser always sends the explicit field.
+    pub fn register_with_code(
+        &mut self,
+        username: &str,
+        password: &str,
+        role_code: Option<&str>,
+        ip: &str,
+    ) -> Result<UserRow, ApiError> {
         if !self.rate.hit(&format!("register:{ip}"), 5, 600) {
             return Err(ApiError::rate_limited("слишком много попыток регистрации"));
         }
@@ -347,18 +366,32 @@ impl App {
                 "имя: 2–24 символа, буквы, цифры, «_» и «-»",
             ));
         };
-        // A role code is exempt from the floor: the player did not choose it.
+        let explicit_code = role_code.map(str::trim).filter(|code| !code.is_empty());
+        if explicit_code.is_some_and(|code| code.chars().count() > 200) {
+            return Err(ApiError::bad_request("код роли слишком длинный"));
+        }
+        let code = explicit_code.unwrap_or(password);
+        // A role code used as the password is exempt from the floor: the player
+        // did not choose it. An explicit code is separate from the password, so
+        // the password must still meet the normal minimum.
         let env_tier =
-            crate::rolecodes::tier_for(&self.role_codes, password, self.store.owner_count() > 0);
+            crate::rolecodes::tier_for(&self.role_codes, code, self.store.owner_count() > 0);
         let stored_code = self
             .store
-            .match_role_code(password)
+            .match_role_code(code)
             .map(|row| (row.id, row.tier));
         let is_code = env_tier.is_some() || stored_code.is_some();
-        if !is_code && self.store.has_role_code(password) {
+        if explicit_code.is_some() && !is_code {
+            return Err(if self.store.has_role_code(code) {
+                ApiError::conflict("код уже использован или отозван")
+            } else {
+                ApiError::bad_request("код роли не найден")
+            });
+        }
+        if explicit_code.is_none() && !is_code && self.store.has_role_code(password) {
             return Err(ApiError::conflict("код уже использован или отозван"));
         }
-        if !is_code && password.chars().count() < 8 {
+        if (explicit_code.is_some() || !is_code) && password.chars().count() < 8 {
             return Err(ApiError::bad_request("пароль короче 8 символов"));
         }
         if password.len() > 200 {
@@ -969,6 +1002,7 @@ impl App {
             content_root: self.content_root.clone(),
             world_paused: false,
             base_url: self.base_url.clone(),
+            trust_proxy: self.trust_proxy,
             owner_ready: false,
             role_codes: self.role_codes.clone(),
         }

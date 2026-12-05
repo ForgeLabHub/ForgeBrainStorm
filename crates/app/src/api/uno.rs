@@ -275,6 +275,9 @@ pub fn restart(
                 "перезапустить матч может только хозяин стола",
             ));
         }
+        if room.state.phase != forgebrain_game::uno::UnoPhase::Finished {
+            return Err(ApiError::conflict("матч ещё не завершён"));
+        }
         room.state.reset_for_rematch();
         if room.state.players.len() >= room.state.rules.min_players {
             room.state.start().map_err(map_uno_error)?;

@@ -1068,7 +1068,12 @@ impl UnoState {
             "discard_count" => self.discard.len(),
             "turn" => self.turn,
             "exposed" => Value::Array(self.exposed.iter().map(|id| Value::from(*id)).collect()),
-            "must_play" => self.must_play.map(Value::from).unwrap_or(Value::Null),
+            // The forced-draw index belongs to the current seat's private hand.
+            "must_play" => if viewer_seat == Some(self.current) {
+                self.must_play.map(Value::from).unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            },
             "you" => viewer,
             "hand" => hand,
             "players" => Value::Array(self.players.iter().enumerate().map(|(index, player)| {
@@ -1554,6 +1559,15 @@ mod tests {
         assert_eq!(state.draw(100), Ok(()));
         assert_eq!(state.current_user(), Some(100));
         assert_eq!(state.must_play, Some(1));
+        assert_eq!(
+            state.to_value(100).get("must_play").as_u64(),
+            Some(1),
+            "the current seat must see its forced index"
+        );
+        assert!(
+            state.to_value(101).get("must_play").is_null(),
+            "other seats must not learn the forced hand index"
+        );
         assert_eq!(state.play(100, 0, None, false), Err(UnoError::IllegalMove));
         assert_eq!(state.play(100, 1, None, false), Ok(()));
         assert_eq!(state.current_user(), Some(101));

@@ -226,6 +226,17 @@ impl Ui {
                     &self.login_password,
                     "password",
                 ),
+                if self.register {
+                    self.text_field(
+                        "Код роли (необязательно)",
+                        "login.role_code",
+                        "login-role-code",
+                        &self.role_code,
+                        "text",
+                    )
+                } else {
+                    Node::div("", vec![])
+                },
                 Node::div(
                     "auth-actions",
                     vec![
@@ -1340,6 +1351,13 @@ impl Ui {
                         ),
                     ],
                 ),
+                Node::div(
+                    "settings-group",
+                    vec![
+                        Node::h("h3", "panel-subtitle", vec![Node::text("Сессия")]),
+                        Node::button("auth.logout", "btn btn--ghost", "Выйти из аккаунта"),
+                    ],
+                ),
             ],
         )
     }
@@ -1824,6 +1842,26 @@ impl Ui {
                     .as_i64()
                     .unwrap_or_default()
                     .to_string();
+                let status = application.get("status").as_str().unwrap_or_default();
+                let actions = if status == "pending" {
+                    Node::div(
+                        "application-actions",
+                        vec![
+                            Node::button(
+                                &format!("application:approve:{id}"),
+                                "btn btn--small btn--primary",
+                                "Одобрить",
+                            ),
+                            Node::button(
+                                &format!("application:reject:{id}"),
+                                "btn btn--small btn--ghost",
+                                "Отклонить",
+                            ),
+                        ],
+                    )
+                } else {
+                    Node::p("muted", vec![Node::text("Решение уже принято")])
+                };
                 Node::div(
                     "application-card",
                     vec![
@@ -1836,12 +1874,7 @@ impl Ui {
                                         application.get("username").as_str().unwrap_or_default(),
                                     )],
                                 ),
-                                Node::span(
-                                    "chip",
-                                    vec![Node::text(
-                                        application.get("status").as_str().unwrap_or_default(),
-                                    )],
-                                ),
+                                Node::span("chip", vec![Node::text(status)]),
                             ],
                         ),
                         Node::p(
@@ -1850,21 +1883,7 @@ impl Ui {
                                 application.get("reason").as_str().unwrap_or_default(),
                             )],
                         ),
-                        Node::div(
-                            "application-actions",
-                            vec![
-                                Node::button(
-                                    &format!("application:approve:{id}"),
-                                    "btn btn--small btn--primary",
-                                    "Одобрить",
-                                ),
-                                Node::button(
-                                    &format!("application:reject:{id}"),
-                                    "btn btn--small btn--ghost",
-                                    "Отклонить",
-                                ),
-                            ],
-                        ),
+                        actions,
                     ],
                 )
             })

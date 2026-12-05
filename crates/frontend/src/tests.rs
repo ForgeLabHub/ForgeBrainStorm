@@ -670,6 +670,54 @@ fn the_owner_can_mint_and_revoke_role_codes_from_the_panel() {
 }
 
 #[test]
+fn logging_out_drops_account_state_but_keeps_device_settings() {
+    let mut ui = owner();
+    ui.room = Some("ABC123".into());
+    ui.sound = false;
+    ui.volume = 30;
+    ui.reset_after_logout();
+    assert_eq!(ui.user_id, None);
+    assert!(ui.username.is_empty());
+    assert_eq!(ui.tier, Tier::Player);
+    assert_eq!(ui.route, Route::Landing);
+    assert_eq!(ui.room, None);
+    assert!(!ui.sound);
+    assert_eq!(ui.volume, 30);
+}
+
+#[test]
+fn the_settings_page_offers_logout() {
+    let mut ui = owner();
+    ui.route = Route::Settings;
+    let html = ui.view().to_html();
+    assert!(html.contains("auth.logout"));
+    assert!(html.contains("Выйти из аккаунта"));
+}
+
+#[test]
+fn a_decision_reloads_the_application_queue() {
+    let mut ui = owner();
+    let effects = ui.apply_http("application.decide", 200, &obj! { "ok" => true });
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Http { method, path, tag, .. }
+            if *method == "GET" && path == "/api/owner/applications" && *tag == "applications"
+    )));
+}
+
+#[test]
+fn an_owner_tab_loads_its_data_after_a_direct_navigation() {
+    let mut ui = owner();
+    ui.route = Route::Owner("applications".into());
+    let effects = ui.initial_effects();
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Http { method, path, tag, .. }
+            if *method == "GET" && path == "/api/owner/applications" && *tag == "applications"
+    )));
+}
+
+#[test]
 fn the_owner_can_approve_or_reject_an_application() {
     let mut ui = owner();
     let effects = ui.update(Msg::Action("application:approve:7".into()));
@@ -678,7 +726,7 @@ fn the_owner_can_approve_or_reject_an_application() {
             path, body, tag, ..
         } => {
             assert_eq!(*path, "/api/owner/applications/decide");
-            assert_eq!(*tag, "applications");
+            assert_eq!(*tag, "application.decide");
             let body = body.as_ref().expect("body");
             assert_eq!(body.get("id").as_i64(), Some(7));
             assert_eq!(body.get("decision").as_str(), Some("approve"));
@@ -1147,6 +1195,19 @@ fn the_uno_table_renders_hand_actions_and_counts() {
 }
 
 #[test]
+fn the_pass_button_is_only_offered_to_the_current_seat() {
+    let mut table = uno_table();
+    table.must_play = Some(0);
+    table.current = Some(8);
+    table.players[0].current = false;
+    table.players[1].current = true;
+    let mut ui = uno_ui();
+    ui.uno = Some(table);
+    let html = ui.view().to_html();
+    assert!(!html.contains("data-action=\"uno.pass\""), "{html}");
+}
+
+#[test]
 fn creating_a_table_calls_the_real_endpoint() {
     let mut ui = Ui::new();
     ui.user_id = Some(7);
@@ -1225,6 +1286,19 @@ fn a_poll_is_scheduled_after_a_table_state_arrives() {
 }
 
 #[test]
+fn a_throttled_poll_keeps_the_table_alive() {
+    let mut ui = uno_ui();
+    let effects = ui.update(Msg::HttpResult {
+        tag: "uno_state".into(),
+        status: 429,
+        body: Value::Null,
+    });
+    assert!(effects.iter().any(
+        |effect| matches!(effect, Effect::Poll { action, ms } if *action == "uno.poll" && *ms >= 2000)
+    ));
+}
+
+#[test]
 fn the_login_button_action_reaches_the_submit_handler() {
     let mut ui = Ui::new();
     ui.login_username = "ann".into();
@@ -1268,4 +1342,57 @@ fn a_poll_does_not_cancel_a_wild_colour_choice() {
 
     let html = ui.view().to_html();
     assert!(html.contains("data-action=\"uno.color:red\""), "{html}");
+}
+
+#[test]
+fn opening_owner_updates_the_route_so_the_screen_actually_changes() {
+    let mut ui = Ui::new();
+    ui.update(Msg::Boot(obj! {
+        "user" => obj! { "id" => 1i64, "username" => "root", "tier" => "owner" },
+        "path" => "/uno",
+    }));
+    ui.update(Msg::OpenOwner("rolecodes".into()));
+    assert_eq!(ui.route, Route::Owner("rolecodes".into()));
+    assert!(ui.view().to_html().contains("Коды ролей"));
+}
+
+#[test]
+fn opening_admin_updates_the_route_so_the_screen_actually_changes() {
+    let mut ui = Ui::new();
+    ui.update(Msg::Boot(obj! {
+        "user" => obj! { "id" => 1i64, "username" => "root", "tier" => "owner" },
+        "path" => "/lobby",
+    }));
+    ui.update(Msg::OpenAdmin("overview".into()));
+    assert_eq!(ui.route, Route::Admin("overview".into()));
+}
+
+#[test]
+fn registration_has_a_separate_role_code_field_and_sends_it() {
+    let mut ui = Ui::new();
+    ui.update(Msg::Action("auth.toggle".into()));
+    let html = ui.view().to_html();
+    assert!(html.contains("data-field=\"login.role_code\""));
+    ui.update(Msg::Input {
+        field: "login.username".into(),
+        value: "ann".into(),
+    });
+    ui.update(Msg::Input {
+        field: "login.password".into(),
+        value: "longenough1".into(),
+    });
+    ui.update(Msg::Input {
+        field: "login.role_code".into(),
+        value: "fb-s1-code".into(),
+    });
+    let effects = ui.update(Msg::Submit("login".into()));
+    let body = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Http { path, body, .. } if path == "/api/auth/register" => body.clone(),
+            _ => None,
+        })
+        .expect("registration request");
+    assert_eq!(body.get("role_code").as_str(), Some("fb-s1-code"));
+    assert_eq!(body.get("password").as_str(), Some("longenough1"));
 }

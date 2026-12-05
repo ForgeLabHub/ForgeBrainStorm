@@ -72,12 +72,12 @@ fn apply(ui: &mut Ui, kind: &str, value: &Value) -> Vec<Effect> {
             if matches!(ui.route, Route::UnoLobby | Route::Uno(_)) {
                 return ui.update(Msg::Navigate(path.to_string()));
             }
-            Vec::new()
+            ui.initial_effects()
         }
         "path" => {
             let path = value.get("path").as_str().unwrap_or("/");
             ui.route = Route::parse(path);
-            Vec::new()
+            ui.initial_effects()
         }
         "frame" => ui.update(Msg::Server(value.get("frame").clone())),
         "input" => ui.update(Msg::Input {
